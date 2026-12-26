@@ -1,0 +1,326 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync,existsSync,symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { enqueue, run, status, retry } from '../src/engine.mjs'
+
+const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
+const file = (dir,name) => readFileSync(join(dir,name),'utf8')
+function repo(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(),'factory-engine-')))
+  t.after(() => rmSync(root,{recursive:true,force:true}))
+  git(root,'init','-b','main')
+  git(root,'config','user.name','Factory test')
+  git(root,'config','user.email','test@example.invalid')
+  git(root,'config','commit.gpgsign','false')
+  git(root,'config','core.hooksPath','/dev/null')
+  writeFileSync(join(root,'.gitignore'),'.factory/state/\n')
+  writeFileSync(join(root,'existing'),'unchanged')
+  git(root,'add','.')
+  git(root,'commit','-m','seed')
+  return root
+}
+const config = {baseBranch:'main', concurrency:2, maxRepairs:1, check:[process.execPath,'-e','console.log("tests ran")']}
+const ticket = (id,...dependsOn) => ({id,title:'Work on ' + id,body:'ticket',dependsOn})
+async function good({role,cwd,ticket:{id}}) {
+  if (role === 'build') writeFileSync(join(cwd,id),'done')
+  return {text:role + ' evidence', verdict:{review:'PASS',approve:'MERGE'}[role]}
+}
+
+test('DAG validates inputs and publishes jobs exactly once',t => {
+  const root = repo(t)
+  for (const id of ['../escape','x..y','job.','bad.lock','x'.repeat(81)]) {
+    assert.throws(() => enqueue(root,ticket(id)))
+  }
+  enqueue(root,ticket('GW.1'))
+  assert.throws(() => enqueue(root,ticket('self','self')))
+  assert.throws(() => enqueue(root,ticket('child','missing')))
+  enqueue(root,ticket('parent'))
+  assert.throws(() => enqueue(root,ticket('parent')))
+  assert.throws(() => retry(root,'parent'))
+  enqueue(root,ticket('child','parent'))
+  assert.deepEqual(status(root).find(t=>t.id==='child').dependsOn,['parent'])
+})
+
+test('independent worktrees overlap, serial integration checks and dependent work see both results',async t => {
+  const root = repo(t)
+  for (const job of [ticket('one'),ticket('two'),ticket('child','one','two')]) enqueue(root,job)
+  const started = new Set()
+  const both = Promise.withResolvers()
+  const timer = setTimeout(()=>both.reject(Error('builds did not overlap')),15000)
+  t.after(()=>clearTimeout(timer))
+  const result = await run(root,config, async input => {
+    const {role,ticket:{id},cwd,spec,feedback,checks,diff} = input
+    if (role === 'build' && id !== 'child') {
+      started.add(cwd)
+      if (started.size === 2) both.resolve()
+      await both.promise
+      assert.equal(spec,'spec evidence')
+    }
+    if (role === 'spec' && id === 'child') {
+      assert.equal(file(cwd,'one'),'done')
+      assert.equal(file(cwd,'two'),'done')
+    }
+    if (role === 'review') {
+      assert.ok(!started.has(cwd))
+      assert.equal(JSON.parse(checks).ok,true)
+      assert.match(diff,new RegExp(id))
+    }
+    if (role === 'approve') assert.equal(feedback,'review evidence')
+    return good(input)
+  })
+  assert.deepEqual(result.map(t=>t.state),['merged','merged','merged'], JSON.stringify(result))
+  assert.equal(started.size,2)
+  assert.equal(file(root,'child'),'done')
+  assert.equal(git(root,'status','--porcelain'),'')
+  assert.equal(git(root,'worktree','list','--porcelain').split('worktree ').length,2)
+  for (const {id,target} of result) {
+    const out = join(root,'.factory/state/runs',id,'1')
+    assert.equal(JSON.parse(file(out,'0-integration-check.json')).head,target)
+    assert.equal(JSON.parse(file(out,'0-review.json')).verdict,'PASS')
+    assert.match(file(out,'events.jsonl'),/"stage":"merged"/)
+  }
+})
+
+test('fresh review after independent repair, with evidence retained',async t => {
+  const root = repo(t)
+  enqueue(root,ticket('bad'))
+  const roles = []
+  const [item] = await run(root,config,async input => {
+    roles.push(input.role)
+    if (input.role === 'review' && input.round === 0) return {text:'wrong text',verdict:'FAIL'}
+    if (input.role === 'review' && input.round === 1) {
+      assert.equal(input.feedback,'')
+      assert.equal(input.spec,'spec evidence')
+      assert.equal(JSON.parse(input.checks).head,input.head)
+      assert.equal(file(input.cwd,'bad'),'fixed')
+    }
+    if (input.role === 'repair') {
+      assert.equal(input.feedback,'wrong text')
+      writeFileSync(join(input.cwd,'bad'),'fixed')
+    }
+    return good(input)
+  })
+  assert.equal(item.state,'merged',item.error)
+  assert.deepEqual(roles,['spec','build','review','repair','review','approve'])
+  assert.equal(file(root,'bad'),'fixed')
+})
+
+test('held changes never land, dependent jobs wait, retry uses a fresh attempt',async t => {
+  const root = repo(t)
+  enqueue(root,ticket('guard'))
+  enqueue(root,ticket('next','guard'))
+  const blocked = await run(root,{...config,protectedPaths:['private/**']},async input => {
+    if (input.role === 'build') rmSync(join(input.cwd,'existing'))
+    return good(input)
+  })
+  assert.equal(blocked.find(x=>x.id==='guard').state,'held')
+  assert.equal(blocked.find(x=>x.id==='next').state,'queued')
+  assert.equal(file(root,'existing'),'unchanged')
+  retry(root,'guard')
+  const ok = await run(root,config,good)
+  assert.equal(ok.find(x=>x.id==='guard').attempt,2)
+  assert.ok(ok.every(x=>x.state==='merged'),JSON.stringify(ok))
+})
+
+test('protected paths, missing decisions, red checks and ignored review failures fail closed',async t => {
+  const root = repo(t)
+  for (const id of ['secret','ungraded','red','unapproved','reviewed','broke']) enqueue(root,ticket(id))
+  const cfg = {...config,maxRepairs:0,protectedPaths:['**/secr*'],
+    check:[process.execPath,'-e','if(require("node:fs").existsSync("red")){console.log("private_check");process.exit(1)}']}
+  const result = await run(root,cfg,async input => {
+    const {ticket:{id},role} = input
+    if (id === 'ungraded' && role === 'review') return {text:'looks good'}
+    if (id === 'unapproved' && role === 'approve') return {text:'private_approval',verdict:'HOLD'}
+    if (id === 'reviewed' && role === 'review') return {text:'private_review',verdict:'FAIL'}
+    if (id === 'broke') throw Error('private_exception')
+    return good(input)
+  })
+  for (const item of result) {
+    assert.equal(item.state,item.id === 'broke' ? 'failed' : 'held',JSON.stringify(item))
+    assert.ok(!existsSync(join(root,item.id)))
+  }
+  assert.match(result.find(t=>t.id==='secret').error,/Protected/)
+  assert.match(result.find(t=>t.id==='red').error,/budget/)
+  assert.doesNotMatch(JSON.stringify(result),/private_/)
+  for (const [id,name] of [['red','0-check'],['unapproved','0-approve'],['reviewed','0-review'],['broke','error']]) {
+    const dir = join(root,'.factory/state/runs',id,'1')
+    assert.match(file(dir,name+'.json'),/private_/)
+    assert.doesNotMatch(file(dir,'events.jsonl'),/private_/)
+    assert.ok(result.find(t=>t.id===id).error.includes(name+'.json'))
+  }
+})
+
+test('reject dirty root and detect changes made while workers ran',async t => {
+  const root = repo(t)
+  enqueue(root,ticket('job'))
+  writeFileSync(join(root,'existing'),'local')
+  const [initial] = await run(root,config,good)
+  assert.equal(initial.state,'held')
+  assert.equal(file(root,'existing'),'local')
+  writeFileSync(join(root,'existing'),'unchanged')
+  retry(root,'job')
+  const [late] = await run(root,config,async input => {
+    if (input.role === 'approve') writeFileSync(join(root,'existing'),'new')
+    return good(input)
+  })
+  assert.equal(late.state,'held')
+  assert.equal(file(root,'existing'),'new')
+  assert.ok(!existsSync(join(root,'job')))
+})
+
+test('integration-only failure leaves main untouched by rejected candidate',async t => {
+  const root = repo(t)
+  for (const id of ['alpha','beta']) enqueue(root,ticket(id))
+  const result = await run(root,{...config,check:[process.execPath,'-e',
+    'const fs=require("node:fs"); if (fs.existsSync("alpha") && fs.existsSync("beta"))process.exit(1)']},good)
+  assert.equal(result.filter(t=>t.state==='merged').length,1)
+  assert.equal(result.find(t=>t.state==='held')?.error,'Integration check failed')
+  assert.notEqual(existsSync(join(root,'alpha')),existsSync(join(root,'beta')))
+})
+
+test('watch accepts late jobs, rejects competing coordinator, then releases lock',async t => {
+  const root = repo(t)
+  const control = new AbortController()
+  const running = run(root,{...config,pollMs:10},good,{watch:true,signal:control.signal})
+  await assert.rejects(run(root,config,good),/coordinator/)
+  enqueue(root,ticket('late'))
+  const stop = setInterval(()=>{if (status(root)[0].state==='merged')control.abort()},25)
+  const timeout = setTimeout(()=>control.abort(),15000)
+  t.after(()=>{clearInterval(stop);clearTimeout(timeout)})
+  const [item] = await running
+  assert.equal(item.state,'merged',item.error)
+  await run(root,config,good)
+})
+
+test('dead coordinator recovery reconciles the fast-forward checkpoint without replay',async t => {
+  const root = repo(t)
+  const state = join(root,'.factory/state')
+  for (const id of ['interrupted','landed']) {
+    const item = enqueue(root,ticket(id))
+    Object.assign(item,{state:'running',attempt:1})
+    if (id === 'landed') item.target = git(root,'rev-parse','HEAD')
+    writeFileSync(join(state,'queue',id+'.json'),JSON.stringify(item))
+  }
+  symlinkSync('2147483647-dead',join(state,'coordinator.lock'))
+  let count = 0
+  const result = await run(root,config,() => { count++ })
+  assert.equal(count,0)
+  assert.equal(result.find(t=>t.id==='landed').state,'merged')
+  assert.equal(result.find(t=>t.id==='interrupted').state,'failed')
+  assert.match(result.find(t=>t.id==='interrupted').error,/interrupted/)
+  assert.throws(()=>retry(root,'landed'))
+})
+
+test('timeout kills checks and never sends failing changes for approval',async t => {
+  const root = repo(t)
+  enqueue(root,ticket('slow'))
+  const roles = []
+  const [item] = await run(root,{...config,maxRepairs:0,checkTimeoutMs:100,
+    check:[process.execPath,'-e','setTimeout(()=>{},30000)']},input=>{
+      roles.push(input.role)
+      return good(input)
+    })
+  assert.equal(item.state,'held')
+  assert.deepEqual(roles,['spec','build'])
+  assert.equal(JSON.parse(file(root,'.factory/state/runs/slow/1/0-check.json')).timedOut,true)
+})
+
+test('reviewer edits and symlink additions cannot reach main',async t => {
+  const root = repo(t)
+  enqueue(root,ticket('changed'))
+  enqueue(root,ticket('linked'))
+  const result = await run(root,config,async input => {
+    if (input.role==='review') writeFileSync(join(input.cwd,'existing'),'reviewer')
+    if (input.role==='build' && input.ticket.id==='linked') {
+      symlinkSync('../private',join(input.cwd,'leak'))
+    }
+    return good(input)
+  })
+  assert.ok(result.every(t=>t.state==='held'), JSON.stringify(result))
+  assert.match(result.find(t=>t.id==='changed').error,/Unexpected edits/)
+  assert.match(result.find(t=>t.id==='linked').error,/type change/)
+  assert.equal(file(root,'existing'),'unchanged')
+})
+
+test('test failures are repaired before a new independent review',async t => {
+  const root = repo(t)
+  enqueue(root,ticket('red'))
+  const roles = []
+  const [item] = await run(root,{...config,check:[process.execPath,'-e',
+    'if (require("node:fs").readFileSync("red","utf8")!=="green")process.exit(1)']},async input => {
+    roles.push(input.role)
+    if (input.role === 'repair') {
+      assert.match(input.feedback,/Check failed/)
+      writeFileSync(join(input.cwd,'red'),'green')
+    }
+    if (input.role === 'review') assert.equal(input.feedback,'')
+    return good(input)
+  })
+  assert.equal(item.state,'merged',item.error)
+  assert.equal(file(root,'red'),'green')
+  assert.deepEqual(roles,['spec','build','repair','review','approve'])
+})
+
+test('conflicting parallel edits are held in staging without dirtying main',async t => {
+  const root = repo(t)
+  for (const id of ['left','right']) enqueue(root,ticket(id))
+  const result = await run(root,config,async input => {
+    if (input.role==='build') writeFileSync(join(input.cwd,'existing'),input.ticket.id)
+    return good(input)
+  })
+  const winner = result.find(t=>t.state==='merged')
+  const held = result.find(t=>t.state==='held')
+  assert.ok(winner && held,JSON.stringify(result))
+  assert.match(held.error,/Integration conflict/)
+  assert.equal(file(root,'existing'),winner.id)
+  assert.equal(git(root,'status','--porcelain'),'')
+})
+
+test('late jobs take their base after the integration already in progress', async t => {
+  const root = repo(t)
+  enqueue(root,ticket('first'))
+  const control = new AbortController()
+  // Keep the first integration open while the coordinator claims a second job.
+  const check = [process.execPath,'-e',`
+    const fs = require('node:fs'), path = require('node:path')
+    if (path.basename(process.cwd()) === 'integration' && !fs.existsSync('late')) {
+      const timer = setInterval(() => {
+        if (fs.existsSync('../../../late/1/events.jsonl')) clearInterval(timer)
+      }, 10)
+    }
+  `]
+  const monitor = setInterval(() => {
+    const jobs = status(root)
+    if (jobs.length === 1 && jobs[0].stage === 'integration-check') enqueue(root,ticket('late'))
+    if (jobs.length === 2 && jobs.every(j => !['queued','running'].includes(j.state))) control.abort()
+  },10)
+  const timer = setTimeout(() => control.abort(),15000)
+  t.after(() => {clearInterval(monitor); clearTimeout(timer)})
+  const [first,late] = await run(root,{...config,check,pollMs:10,checkTimeoutMs:5000},good,
+    {watch:true,signal:control.signal})
+  assert.equal(first.state,'merged',first.error)
+  assert.equal(late.state,'merged',late.error)
+  assert.equal(late.base,first.target)
+})
+
+test('candidate and integration checks receive basic environment and explicitly allowed keys only',async t => {
+  const root = repo(t)
+  for (const key of ['FACTORY_TEST_PRIVATE_KEY','FACTORY_TEST_VISIBLE_KEY']) {
+    const original = process.env[key]
+    process.env[key] = 'sentinel'
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original })
+  }
+  for (const checkEnv of ['*',['PATH=*'],[true]]) {
+    await assert.rejects(run(root,{...config,checkEnv},good),/Invalid engine config/)
+  }
+  enqueue(root,ticket('env'))
+  const check = [process.execPath,'-e',`
+    const env = process.env
+    if (!env.PATH || env.FACTORY_TEST_PRIVATE_KEY || env.FACTORY_TEST_VISIBLE_KEY !== 'sentinel') process.exit(1)
+  `]
+  const [item] = await run(root,{...config,check,checkEnv:['FACTORY_TEST_VISIBLE_KEY']},good)
+  assert.equal(item.state,'merged',item.error)
+})

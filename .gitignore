@@ -1,0 +1,9 @@
+dist/
+node_modules/
+.factory/state/
+.factory/local.json
+.DS_Store
+.factory/tools/
+.factory/installs/
+.agents/notes/acceptance/
+*.tgz

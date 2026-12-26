@@ -1,0 +1,474 @@
+#!/usr/bin/env node
+// 软件工厂 CLI：process.cwd() 为目标项目根目录，source 为本可执行文件所在项目目录。
+import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
+import { orcaTeam, botMap, orcaGroupName } from '../src/contract.mjs'
+import { TARGETS } from '../src/adapters/targets.mjs'
+
+const source = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
+const root = process.cwd()
+const RUNNERS = TARGETS
+const TEAM_RE = /^[a-z][a-z0-9-]{0,62}$/
+const TICKET_RE = /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i
+
+const HELP = `软件工厂 factory —— 在当前目录（目标项目根目录）运行
+
+用法：
+  factory build [orca|codex|dsh] [--team <团队>] [--out <目录>]
+                                                        构建分发产物，默认全部平台，输出到当前目录的 dist/
+  factory install <orca|codex|dsh> [--dry-run] [--bots] [--takeover] [--team <团队>]
+                                                        在临时目录构建并安装到目标运行器，不改动任何 dist/
+                                                        --bots 为团队岗位映射的 Orca 机器人安装技能（仅 orca）
+                                                        --takeover 含 --bots，备份并替换这些机器人的 SOUL.md，不改 bot.json
+                                                        未命名的团队可使用 .factory/config.json 与 .factory/local.json 的 orcaBots
+  factory install <codex|orca> --activate [--approve <指纹>]  调用原生插件管理器，指纹仅供 Orca 使用
+  factory install dsh [--profile <名称> | --project-only]  默认通过 dsh plugin 注册至 web，--project-only 只生成项目包
+  factory install orca --team-name <实例名> --bot-prefix <前缀>  选择独立实例，--team 仍指定模板
+  factory install orca --bots --wait                    等待六个原生岗位就绪，绑定 ID 并安装技能
+  factory group [--dry-run]                             同步或只读核对已绑定的六岗原生群聊
+  factory install orca --project-only                    只安装项目文件，跳过原生群聊同步
+  factory bots --native                                  核对原生注册、ID 和暂停状态
+  factory bots --offer [--agent dsh] [--dry-run]         从 Orca bot 聊天为新实例提议创建卡片
+  factory workflow [--team <团队>]                      以 JSON 打印团队流程阶段与岗位机器人映射
+  factory init [--runner <orca|codex|dsh>] [--team <团队>]   生成 .factory/config.json（不覆盖已有配置）
+  factory context [查询词...]                           打印项目知识上下文
+  factory add <id> <标题> <正文> [--after <id,id>]       新增工单，--after 指定依赖工单
+  factory status                                        以 JSON 打印工单状态
+  factory web [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
+  factory retry <id>                                    重试 failed/held 工单
+  factory bots                                          只读离线检查本机 Orca 机器人的身份与技能是否与安装记录一致
+  factory run [--watch]                                 执行工单队列；存在 held/failed 时退出码非零
+  factory retro [--write]                               生成复盘；--write 写入文件
+  factory help | -h | --help                            显示本帮助
+
+默认使用 standard。团队定义位于 ${join(source, 'teams')}。
+本地覆盖配置 .factory/local.json 会浅合并到 .factory/config.json 之上。`
+
+class UsageError extends Error {}
+const fail = msg => { throw new UsageError(msg) }
+
+function parse(args, options = {}, { min = 0, max = Infinity } = {}) {
+  let parsed
+  try {
+    parsed = parseArgs({ args, options, allowPositionals: true, strict: true })
+  } catch (err) {
+    const m = /'([^']+)'/.exec(err.message)
+    fail(err.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' ? `未知选项 ${m ? m[1] : ''}`.trim()
+      : err.code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE' ? `选项取值无效：${m ? m[1] : err.message}`
+      : `参数错误：${err.message}`)
+  }
+  const n = parsed.positionals.length
+  if (n < min) fail('缺少必需参数')
+  if (n > max) fail(`多余的参数：${parsed.positionals.slice(max).join(' ')}`)
+  return parsed
+}
+
+function checkTeam(name) {
+  if (name === undefined) {
+    const manifest = join(source, 'manifest.json')
+    name = regularPath(manifest) ? readJson(manifest, '发行包清单').team : 'standard'
+  }
+  if (typeof name !== 'string' || !TEAM_RE.test(name)) fail(`团队名不合法：${name}（小写字母开头，最多 63 个小写字母、数字或连字符）`)
+  return name
+}
+
+function regularPath(file, directory = false) {
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (!stat) return false
+  if (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1) {
+    throw new Error(`拒绝链接或异常文件类型：${file}`)
+  }
+  return true
+}
+
+async function load(name) {
+  const file = join(source, 'src', name)
+  if (!existsSync(file)) throw new Error(`模块 src/${name} 尚未就绪（${file} 不存在）`)
+  return import(pathToFileURL(file).href)
+}
+
+function readJson(file, label) {
+  try { return JSON.parse(readFileSync(file, 'utf8')) }
+  catch (err) { throw new Error(`${label} 解析失败（${file}）：${err.message}`) }
+}
+
+function loadConfig({ required = true } = {}) {
+  regularPath(join(root, '.factory'), true)
+  const file = join(root, '.factory', 'config.json')
+  const hasConfig = regularPath(file)
+  if (!hasConfig && required) throw new Error('未找到 .factory/config.json，请先运行 factory init')
+  const config = hasConfig ? readJson(file, '配置文件') : {}
+  const localFile = join(root, '.factory', 'local.json')
+  const local = regularPath(localFile) ? readJson(localFile, '本地配置') : {}
+  for (const [label, v] of [['配置文件', config], ['本地配置', local]])
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label}必须是 JSON 对象`)
+  const result = { ...config, ...local }
+  const record = installedOrca()
+  if (record?.orcaTeam && record.teamName === checkTeam(result.team)) {
+    // An installed instance never inherits unrelated legacy role assignments.
+    result.orcaTeam = orcaTeam(record.orcaTeam)
+    result.orcaBotIds = record.orcaBotIds
+    delete result.orcaBots
+  }
+  return result
+}
+
+function loadTeam(name) {
+  checkTeam(name)
+  const dir = resolve(source, 'teams')
+  const file = resolve(dir, `${name}.json`)
+  if (!file.startsWith(dir + sep)) fail(`团队名不合法：${name}`)
+  if (!existsSync(file)) throw new Error(`团队 ${name} 不存在（${file}）`)
+  return readJson(file, '团队定义')
+}
+
+function currentBranch() {
+  try {
+    // symbolic-ref also works before the first commit.
+    return execFileSync('git', ['symbolic-ref', '--short', 'HEAD'],
+      { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch { return 'main' }
+}
+
+const print = v => {
+  if (v === undefined) return
+  process.stdout.write((typeof v === 'string' ? v : JSON.stringify(v, null, 2)) + '\n')
+}
+
+function checkTarget(target, label) {
+  if (!TARGETS.includes(target)) fail(`${label}不合法：${target}（可选 ${TARGETS.join('|')}）`)
+  return target
+}
+
+const naming = { 'team-name': { type: 'string' }, 'bot-prefix': { type: 'string' } }
+function explicitInstance(values, target) {
+  const name = values['team-name'], prefix = values['bot-prefix']
+  if (name === undefined && prefix === undefined) return undefined
+  if (target !== 'orca') fail('--team-name 与 --bot-prefix 仅适用于 orca')
+  return orcaTeam({ name, prefix })
+}
+function installedOrca() {
+  const dir = join(root, '.factory', 'installs')
+  if (!regularPath(dirname(dir), true) || !regularPath(dir, true)) return
+  const file = join(dir, 'orca.json')
+  if (!regularPath(file)) return
+  const record = readJson(file, 'Orca 安装记录')
+  if (record?.target !== 'orca' || record.version !== 1) throw new Error('Orca 安装记录无效')
+  return record
+}
+function activeInstance(template) {
+  const record = installedOrca()
+  if (record?.teamName === template && record.orcaTeam !== undefined) return orcaTeam(record.orcaTeam)
+}
+async function waitForBots(team, instance) {
+  const { inspectRoster } = await load('adapters/roster.mjs')
+  let previous
+  for (;;) {
+    const report = inspectRoster(team, instance)
+    if (report.ready) return report
+    const pending = report.bots.filter(b => b.status !== 'ready')
+    if (!pending.length || pending.some(b => b.status !== 'missing')) throw new Error('原生机器人名称重复、暂停或身份异常，请核对 factory bots --native')
+    const names = pending.map(b => b.name).join('、')
+    if (names !== previous) console.error('等待 Orca 注册 ' + names + '。Ctrl+C 可停止等待。')
+    previous = names
+    await delay(10000)
+  }
+}
+
+async function syncGroup(record, dryRun) {
+  if (!record?.orcaTeam || !record.orcaBotIds) throw Error('请先注册六个原生机器人，并执行 factory install orca --bots --wait')
+  const { inspectRoster } = await load('adapters/roster.mjs')
+  const roster = inspectRoster(loadTeam(record.teamName), record.orcaTeam, record.orcaBotIds)
+  if (!roster.ready) throw Error('六岗原生身份不匹配，请核对 factory bots --native')
+  const { ensureGroup } = await load('adapters/orca-groups.mjs')
+  const { createGroupUI } = await load('adapters/orca-group-ui.mjs')
+  return ensureGroup({ name:orcaGroupName(record.orcaTeam), bots:roster.bots, create:createGroupUI, dryRun })
+}
+
+// target undefined builds every platform.
+async function doBuild(team, out, target, instance) {
+  const { build, targets } = await load('build.mjs')
+  if (target === undefined) return build(source, out, team)
+  if (!Object.hasOwn(targets, target)) throw new Error(`构建模块不支持平台 ${target}`)
+  return build(source, out, team, { targets: { [target]: targets[target] }, orcaTeam: instance })
+}
+
+const commands = {
+  async build(args) {
+    const { values, positionals } = parse(args, { ...naming, team: { type: 'string' }, out: { type: 'string' } }, { max: 1 })
+    const target = positionals.length ? checkTarget(positionals[0], '构建目标') : undefined
+    if (values.out !== undefined && !values.out.trim()) fail('输出目录不能为空')
+    const team = checkTeam(values.team)
+    print(await doBuild(team, resolve(root, values.out ?? 'dist'), target, explicitInstance(values, target)))
+  },
+
+  async install(args) {
+    const { values, positionals } = parse(args, {
+      'dry-run': { type: 'boolean', default: false },
+      ...naming,
+      wait: { type: 'boolean' },
+      activate: { type: 'boolean', default: false },
+      approve: { type: 'string' },
+      profile: { type: 'string' },
+      'project-only': { type: 'boolean', default: false },
+      bots: { type: 'boolean', default: false },
+      takeover: { type: 'boolean', default: false },
+      team: { type: 'string' },
+    }, { min: 1, max: 1 })
+    const target = checkTarget(positionals[0], '安装目标')
+    if (values.activate && target === 'dsh') fail('DSH 默认注册插件，无需 --activate')
+    if (values.approve !== undefined && (!values.activate || target !== 'orca' || !/^ap1-[0-9a-f]+$/.test(values.approve))) fail('--approve 需要 orca --activate 及有效指纹')
+    if (target !== 'dsh' && values.profile !== undefined) fail('--profile 仅适用于 dsh')
+    if (target === 'codex' && values['project-only']) fail('--project-only 仅适用于 dsh 和 orca')
+    if (target === 'orca' && values['project-only'] && (values.bots || values.takeover || values.activate || values.wait)) fail('--project-only 不可与原生操作共用')
+    if (values.profile !== undefined && values['project-only']) fail('--profile 不能与 --project-only 同时使用')
+    if (values.bots && target !== 'orca') fail('--bots 仅适用于 orca')
+    if (values.takeover && target !== 'orca') fail('--takeover 仅适用于 orca')
+    const named = explicitInstance(values, target)
+    const installed = target === 'orca' ? installedOrca() : undefined
+    const teamName = checkTeam(values.team ?? installed?.teamName)
+    const bots = values.bots || values.takeover
+    // Retain existing unscoped installations and explicitly supplied legacy mappings.
+    const fresh = target === 'orca' && !installed && !named
+    const defaults = fresh && !loadTeam(teamName).bots && (!bots || values.wait || !loadConfig({required:false}).orcaBots)
+    const instance = named ?? (defaults ? orcaTeam() : target === 'orca' ? activeInstance(teamName) : undefined)
+    if (values.wait && (!bots || !instance || values['dry-run'] || values.takeover)) fail('--wait 仅用于已命名实例的 --bots，不可与 --dry-run 或 --takeover 共用')
+    // Project bot bindings are read only for native bot installs; either file may be absent.
+    const orcaBots = bots && !instance ? loadConfig({ required: false }).orcaBots : undefined
+    const { install } = await load('install.mjs')
+    const dryRun = values['dry-run']
+    // Always build into a private temporary directory so no dist/ is touched.
+    const out = mkdtempSync(join(tmpdir(), 'factory-install-'))
+    try {
+      await doBuild(teamName, out, target, instance)
+      let nativeRoster
+      if (values.wait) {
+        // Reject ownership and prefix conflicts before waiting on a human.
+        install(root, join(out, target), target, { dryRun:true, teamName, orcaTeam:instance })
+        nativeRoster = await waitForBots(loadTeam(teamName), instance)
+        if (JSON.stringify(installedOrca()) !== JSON.stringify(installed)) throw new Error('等待期间项目安装已变更，请核对后重试')
+      }
+      const plugin = target === 'dsh' && !values['project-only'] ? await load('adapters/dsh.mjs') : null
+      // Validate bundle and profile before writing to the project or invoking a plugin manager.
+      const preview = plugin?.installDsh({ directory: join(out, target), profile: values.profile, dryRun: true })
+      const result = install(root, join(out, target), target, {
+        dryRun, teamName, orcaTeam: instance, nativeRoster, takeover: values.takeover,
+        botsDir: bots ? join(homedir(), '.orca', 'bots') : undefined,
+        ...(orcaBots === undefined ? {} : { orcaBots }),
+      })
+      const directory = join(root, '.factory', 'tools', target)
+      if (plugin) {
+        try { result.plugin = dryRun ? preview : plugin.installDsh({ directory, profile: values.profile }) }
+        catch (err) { throw new Error('项目文件已安装，DSH 注册未确认。修复后可重试。' + err.message) }
+      }
+      if (values.activate) {
+        const { activate } = await load('adapters/activate.mjs')
+        result.activation = activate({root, target, teamName, approve: values.approve, dryRun})
+      }
+      if (instance) {
+        const name = orcaGroupName(instance)
+        if (dryRun || values['project-only']) result.group = { name, status:dryRun ? 'planned' : 'skipped' }
+        else {
+          const record = installedOrca()
+          if (!record.orcaBotIds) result.group = {name, status:'pending', next:'factory bots --native → factory install orca --bots --wait'}
+          else {
+            try { result.group = await syncGroup(record, false) }
+            catch (error) {
+              result.group = { name, status:'pending', reason:error.message, next:'factory group' }
+              console.error('项目已安装，群聊未确认。' + error.message)
+            }
+          }
+        }
+      }
+      if (target === 'orca') result.panel = ['orca', 'plugin', 'install', directory]
+      print(result)
+    } finally {
+      rmSync(out, { recursive: true, force: true })
+    }
+  },
+
+  async group(args) {
+    const { values } = parse(args, { 'dry-run': { type:'boolean' } }, { max:0 })
+    print(await syncGroup(installedOrca(), !!values['dry-run']))
+  },
+
+  async workflow(args) {
+    const { values } = parse(args, { ...naming, team: { type: 'string' } }, { max: 0 })
+    const teamName = checkTeam(values.team ?? installedOrca()?.teamName)
+    const instance = explicitInstance(values, 'orca') ?? activeInstance(teamName)
+    const team = loadTeam(teamName)
+    const { WORKFLOW } = await load('contract.mjs')
+    print({ team: teamName, stages: WORKFLOW, bots: botMap(team, undefined, instance), orcaTeam: instance, orcaGroup: instance && orcaGroupName(instance) })
+  },
+
+  async init(args) {
+    const { values } = parse(args, {
+      runner: { type: 'string', default: 'codex' }, team: { type: 'string' }
+    }, { max: 0 })
+    if (!RUNNERS.includes(values.runner)) fail(`运行器不合法：${values.runner}（可选 ${RUNNERS.join('|')}）`)
+    const team = checkTeam(values.team)
+    const dir = join(root, '.factory')
+    const file = join(dir, 'config.json')
+    const gi = join(root, '.gitignore')
+    // Check all paths first, even if an existing configuration would be retained.
+    const hasDir = regularPath(dir, true)
+    const hasFile = regularPath(file)
+    regularPath(join(dir, 'local.json'))
+    const text = regularPath(gi) ? readFileSync(gi, 'utf8') : ''
+    if (hasFile) {
+      console.log('已存在 .factory/config.json，未覆盖。')
+    } else {
+      loadTeam(team)
+      const config = {
+        team, runner: values.runner, baseBranch: currentBranch(), concurrency: 2, maxRepairs: 1,
+        check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [],
+      }
+      if (!hasDir) mkdirSync(dir)
+      regularPath(dir, true)
+      writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { flag: 'wx' })
+      console.log('已生成 .factory/config.json')
+    }
+    const lines = new Set(text.split(/\r?\n/).map(s => s.trim()))
+    const missing = ['.factory/state/', '.factory/local.json'].filter(e => !lines.has(e) && !lines.has('/' + e))
+    if (missing.length) {
+      appendFileSync(gi, (text && !text.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n', {
+        flag: constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW
+      })
+      console.log(`已在 .gitignore 中添加：${missing.join('、')}`)
+    }
+    console.log('请先提交 .factory/config.json 与 .gitignore，再运行 factory run。')
+  },
+
+  async context(args) {
+    const { positionals } = parse(args)
+    const config = loadConfig()
+    const { knowledge } = await load('knowledge.mjs')
+    print(knowledge(root, config, positionals.join(' ')))
+  },
+
+  async add(args) {
+    const { values, positionals } = parse(args, { after: { type: 'string' } }, { min: 3, max: 3 })
+    const [id, title, body] = positionals
+    if (!TICKET_RE.test(id)) fail(`工单 id 不合法：${id}`)
+    if (!title.trim()) fail('标题不能为空')
+    const dependsOn = values.after === undefined ? [] : values.after.split(',').map(s => s.trim()).filter(Boolean)
+    for (const d of dependsOn) if (!TICKET_RE.test(d)) fail(`依赖工单 id 不合法：${d}`)
+    if (dependsOn.includes(id)) fail('工单不能依赖自身')
+    const { enqueue } = await load('engine.mjs')
+    print(enqueue(root, { id, title, body, dependsOn }))
+  },
+
+  async status(args) {
+    parse(args, {}, { max: 0 })
+    const { status } = await load('engine.mjs')
+    print(status(root))
+  },
+
+  async web(args) {
+    const { values } = parse(args, { port: { type: 'string', default: '4317' } }, { max: 0 })
+    if (!/^\d+$/.test(values.port) || Number(values.port) > 65535) fail('端口必须为 0 到 65535 之间的整数')
+    const { serve } = await load('web.mjs')
+    const server = await serve(root, loadConfig(), { port: Number(values.port) })
+    onInterrupt = () => server.close()
+    print(`只读看板 http://127.0.0.1:${server.address().port}/  按 Ctrl+C 关闭`)
+  },
+
+  async retry(args) {
+    const { positionals } = parse(args, {}, { min: 1, max: 1 })
+    if (!TICKET_RE.test(positionals[0])) fail(`工单 id 不合法：${positionals[0]}`)
+    const { retry } = await load('engine.mjs')
+    print(retry(root, positionals[0]))
+  },
+
+  async run(args) {
+    const { values } = parse(args, { watch: { type: 'boolean', default: false } }, { max: 0 })
+    const config = loadConfig()
+    const teamName = checkTeam(config.team)
+    const team = loadTeam(teamName)
+    const [{ run }, { createInvoker }, { knowledge }] =
+      await Promise.all([load('engine.mjs'), load('invoke.mjs'), load('knowledge.mjs')])
+    // Validate before claiming work and build every prompt from the same checked read.
+    const context = query => knowledge(root, config, query, { strict: true })
+    context('')
+    if (config.orcaTeam && [config.runner, ...Object.values(config.runners ?? {})].includes('orca')) {
+      const { inspectRoster } = await load('adapters/roster.mjs')
+      const ids = config.orcaBotIds
+      if (!ids) throw new Error('团队尚未绑定原生 ID，工单未领取。请执行 factory install orca --bots --wait')
+      if (!inspectRoster(team, config.orcaTeam, ids).ready) throw new Error('原生团队尚未就绪，工单未领取。请先核对 factory bots --native')
+    }
+    const invoke = createInvoker(root, config, team, ticket => context(`${ticket.title} ${ticket.body}`))
+    const ctrl = new AbortController()
+    onInterrupt = signal => {
+      if (ctrl.signal.aborted) {
+        if (signal === 'SIGINT') { console.error('\n再次中断，立即退出。'); process.exit(130) }
+        return
+      }
+      process.exitCode = signal === 'SIGTERM' ? 143 : 130
+      console.error('\n收到中断信号，正在停止（再按一次 Ctrl+C 强制退出）…')
+      ctrl.abort()
+    }
+    const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal })
+    print(tickets)
+    const bad = (Array.isArray(tickets) ? tickets : []).filter(t => ['held', 'failed'].includes(t?.state ?? t?.status))
+    if (bad.length && !ctrl.signal.aborted) {
+      console.error(`有 ${bad.length} 个工单处于 held/failed：${bad.map(t => t.id).join(', ')}`)
+      process.exitCode = 1
+    }
+  },
+
+  async bots(args) {
+    const { values } = parse(args, {
+      native: { type: 'boolean' }, offer: { type: 'boolean' },
+      agent: { type: 'string' }, 'dry-run': { type: 'boolean' }
+    }, { max: 0 })
+    if (values.native && values.offer) fail('--native 和 --offer 不能同时使用')
+    if (!values.offer && (values['dry-run'] || values.agent !== undefined)) fail('--agent 与 --dry-run 仅用于 --offer')
+    if (values.native || values.offer) {
+      const installed = installedOrca()
+      if (!installed?.orcaTeam) fail('先用 factory install orca --team-name <名称> 安装独立实例')
+      const team = loadTeam(installed.teamName)
+      const { offerRoster, inspectRoster } = await load('adapters/roster.mjs')
+      const report = values.offer ? offerRoster(team, installed.orcaTeam, {agent:values.agent, dryRun:!!values['dry-run'], expectedIds:installed.orcaBotIds})
+        : inspectRoster(team, installed.orcaTeam, installed.orcaBotIds)
+      print(report)
+      if (values.native && !report.ready) process.exitCode = 1
+      return
+    }
+    const { checkBots } = await load('install.mjs')
+    const report = checkBots(root, join(homedir(), '.orca', 'bots'))
+    print(report)
+    if (!report.ok) process.exitCode = 1
+  },
+
+  async retro(args) {
+    const { values } = parse(args, { write: { type: 'boolean', default: false } }, { max: 0 })
+    const [{ status }, { retro }] = await Promise.all([load('engine.mjs'), load('retro.mjs')])
+    print(retro(root, status(root), { write: values.write }))
+  },
+}
+
+let onInterrupt = signal => { console.error('\n已中断。'); process.exit(signal === 'SIGTERM' ? 143 : 130) }
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => onInterrupt(signal))
+
+async function main(argv) {
+  const [cmd, ...rest] = argv
+  if (!cmd || ['help', '-h', '--help'].includes(cmd)) { console.log(HELP); return }
+  if (!Object.hasOwn(commands, cmd)) fail(`未知命令：${cmd}`)
+  if (rest.includes('-h') || rest.includes('--help')) { console.log(HELP); return }
+  await commands[cmd](rest)
+}
+
+main(process.argv.slice(2)).catch(err => {
+  if (err instanceof UsageError) {
+    console.error(`错误：${err.message}\n运行 factory help 查看用法。`)
+    process.exitCode = 2
+  } else {
+    console.error(`错误：${err?.message ?? err}`)
+    process.exitCode = 1
+  }
+})

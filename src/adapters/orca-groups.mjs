@@ -1,0 +1,79 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, rmdirSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { orcaNameKey, ROLES } from '../contract.mjs'
+
+const database = join(homedir(), 'Library/Application Support/Orca/orchestration.db')
+const uiLock = join(tmpdir(), 'factory-orca-group-' + (process.getuid?.() ?? 'desktop'))
+const sqlite = process.platform === 'darwin' ? '/usr/bin/sqlite3' : 'sqlite3'
+
+// No message, session or folder data. Never interpolate project input into SQL.
+// JSON aggregation returns [] for an empty table. Empty output is a read error.
+const query = `
+SELECT json_group_array(json_object(
+  'id', g.id, 'name', json_extract(g.record, '$.name'),
+  'members', json((SELECT json_group_array(json_extract(m.value, '$.botId'))
+                   FROM json_each(g.record, '$.members') m)),
+  'local', json_type(g.record, '$.members'),
+  'remote', CASE json_type(g.record, '$.remoteMembers')
+              WHEN 'array' THEN json_array_length(g.record, '$.remoteMembers')
+              ELSE CASE WHEN json_type(g.record, '$.remoteMembers') IS NULL THEN 0 ELSE -1 END END
+)) FROM bot_groups g;`
+
+const valid = text => typeof text === 'string' && text.trim() && text.trim() === text
+
+function existing(db, name, ids) {
+  const result = spawnSync(sqlite, ['-readonly', '-batch', '-init', '/dev/null', db, query], {
+    stdio:['ignore', 'pipe', 'ignore'], encoding:'utf8', timeout:3000, maxBuffer:4 * 1024 * 1024
+  })
+  let rows
+  if (result.status === 0) {
+    try { rows = JSON.parse(result.stdout) } catch { /* fail closed */ }
+  }
+  if (!Array.isArray(rows) || rows.some(g => !valid(g?.id) || !valid(g.name))) {
+    throw Error('无法只读核实 Orca 群组，请检查本机 Orca 数据库和 sqlite3 版本。')
+  }
+  const matches = rows.filter(group => orcaNameKey(group.name) === orcaNameKey(name))
+  if (!matches.length) return
+  const [group] = matches
+  if (matches.length !== 1 || group.name !== name) throw Error('Orca 群名冲突，已停止创建，请使用其他团队名。')
+  if (group.local !== 'array' || group.remote !== 0 || group.members.length !== ids.size ||
+      new Set(group.members).size !== ids.size || !group.members.every(id => ids.has(id))) {
+    throw Error('Orca 同名群成员与六岗 ID 不一致，已保留原群，请核对团队名和机器人前缀。')
+  }
+  return group.id
+}
+
+export function ensureGroup({ name, bots, create, dryRun = false }, {
+  database: db = database, lockPath = uiLock, attempts = 25, intervalMs = 250
+} = {}) {
+  const ids = new Set(bots.map(bot => bot.id))
+  if (!valid(name) || ids.size !== ROLES.length + 1 || ids.size !== bots.length || !bots.every(bot => valid(bot.id))) {
+    throw Error('Orca 群名无效或缺少六个不同的机器人 ID。')
+  }
+  const read = () => existing(db, name, ids)
+  let id = read()
+  if (id) return { name, status:'ready', id }
+  if (dryRun) return { name, status:'missing' }
+  if (typeof create !== 'function') throw Error('未提供 Orca 原生群组创建驱动。')
+
+  // All projects use one desktop. A concurrent installation must not click in
+  // another project's dialog. Re-read after locking in case a peer finished.
+  try { mkdirSync(lockPath, {mode:0o700}) }
+  catch { throw Error('无法独占 Orca 建群窗口，请检查其他安装任务和锁目录 ' + lockPath) }
+  try {
+    id = read()
+    if (id) return { name, status:'ready', id }
+    create({ name, bots })
+    const sleeper = new Int32Array(new SharedArrayBuffer(4))
+    for (let i = 0; i < attempts; i++) {
+      if (i) Atomics.wait(sleeper, 0, 0, intervalMs)
+      id = read()
+      if (id) return { name, status:'created', id }
+    }
+    throw Error('尚未确认 Orca 群组和六岗成员，已停止。请先检查原生群聊，勿重复提交。')
+  } finally {
+    rmdirSync(lockPath)
+  }
+}

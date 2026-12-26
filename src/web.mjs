@@ -1,0 +1,151 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { status } from './engine.mjs'
+
+const states = ['queued', 'running', 'merged', 'failed', 'held']
+const page = fileURLToPath(new URL('./web.html', import.meta.url))
+const stages = new Set([...states, 'start', 'spec', 'build', 'check', 'review', 'repair', 'approve',
+  'integrate', 'integration-check', 'fast-forward'])
+const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0
+const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
+  ? new Date(value).toISOString() : null
+const label = s => typeof s === 'string' ? s
+  .replace(/(?:bearer\s+|(?:password|token|api[-_]?key|secret)\s*[:=]\s*)\S+|(?:sk-|ghp_)\S{12,}/gi, '[redacted]')
+  .slice(0, 180) : ''
+
+// Refuse links at every level. Never accept a path from the HTTP client.
+function regular(file, limit = Infinity) {
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  return stat?.isFile() && stat.size <= limit && realpathSync(file) === file
+}
+
+function evidence(directory, file) {
+  try {
+    const path = join(directory, file)
+    return regular(path, 8 * 1024 * 1024) ? readFileSync(path, 'utf8') : ''
+  } catch { return '' }
+}
+
+function verdict(directory, role, round, allowed) {
+  try {
+    const { verdict } = JSON.parse(evidence(directory, `${round}-${role}.json`))
+    return allowed.includes(verdict) ? verdict : null
+  } catch { return null }
+}
+
+function summarize(root, item) {
+  const { id, state } = item
+  if (!states.includes(state)) throw new Error('Invalid state')
+  const attempt = count(item.attempt)
+  const directory = join(root, '.factory/state/runs', id, String(attempt))
+  const events = []
+  let round = 0
+  let review = null
+  let approval = null
+  if (attempt && state !== 'queued') {
+    for (const line of evidence(directory, 'events.jsonl').split('\n')) {
+      try {
+        const e = JSON.parse(line)
+        const at = date(e.at)
+        if (!at || !stages.has(e.stage)) continue
+        round = count(e.round) || round
+        events.push({ stage: e.stage, at, round })
+      } catch { /* An append may still be in flight. */ }
+    }
+    const lastReview = events.findLast(e => e.stage === 'review')
+    if (lastReview) review = verdict(directory, 'review', lastReview.round, ['PASS', 'FAIL'])
+    if (events.some(e => e.stage === 'approve')) approval = verdict(directory, 'approve', round, ['MERGE', 'HOLD'])
+  }
+  return {
+    id, title: label(item.title), state, attempt, round, review, approval, events,
+    stage: stages.has(item.stage) ? item.stage : events.at(-1)?.stage ?? state,
+    dependsOn: item.dependsOn.filter(id =>
+      typeof id === 'string' && /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)),
+    updatedAt: date(item.updatedAt) ?? date(item.createdAt)
+  }
+}
+
+function knowledgeSummary(root, source) {
+  const entry = typeof source.entry === 'string' ? source.entry : 'README.md'
+  let available = false
+  try {
+    const dir = resolve(root, source.root)
+    const file = resolve(dir, entry)
+    const rel = relative(dir, file)
+    available = !isAbsolute(entry) && !rel.startsWith('..' + sep) && !isAbsolute(rel)
+      && /\.md$/i.test(entry) && regular(file)
+  } catch { /* A missing external library should not hide the board. */ }
+  const kind = ['architecture', 'product'].includes(source.kind) ? source.kind : 'other'
+  return { kind, entry: label(basename(entry)), required: !!source.required, available }
+}
+
+function readQueue(root) {
+  // status() creates an absent queue, so skip it until the first enqueue.
+  const queue = join(root, '.factory/state/queue')
+  if (!lstatSync(queue, { throwIfNoEntry: false })) return []
+  if (realpathSync(queue) !== queue) throw new Error('Linked queue')
+  for (const file of readdirSync(queue)) {
+    if (file.endsWith('.json') && !regular(join(queue, file), 8 * 1024 * 1024)) throw new Error('Invalid record')
+  }
+  return status(root).map(item => summarize(root, item))
+}
+
+function board(root, config) {
+  const tickets = readQueue(root)
+  const stats = {
+    total: tickets.length, queued: 0, running: 0, merged: 0, held: 0, failed: 0,
+    reviews: 0, repairs: 0, firstPass: 0, approvalHolds: 0
+  }
+  for (const item of tickets) {
+    stats[item.state]++
+    stats.reviews += item.events.filter(e => e.stage === 'review').length
+    const repairs = item.events.filter(e => e.stage === 'repair').length
+    stats.repairs += repairs
+    if (item.state === 'merged' && repairs === 0) stats.firstPass++
+    if (item.approval === 'HOLD') stats.approvalHolds++
+  }
+  return {
+    team: label(config.orcaTeam?.name ?? config.team ?? 'standard'), baseBranch: label(config.baseBranch), runner: label(config.runner ?? 'codex'),
+    concurrency: count(config.concurrency ?? 2), maxRepairs: count(config.maxRepairs ?? 1),
+    knowledge: (config.knowledge ?? []).map(source => knowledgeSummary(root, source)),
+    updatedAt: new Date().toISOString(), stats, tickets
+  }
+}
+
+export async function serve(root, config, { port = 4317 } = {}) {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid board port')
+  root = realpathSync(root)
+  const server = createServer((req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Frame-Options', 'DENY')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    const send = (code, body, type = 'text/plain') => {
+      res.writeHead(code, { 'Content-Type': type + '; charset=utf-8' })
+      res.end(body)
+    }
+    const { host, origin } = req.headers
+    const suffix = req.socket.localPort === 80 ? '' : ':' + req.socket.localPort
+    if (!['127.0.0.1' + suffix, 'localhost' + suffix].includes(host) ||
+        (origin && origin !== 'http://' + host) ||
+        (req.headers['sec-fetch-site'] === 'cross-site' && req.headers['sec-fetch-dest'] !== 'document')) {
+      return send(403, 'Forbidden')
+    }
+    if (req.method !== 'GET') return send(405, 'GET only')
+    const route = req.url.split('?')[0]
+    try {
+      if (route === '/' && regular(page)) return send(200, readFileSync(page), 'text/html')
+      if (route === '/api/board') return send(200, JSON.stringify(board(root, config)), 'application/json')
+      return send(404, 'Not found')
+    } catch { return send(503, 'Board unavailable') }
+  })
+  server.listen(port, '127.0.0.1')
+  await once(server, 'listening')
+  return server
+}

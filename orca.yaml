@@ -1,0 +1,2 @@
+scripts:
+  run: "node bin/factory.mjs run --watch"

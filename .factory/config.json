@@ -1,0 +1,27 @@
+{
+  "team": "standard",
+  "runner": "codex",
+  "baseBranch": "main",
+  "concurrency": 2,
+  "maxRepairs": 1,
+  "check": [
+    "npm",
+    "test"
+  ],
+  "protectedPaths": [
+    ".github/",
+    ".env*",
+    "**/.env*",
+    ".codex/",
+    ".agents/skills/",
+    "teams/",
+    "AGENTS.md",
+    "orca.yaml",
+    "src/engine.mjs",
+    "src/invoke.mjs",
+    "src/contract.mjs",
+    "src/adapters/",
+    "src/orca.mjs"
+  ],
+  "knowledge": []
+}

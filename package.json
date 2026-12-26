@@ -1,0 +1,37 @@
+{
+  "name": "@zlink-cloudtech/software-factory",
+  "version": "0.2.2",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "factory": "./bin/factory.mjs"
+  },
+  "scripts": {
+    "build": "node bin/factory.mjs build",
+    "test": "node --test test/*.test.mjs",
+    "check": "npm run build && npm test",
+    "lint": "node scripts/lint.mjs"
+  },
+  "description": "A local, evidence-driven software delivery workflow for Orca, Codex and DSH",
+  "files": [
+    "bin/factory.mjs",
+    "src/**/*.mjs",
+    "src/web.html",
+    "teams/standard.json",
+    "docs/operations.md",
+    "docs/evolution.md",
+    "docs/architecture.md",
+    "docs/product/index.md"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zlink-cloudtech/software-factory.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

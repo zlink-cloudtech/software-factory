@@ -1,0 +1,169 @@
+# 软件工厂运行手册
+
+以下命令在目标项目的 Git 根目录执行。默认使用 `standard` 团队，岗位和默认机器人名称以 `src/contract.mjs` 与 `teams/standard.json` 为准。首次接入和提交步骤见 [README](../README.md)。
+
+## 构建与安装
+
+```sh
+factory build [orca|codex|dsh] [--team 团队] [--out 路径]
+factory install <orca|codex|dsh> [--dry-run] [--team 团队] [--bots] [--takeover]
+factory install orca [--team 模板] [--team-name "显示名"] [--bot-prefix 前缀] [--project-only] [--dry-run]
+factory install orca --bots --wait
+factory group [--dry-run]
+factory install dsh [--profile 名称 | --project-only] [--dry-run] [--team 团队]
+factory init --runner <orca|codex|dsh> [--team 团队]
+factory workflow [--team 团队]
+factory bots [--native]
+factory bots --offer [--agent dsh] [--dry-run]
+```
+
+核心 CLI `factory` 只在工厂源码和 `npm pack` 生成的发行包里。`factory build` 根据 `teams/<团队>.json` 渲染原生插件包，默认构建 `orca`、`codex`、`dsh` 全部平台到当前目录的 `dist/`，可只构建一个平台，并用 `--out` 指定输出目录。`dist/<平台>` 只是原生插件包，不含 `src/` 与 `bin/`，不能自举运行，各平台插件都复用 PATH 中的 `factory` CLI。
+
+`factory install` 先在临时目录构建目标平台，再安装到目标项目，不改动任何 `dist/`。平台包位于 `.factory/tools/<平台>/`，项目技能入口 `.agents/skills/<team>-factory-<平台>/SKILL.md`，安装记录位于 `.factory/installs/<平台>.json`。多个平台可共存。先用 `--dry-run` 预览。安装器保留项目已有的非托管 `AGENTS.md`、`orca.yaml` 与 `.agents/plugins/marketplace.json`，拒绝覆盖本地改过的托管文件。升级适配时重跑对应安装命令。
+
+`standard` 团队包含协调员和五个模型岗位。协调员 `coordinator` 默认名 `Factory Coordinator`，只操作队列，不进入自动执行序列。模型岗位按流程顺序为 `spec`、`build`、`review`、`repair`、`approve`，默认名称分别是 `Factory Planner`、`Factory Builder`、`Factory Inspector`、`Factory Fixer`、`Factory Approver`，均来自 `src/contract.mjs` 的 `botMap`。`spec`、`review`、`approve` 只读，`build`、`repair` 具有工作区写权限。评审末行输出 `PASS` 或 `FAIL`，审批末行输出 `MERGE` 或 `HOLD`。
+
+| 平台 | 项目内安装内容 |
+| --- | --- |
+| `orca` | 项目级 `orca.yaml`、`.factory/tools/orca/bots/<role>/SOUL.md` 与 `SKILL.md` 六份岗位定义、原生侧栏 `orca-plugin.json` 与 `panel/index.html` |
+| `codex` | `.codex/agents/` 下六个岗位 TOML，项目 `.agents/plugins/marketplace.json`（已存在则保留），`.factory/tools/codex/` 下 `plugin.json`、`.codex-plugin/plugin.json` 和 `skills/` |
+| `dsh` | `.factory/tools/dsh/` 下 `package.json`、`cordis.patch.yml` 与 `skills/<team>-dsh-<role>/`，不写入 `.agents/skills/` 下的六个岗位技能 |
+
+安装完所需适配后，运行 `factory init --runner codex`、`factory init --runner dsh` 或 `factory init --runner orca` 生成 `.factory/config.json`。重复执行 `init` 会补全 `.gitignore` 并保留原配置。
+
+### 平台原生启用
+
+Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管理器，使用 `factory install codex --activate` 或 `factory install orca --activate`。Codex 将项目登记为本地市场并安装插件。Orca 如果要求审批，请核对来源、权限和内容，用它提供的指纹执行 `factory install orca --activate --approve <指纹>`。插件内容变化时旧指纹会失效。
+
+`factory install dsh` 默认把 `.factory/tools/dsh` 项目包通过 `dsh plugin --profile web add link:<项目/.factory/tools/dsh>` 原生注册到 DSH 的 `web` profile。该步骤需要本机 `dsh` 命令，可能触发 profile 重启，`.factory/tools/dsh` 目录须保留。同名包重装时链接到当前项目。可用 `--profile headless` 注册到其他 profile，`--project-only` 只安装项目包不调用 DSH，`--dry-run` 不调用 DSH。`factory install dsh` 的注册确认失败时项目文件已安装，修复后重试即可。
+
+`factory install codex` 生成的 `.factory/tools/codex` 是 Codex 原生插件目录，用户在 Codex 原生插件市场中选择启用。
+
+`factory install orca` 生成原生侧栏 `orca-plugin.json` 与 `panel/index.html`。安装后在项目运行 `orca plugin install ./.factory/tools/orca`，批准指纹后启用静态岗位与流程侧栏。侧栏只展示岗位与流程参考，实时看板使用 `factory web`。
+
+<a id="orca-run"></a>
+## 用 Orca 执行工单
+
+`factory install orca` 生成项目版 Orca 配置、六份岗位定义与原生侧栏。六个岗位的 `SOUL.md` 和 `SKILL.md` 位于 `.factory/tools/orca/bots/<role>/`，项目级 `orca.yaml` 提供启动命令，`orca-plugin.json` 提供静态侧栏。安装默认只在项目内写入，不需要预建原生 bot，也不改 `HOME`。
+
+在 Orca 终端中运行 `factory run --watch` 时，默认使用 `runner` 指定的 `codex` 或 `dsh` 直接执行各岗位。也可在配置中逐岗位选择 `orca` 或其他 runner。实际执行队列的是独立的 `factory run` 进程，按岗位启动新会话，不依赖常驻 bot。
+
+### 项目团队实例
+
+`--team` 选择团队模板，`--team-name` 设置实例的显示名，`--bot-prefix` 设置实例的原生机器人名前缀。三者分开：`--team` 只是模板，另外两个决定本项目的原生名称。默认团队为 Factory Team，六个岗位为 `Factory Coordinator`、`Factory Planner`、`Factory Builder`、`Factory Inspector`、`Factory Fixer`、`Factory Approver`。`--team-name MyName` 得到 MyName Team 与 MyName 六岗；`--bot-prefix` 单独覆盖岗位前缀。例如：
+
+```sh
+factory install orca --team standard --team-name "Payments 工厂" --bot-prefix Payments
+```
+
+这会生成独立的项目团队，原生名称为 `Payments Coordinator`、`Payments Planner`、`Payments Builder`、`Payments Inspector`、`Payments Fixer`、`Payments Approver`，以 `Payments` 替换默认模板中的 `Factory`。首次安装只生成 Orca 团队计划，尚未注册的机器人报告 `pending`；原生机器人创建卡片仍由 Orca 聊天中的所有者按原流程确认。生效的实例保存在 `.factory/installs/orca.json`，旧的 `orcaBots` 映射被实例路由替代，不再生效。同一项目同时只有一个活动实例；同名但成员不同的群不修改，旧机器人保持不变。
+
+执行 `factory workflow` 查看当前团队模板的阶段与岗位机器人映射；执行 `factory bots --native` 查看 Orca 实际注册的机器人及技能是否与安装记录一致。
+
+### 准备原生机器人
+
+没有旧机器人时，可在 Orca 中手工新建六个机器人，名称须与 `factory workflow` 中的映射完全一致，否则无法绑定技能。已有 Orca bot 时，可执行 `factory bots --offer [--agent dsh] [--dry-run]`：它只在现有 Orca bot 的聊天中显式运行，向机主提议六张创建卡片。卡片必须由机器人所有者本人点击 Create bot 确认，工厂不能也不应自动确认。建议先加 `--dry-run` 预览提议内容。历史同名机器人应改用新前缀避免冲突；已有待处理的提议时不要重复提交。
+
+### 绑定、群同步与升级
+
+项目安装与原生注册是分开的：安装默认不激活旧机器人，也不创建机器人。机器人齐备后执行 `factory install orca --bots --wait`，等待六个原生机器人全部注册完成再绑定技能；绑定完成后自动同步原生群。已绑定实例升级重跑 `factory install orca` 也会同步，`factory install orca --project-only` 跳过同步。独立检查或补建群执行 `factory group [--dry-run]`。群同步需要 macOS Orca 1.4.321，原生界面须已解锁、授予辅助功能权限并显示 Bots 侧栏；工厂通过 `sqlite3` 只读核对群名与六个机器人 ID，同名但成员不同的群不修改。`--takeover` 仅在明确要接管已有身份时使用，它包含 `--bots` 的效果，会把原 `SOUL.md` 备份为同目录的 `.<team>-factory-SOUL.<sha256>.bak` 后再写入工厂身份，保留机器人 ID、群聊、`bot.json` 与模型，不修改 `bot.json`，并保护用户之后的编辑。绑定按当前实例路由查找同名机器人，缺失或重名时报错。
+
+命名实例首次运行前，使用 `factory install orca --bots --wait` 固定六个原生 ID。启动时若有同名机器人被换成新 ID，`factory bots --native` 会显示 `id-mismatch`，运行器会在领取工单前停止。派单使用已绑定的 ID。
+
+多实例共用同一项目时，一次只保留一个活动实例。切换前先停止正在运行的 watcher；回切时使用 `--team-name` 并加 `--bots --wait`，完成后重启。
+
+原生 `orca` runner 需要用户预先注册 Orca 机器人，并在启动环境中提供 `ORCA_TERMINAL_HANDLE`。原生 Orca runner 的每个阶段都在新聊天中执行，各岗位使用实例路由的机器人身份；协调员 `coordinator` 只操作队列，不进入自动执行序列，实例路由同样为它分配 `<前缀> Coordinator`（默认 `Factory Coordinator`）。下表以默认前缀 `Factory` 为例：
+
+| 阶段 | 岗位名称 | 机器人（默认前缀） |
+| --- | --- | --- |
+| `spec` | 规格 | `Factory Planner` |
+| `build`、`repair` | 开发与修复 | `Factory Builder`、`Factory Fixer` |
+| `review` | 独立评审 | `Factory Inspector` |
+| `approve` | 审批 | `Factory Approver` |
+
+原生 Orca runner 的会话权限取决于 Orca，工厂无法像 Codex 和 DSH 那样约束，只用于可信项目。阶段超时先确认机器人已停止，再核查阶段证据 `.factory/state/runs/<id>/<attempt>/` 与工作树现场，然后决定是否重试。
+
+## 配置与权限
+
+共享配置位于 `.factory/config.json`。本机路径和模型选择可写入被忽略的 `.factory/local.json`。本地配置按顶层键覆盖共享配置，覆盖 `knowledge` 时应提供完整数组。修改配置后重启常驻进程。
+
+| 字段 | 初始值 | 用途 |
+| --- | --- | --- |
+| `team` / `baseBranch` | `standard` / 初始化时的分支 | 选择团队及本地合入分支 |
+| `runner` / `runners` | `codex` / 未设置 | 默认运行器，以及按岗位覆盖的运行器 |
+| `workspaceProvider` | 未设置 | 工作树提供方，可选 `orca` 或 `git` |
+| `concurrency` / `maxRepairs` | 2 / 1 | 并行工单数 1–64，每单每次尝试的修复上限 0–50 |
+| `pollMs` | 1000 | 常驻时的轮询间隔，单位毫秒 |
+| `check` | `["npm","test"]` | 检查命令与参数数组，不经 shell 拼接，评审前及集成后各执行一次 |
+| `checkEnv` | `[]` | 额外允许检查进程继承的环境变量名 |
+| `checkTimeoutMs` / `agentTimeoutMs` | 300000 / 1800000 | 分别限制一次检查和一次岗位执行的时间 |
+| `protectedPaths` | `[".github/",".env*"]` | 按项目增加保护路径。引擎始终保护 `.factory/` 和 `.gitmodules`，并拦截删除与类型变更 |
+
+检查进程默认只继承已有的 `PATH`、`HOME`、`TMPDIR`、`TMP`、`TEMP`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot`、`USERPROFILE` 和 `PATHEXT`。例如测试依赖 Java 时可追加 `"checkEnv": ["JAVA_HOME"]`。白名单只约束检查命令，岗位进程仍继承启动环境。工作树提供 Git 隔离，检查脚本仍可访问本机文件。只在可信项目运行，凭证交由运行器管理。
+
+### 运行器选择
+
+`runner` 指定默认运行器，可取 `codex`、`dsh`、`orca` 或 `command`。`runners` 按岗位覆盖默认值。示例：
+
+```json
+{
+  "runner": "codex",
+  "runners": { "spec": "dsh", "repair": "dsh" },
+  "dshPatches": { "spec": "spec.patch.yaml", "repair": "repair.patch.yaml" }
+}
+```
+
+`dsh` runner 默认使用用户本机的 DSH 默认模型，发行包不再内置模型补丁。`dshPatches` 是可选的逐岗补丁路径，相对项目根目录解析，不配置时沿用用户默认模型。`workspaceProvider` 可选 `orca` 或 `git`，默认 `runner` 为 `orca` 时使用 `orca worktree`，其余 headless runner 使用 `git worktree`。
+
+Codex 和 DSH 对 `spec`、`review`、`approve` 使用只读权限，对 `build`、`repair` 使用工作区写权限。接入其他 agent 时可配置 `"runner": "command"` 和 `"command": ["my-agent", "--stdio"]`。程序从 stdin 读取提示词，在 stdout 返回最终结果，自行落实 `FACTORY_PERMISSION` 权限，按 `FACTORY_ROLE` 区分岗位。评审和审批需给出非空证据，末行分别为 `PASS` 或 `FAIL`、`MERGE` 或 `HOLD`。
+
+## 产品与架构知识库示例
+
+`factory context "查询词"` 只读取本机文件并打印有来源的摘要和缺口，不调用模型。`factory run` 会按工单标题与正文检索。每个 `root` 均可能扫描入口以外的相关 Markdown，请把根目录限制在获准使用的资料范围内。
+
+以下为可选的通用产品和架构知识库示例，适用于任意项目。L0 为跨系统总览，L1 为子系统边界，L2 为实现细节，未建成的层级可保持 `required: false` 或不登记。
+
+```json
+{
+  "knowledge": [
+    { "kind": "product", "root": "docs/product", "entry": "index.md", "required": true },
+    { "kind": "architecture", "root": "docs/architecture", "entry": "README.md", "required": true },
+    { "kind": "architecture", "root": "docs/architecture/modules", "entry": "README.md", "required": false }
+  ]
+}
+```
+
+产品库记录需求、范围和验收边界，架构库分别维护总览与模块资料。`root` 使用绝对路径或相对目标项目的路径，`entry` 使用库内相对 Markdown 路径，避开符号链接和 `..`。`required: true` 的入口缺失、不可读或为空时会阻止 `run` 启动，每个岗位执行前也会复查。入口可用不代表内容完整，先用 `factory context` 检查实际引用。请只接入获准使用的资料。
+
+## 持续运行与恢复
+
+启动前确认工作树干净、当前分支与 `baseBranch` 一致，且没有未完成的合并或变基。每个项目仅运行一个协调器。
+
+```sh
+factory run --watch
+```
+
+在同一项目的另一终端查看进度。
+
+```sh
+factory status
+factory web --port 4317
+```
+
+看板仅监听 `127.0.0.1`，端口设为 `0` 可自动分配。`/` 为页面，`/api/board` 为只读 JSON。看板隐藏正文和原始日志，但会显示标题，勿在工单中放入凭证。两个前台进程可分别用 Ctrl+C 停止。
+
+一次性 `factory run` 处理当前可执行工单后退出。依赖未合入的任务保持 `queued`。`--after` 只能引用已入队的工单，多个 ID 用逗号分隔。存在 `held` 或 `failed` 时退出码为 1，收到 SIGINT 或 SIGTERM 时分别为 130 或 143。
+
+| 状态 | 恢复方法 |
+| --- | --- |
+| `held` | 核查受保护路径、审批、修复预算、分支状态或集成冲突。解决原因后再重试 |
+| `failed` | 检查运行器、超时、必需资料或无效裁定。先查看 `.factory/state/runs/<id>/<attempt>/` 的阶段证据 |
+| 异常退出后遗留的 `running` | 重启协调器时核对已记录的集成提交。已合入则记为 `merged`，否则记为 `failed`，不会自动重放 |
+
+队列位于 `.factory/state/queue/`。确认旧进程已退出后重新启动即可，不要手动删锁或改写状态。用 `git worktree list` 或 Orca 工作树列表查看保留的现场。确认需要重做时执行 `factory retry GW-1`，仅限 `held` 或 `failed`，随后由协调器在新的分支和工作树中处理。
+
+## 复盘与扩展
+
+`factory retro` 输出报告，`factory retro --write` 生成 `.agents/notes/factory/` 下的复盘草稿。审核并提交新文件，避免下一批工单因工作树不干净而暂停。改进建议另开工单，独立复核后再将长期结论归入 `docs/`，详见[复盘与知识晋升](evolution.md)。
+
+新增团队可参照 `teams/standard.json` 编写团队定义，保留协调员和五个模型岗位。在工厂仓库执行 `factory build --team billing` 构建示例团队 billing，随后在目标仓库执行 `factory install codex --team billing` 和 `factory init --team billing --runner codex`。已有项目需显式修改配置中的 `team`。

@@ -1,0 +1,76 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Require a matching stable version
+        run: |
+          node --input-type=module <<'JS'
+          import pkg from './package.json' with { type: 'json' }
+          if (pkg.name !== '@zlink-cloudtech/software-factory' ||
+              !/^\d+\.\d+\.\d+$/.test(pkg.version) ||
+              process.env.GITHUB_REF_NAME !== 'v' + pkg.version) {
+            throw Error('Expected a stable tag matching package.json')
+          }
+          JS
+      - run: npm run lint
+      - name: Ensure SQLite is available for adapter tests
+        run: command -v sqlite3 || (sudo apt-get update -qq && sudo apt-get install -y sqlite3)
+      - run: npm run check
+      - run: npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: zlink-cloudtech-software-factory-*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish verified tarball to npmjs
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          url="https://registry.npmjs.org/@zlink-cloudtech%2fsoftware-factory/$version"
+          code=$(curl --silent --show-error --output metadata.json --write-out '%{http_code}' "$url")
+          file="zlink-cloudtech-software-factory-$version.tgz"
+          case "$code" in
+            200)
+              actual="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+              test "$actual" = "$(node -p 'require("./metadata.json").dist.integrity')" || exit 1
+              echo 'The same tarball is already published.'
+              ;;
+            404)
+              npm publish "./$file" --ignore-scripts --access public --provenance --registry=https://registry.npmjs.org/
+              ;;
+            *) echo "npm registry returned HTTP $code"; exit 1 ;;
+          esac
