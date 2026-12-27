@@ -297,7 +297,9 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     }
     assert.ok(agents.includes('.factory/tools/' + target + '/skills/'));
   }
-  assert.match(read('orca/orca.yaml'), /--runner orca.*已注册机器人/);
+  assert.match(read('orca/orca.yaml'), /--runner orca.*已命名实例.*六个已绑定的机器人 ID.*原生群.*普通终端/);
+  assert.match(read('orca/AGENTS.md'), /persistent group session/);
+  assert.match(read('orca/.agents/skills/sample-factory/SKILL.md'), /Orca automations and group receipts/);
   for (const role of ['coordinator', ...ROLES]) {
     const definition = role === 'coordinator' ? team.coordinator : team.roles[role];
     const toml = parseToml(read(`codex/.codex/agents/${role}.toml`));
@@ -306,6 +308,12 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     const stage = WORKFLOW.find(s => s.role === role);
     const artifacts = [toml.developer_instructions, read(`orca/bots/${role}/SOUL.md`),
       read(`orca/bots/${role}/SKILL.md`), read(`dsh/skills/sample-dsh-${role}/SKILL.md`)];
+    for (const text of artifacts.slice(1, 3)) {
+      assert.ok(text.includes('--runs-in chat:<memberSessionId> --once'));
+      assert.ok(text.includes('固定群会话') && text.includes('逐单核对工单、岗位与工作树'));
+      assert.doesNotMatch(text, /FACTORY_RESULT_|orca orchestration reply|--chat new|ORCA_TERMINAL_HANDLE/);
+    }
+    for (const text of [artifacts[0], artifacts[3]]) assert.ok(!text.includes('--runs-in chat:'));
     for (const text of artifacts) {
       assert.ok(text.includes('factory-docs') && text.includes('factory-mcp-builder'));
       assert.ok(text.includes(definition.prompt ?? definition));

@@ -58,7 +58,7 @@ Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管�
 
 `factory install orca` 生成项目版 Orca 配置、六份岗位定义与原生侧栏。六个岗位的 `SOUL.md` 和 `SKILL.md` 位于 `.factory/tools/orca/bots/<role>/`，项目级 `orca.yaml` 提供启动命令，`orca-plugin.json` 提供静态侧栏。安装默认只在项目内写入，不需要预建原生 bot，也不改 `HOME`。
 
-在 Orca 终端中运行 `factory run --watch` 时，默认使用 `runner` 指定的 `codex` 或 `dsh` 直接执行各岗位。也可在配置中逐岗位选择 `orca` 或其他 runner。实际执行队列的是独立的 `factory run` 进程，按岗位启动新会话，不依赖常驻 bot。
+在普通终端运行 `factory run --watch` 即可。执行队列的是独立的 `factory run` 进程。默认运行器由 `runner` 指定，`runners` 可按岗位覆盖。任何岗位使用 `orca` 都要求已命名的活动实例、六个不同的已绑定机器人 ID 和对应的本机原生群。核验失败时不会领取工单，也不会改走私聊。
 
 ### 项目团队实例
 
@@ -70,7 +70,7 @@ factory install orca --team standard --team-name "Payments 工厂" --bot-prefix 
 
 这会生成独立的项目团队，原生名称为 `Payments Coordinator`、`Payments Planner`、`Payments Builder`、`Payments Inspector`、`Payments Fixer`、`Payments Approver`，以 `Payments` 替换默认模板中的 `Factory`。首次安装只生成 Orca 团队计划，尚未注册的机器人报告 `pending`；普通安装不在 Orca 聊天里发卡，新机器人的注册走 `--setup`（或选用下文的可选发卡方式）。生效的实例保存在 `.factory/installs/orca.json`，旧的 `orcaBots` 映射被实例路由替代，不再生效。同一项目同时只有一个活动实例；同名但成员不同的群不修改，旧机器人保持不变。
 
-执行 `factory workflow` 查看当前团队模板的阶段与岗位机器人映射；执行 `factory bots --native` 查看 Orca 实际注册的机器人及技能是否与安装记录一致。
+执行 `factory workflow` 查看当前团队模板的阶段与岗位机器人映射。用 `factory bots --native` 核对原生身份与暂停状态，用 `factory bots` 核对托管技能和身份文件。
 
 ### 准备原生机器人
 
@@ -92,7 +92,9 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 
 多个团队可共存，每个项目一次启用一个实例。先停 watcher，使用 `--team-name` 和 `--bots --wait` 切回已注册的团队，然后重启。
 
-原生 `orca` runner 需要用户预先注册 Orca 机器人，并在启动环境中提供 `ORCA_TERMINAL_HANDLE`。原生 Orca runner 的每个阶段都在新聊天中执行，各岗位使用实例路由的机器人身份；协调员 `coordinator` 只操作队列，不进入自动执行序列，实例路由同样为它分配 `<前缀> Coordinator`（默认 `Factory Coordinator`）。下表以默认前缀 `Factory` 为例：
+### 原生群派单
+
+启动前在项目根目录核对 `factory bots --native` 和 `factory group --dry-run`。确认每个执行岗位的机器人有机主 Home、对应群席位和可用的本机自动化权限。协调员只操作队列，五个执行岗位各用一个机器人的固定群成员会话。
 
 | 阶段 | 岗位名称 | 机器人（默认前缀） |
 | --- | --- | --- |
@@ -101,7 +103,11 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 | `review` | 独立评审 | `Factory Inspector` |
 | `approve` | 审批 | `Factory Approver` |
 
-原生 Orca runner 的会话权限取决于 Orca，工厂无法像 Codex 和 DSH 那样约束，只用于可信项目。阶段超时先确认机器人已停止，再核查阶段证据 `.factory/state/runs/<id>/<attempt>/` 与工作树现场，然后决定是否重试。
+1. 工厂只让对应机器人的机主 Home 为自己的群席位安排一次性自动化（`--runs-in chat:<memberSessionId> --once`）。Home 不执行工单。Home 和自动化过程中禁止自行修改 SOUL、配置或记忆，禁止转派。
+2. 原生群消息激活该岗位，指向本机临时任务文件。并行工单可能共享同一岗位会话，须逐次核对工单、轮次、岗位、权限与获派工作树。文件缺失时停止并报告。仅在该工作树执行，实际权限由 Orca 控制，只用于可信项目。
+3. 岗位在群内直接给出最终回复，不 @ 其他成员，不复制知识库正文、临时任务内容或敏感资料。`review` 末行单独给出 `PASS` 或 `FAIL`，`approve` 末行单独给出 `MERGE` 或 `HOLD`。工厂读取本次群消息的回执。
+
+排程失败、超时或回执不明时，先对照 `.factory/state/runs/<id>/<attempt>/room.jsonl`、Orca 原生自动化记录和原生群消息。确认旧排程不会再执行、机器人已停且工作树现场已核查，再决定是否重试，避免重复派单。
 
 ## 配置与权限
 
@@ -179,6 +185,8 @@ factory web --port 4317
 | `held` | 核查受保护路径、审批、修复预算、分支状态或集成冲突。解决原因后再重试 |
 | `failed` | 检查运行器、超时、必需资料或无效裁定。先查看 `.factory/state/runs/<id>/<attempt>/` 的阶段证据 |
 | 异常退出后遗留的 `running` | 重启协调器时核对已记录的集成提交。已合入则记为 `merged`，否则记为 `failed`，不会自动重放 |
+
+`NO_CHANGES` 会让工单进入 `held`。若实现为空，检查获派目录、目标文件和忽略规则。若修复为空或撤销了全部交付，核对上一轮候选、检查和评审反馈。引擎保留现场与已有候选，不创建空提交。
 
 队列位于 `.factory/state/queue/`。确认旧进程已退出后重新启动即可，不要手动删锁或改写状态。用 `git worktree list` 或 Orca 工作树列表查看保留的现场。确认需要重做时执行 `factory retry GW-1`，仅限 `held` 或 `failed`，随后由协调器在新的分支和工作树中处理。
 

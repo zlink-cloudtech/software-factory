@@ -444,11 +444,11 @@ const commands = {
     // Validate before claiming work and build every prompt from the same checked read.
     const context = query => knowledge(root, config, query, { strict: true })
     context('')
-    if (config.orcaTeam && [config.runner, ...Object.values(config.runners ?? {})].includes('orca')) {
-      const { inspectRoster } = await load('adapters/roster.mjs')
+    if ([config.runner, ...Object.values(config.runners ?? {})].includes('orca')) {
+      const { roomSeat } = await load('orca.mjs')
       const ids = config.orcaBotIds
       if (!ids) throw new Error('团队尚未绑定原生 ID，工单未领取。请执行 factory install orca --bots --wait')
-      if (!inspectRoster(team, config.orcaTeam, ids).ready) throw new Error('原生团队尚未就绪，工单未领取。请先核对 factory bots --native')
+      try { roomSeat(config, team, 'coordinator') } catch (error) { throw Error('工单未领取。' + error.message) }
     }
     const invoke = createInvoker(root, config, team, ticket => context(`${ticket.title} ${ticket.body}`))
     const ctrl = new AbortController()

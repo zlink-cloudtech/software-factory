@@ -11,7 +11,7 @@ const STAGE_OF = { ...Object.fromEntries(STAGES.map(s => [s, s])), 'integration-
 // [类别, src/engine.mjs 与 src/invoke.mjs 的错误前缀, 改进动作]
 const CATEGORIES = [
   ['受保护路径', /^Protected path:/, '在 spec/build 提示词中列出 protectedPaths，要求改动只落在非保护路径'],
-  ['无改动', /^No changes$/, 'spec 写明需修改的文件与验收命令，build 结束前自检 git diff 非空'],
+  ['无改动', /^(?:No changes$|NO_CHANGES:)/, 'spec 写明目标文件与验收命令，build 和 repair 结束前核对工作树中本轮改动及相对基线的交付范围'],
   ['删除或类型变更', /^Deletion or type change:/, '提示词禁止删除文件、符号链接与模式变更；确需删除时拆成人工审批工单'],
   ['工作区或历史被改动', /^(?:Worker changed Git history|Unexpected edits or HEAD change|Expected clean checkout|Git operation in progress)/, '提示词禁止 git commit/reset/checkout；运行前确认主仓库工作区干净'],
   ['评审裁定无效', /^Missing or invalid review verdict/, 'review 提示词要求末行只写 PASS 或 FAIL'],

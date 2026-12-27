@@ -29,7 +29,7 @@ factory add SKILL-1 "编写发布技能" "编写发布流程技能，含触发�
 - `mcp` 交付 MCP 服务的工具、资源或注册实现，以及含断言的独立离线测试。测试使用模拟依赖覆盖正常输入、错误和权限边界，**禁止使用真实凭证**，须**可离线运行**。
 - `readme` 交付含一级标题和非空正文的 `README.md`，并核对安装、快速开始、链接与实际命令。
 
-静态验收边界由 `src/productivity.mjs` 定义：`acceptance` 给出各类型的交付要求，`inspectDelivery` 只从本次变更的 Git blob 检查文件形态，`deliveryPrompt` 向岗位附加对应手册。工厂在每个 `check` 前执行这项检查，只确认有无规定的文件形态，不证明内容正确，也不替代项目测试。交付仍由独立新会话 **独立 review、必要时独立 repair、独立 approve**，并在检查与集成后重跑项目检查；证据不足时评审给 `FAIL`、审批给 `HOLD`。各类岗位在提示词中附加对应手册：`skills/factory-skill-creator/SKILL.md`、`skills/factory-mcp-builder/SKILL.md`、`skills/factory-readme-creator/SKILL.md`，所有岗位同时参照 `skills/factory-docs/SKILL.md`。手册只读参考，不执行附带脚本，不授予额外权限。
+静态验收边界由 `src/productivity.mjs` 定义：`acceptance` 给出各类型的交付要求，`inspectDelivery` 只从本次变更的 Git blob 检查文件形态，`deliveryPrompt` 向岗位附加对应手册。工厂在每个 `check` 前执行这项检查，只确认有无规定的文件形态，不证明内容正确，也不替代项目测试。交付由不同岗位分别执行 **review、按需 repair、approve**，并在检查与集成后重跑项目检查；证据不足时评审给 `FAIL`、审批给 `HOLD`。各类岗位在提示词中附加对应手册：`skills/factory-skill-creator/SKILL.md`、`skills/factory-mcp-builder/SKILL.md`、`skills/factory-readme-creator/SKILL.md`，所有岗位同时参照 `skills/factory-docs/SKILL.md`。手册只读参考，不执行附带脚本，不授予额外权限。
 
 ## 晋升门槛
 

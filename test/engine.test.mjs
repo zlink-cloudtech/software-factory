@@ -245,6 +245,64 @@ test('reviewer edits and symlink additions cannot reach main',async t => {
   assert.equal(file(root,'existing'),'unchanged')
 })
 
+test('empty build holds the original workspace before committing or checking',async t => {
+  const root = repo(t)
+  enqueue(root,ticket('empty'))
+  const roles = []
+  let work
+  const [item] = await run(root,config,async ({role,cwd}) => {
+    roles.push(role)
+    work = cwd
+    return {text:role + ' evidence'}
+  })
+  assert.equal(item.state,'held')
+  assert.match(item.error,/^NO_CHANGES: build .*工作树/)
+  assert.deepEqual(roles,['spec','build'])
+  assert.equal(git(work,'rev-parse','HEAD'),item.base)
+  assert.equal(git(root,'rev-parse',item.branch),item.base)
+  assert.equal(item.head,undefined)
+  const out = join(root,'.factory/state/runs/empty/1')
+  assert.match(file(out,'workspaces.jsonl'),/"state":"retained"/)
+  assert.ok(!existsSync(join(out,'0-check.json')))
+})
+
+for (const revert of [false,true]) {
+  test('failed check then repair ' + (revert ? 'reverting the entire delivery' : 'with no changes') +
+    ' holds the first candidate without another commit or inspection',async t => {
+    const root = repo(t)
+    enqueue(root,ticket('red'))
+    const roles = []
+    let work, candidate
+    const [item] = await run(root,{...config,check:[process.execPath,'-e','process.exit(1)']},async input => {
+      roles.push(input.role)
+      if (input.role === 'repair') {
+        work = input.cwd
+        candidate = input.head
+        if (revert) rmSync(join(work,'red'))
+      }
+      return good(input)
+    })
+    assert.equal(item.state,'held',item.error)
+    assert.match(item.error,revert ? /^NO_CHANGES: repair .*基线/ : /^NO_CHANGES: repair .*反馈/)
+    assert.deepEqual(roles,['spec','build','repair'])
+    assert.equal(git(root,'rev-parse','HEAD'),item.base)
+    assert.equal(item.head,candidate)
+    assert.equal(git(work,'rev-parse','HEAD'),candidate)
+    assert.equal(git(root,'rev-parse',item.branch),candidate)
+    assert.equal(git(root,'rev-list','--count',item.base + '..' + candidate),'1')
+    assert.equal(git(root,'show',candidate + ':red'),'done')
+    assert.equal(existsSync(join(work,'red')),!revert)
+    const out = join(root,'.factory/state/runs/red/1')
+    const check = JSON.parse(file(out,'0-check.json'))
+    assert.equal(check.head,candidate)
+    assert.equal(check.ok,false)
+    assert.equal(JSON.parse(file(out,'1-repair.json')).head,candidate)
+    assert.match(file(out,'workspaces.jsonl'),/"state":"retained"/)
+    assert.ok(!existsSync(join(out,'1-check.json')))
+    assert.ok(!existsSync(join(out,'error.json')))
+  })
+}
+
 test('test failures are repaired before a new independent review',async t => {
   const root = repo(t)
   enqueue(root,ticket('red'))

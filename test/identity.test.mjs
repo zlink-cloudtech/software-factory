@@ -103,19 +103,24 @@ test('init --runner orca selects Orca without taking over any bots', t => {
   assert.equal(read(join(bots[0], 'SOUL.md')), 'original Factory Coordinator')
 })
 
-test('native assignments override manual home, role and dispatch instructions', t => {
+test('owner Home schedules once while native group turns precede manual instructions', t => {
   const { bots, cwd, install } = fixture(t)
   install('--takeover')
   for (const base of bots.slice(0, 6)) {
     const soul = read(join(base, 'SOUL.md'))
     const skill = read(join(base, 'skills/standard-factory/SKILL.md'))
     for (const guide of [soul, skill]) {
-      const native = guide.split('FACTORY_RESULT_')[1]?.split('\n')[0]
+      const native = guide.slice(0, guide.indexOf(cwd))
+      assert.match(native, /机主 Home 只安排本机器人/)
       assert.match(native, /指定岗位、权限和工作树/)
-      assert.match(native, /每次只执行一个岗位/)
       assert.match(native, /禁止转派、切回项目根目录或另启流水线/)
-      assert.match(native, /orca orchestration reply/)
-      assert.ok(guide.indexOf('FACTORY_RESULT_') < guide.indexOf(cwd))
+      assert.match(native, /禁止修改 SOUL、配置或记忆/)
+      assert.ok(guide.includes(cwd))
+      assert.match(guide, /--runs-in chat:<memberSessionId> --once/)
+      assert.match(guide, /原生群内直接给出一次最终回复，不 @/)
+      assert.match(guide, /指定临时任务文件/)
+      assert.match(guide, /review 末行单独写 PASS 或 FAIL，approve 末行单独写 MERGE 或 HOLD/)
+      assert.doesNotMatch(guide, /FACTORY_RESULT_|orca orchestration reply|--chat new|全新独立会话|ORCA_TERMINAL_HANDLE/)
     }
     assert.match(soul, /仅手动使用时从本机器人目录读取/)
     assert.match(skill, /以下仅供手动使用[\s\S]*从该项目根目录执行/)
@@ -124,7 +129,7 @@ test('native assignments override manual home, role and dispatch instructions', 
   }
   const coordinator = read(join(bots[0], 'skills/standard-factory/SKILL.md'))
   assert.match(coordinator, /init --runner codex/)
-  assert.match(coordinator, /ORCA_TERMINAL_HANDLE[\s\S]*init --runner orca/)
+  assert.match(coordinator, /regular terminal[\s\S]*factory group --dry-run[\s\S]*init --runner orca/)
   assert.doesNotMatch(coordinator, /Hand each stage/)
 })
 

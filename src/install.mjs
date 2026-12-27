@@ -52,7 +52,7 @@ function readBundle(source, target, teamName) {
 
 const validTeamName = name => typeof name === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(name)
 
-const nativeAssignment = '调度器原生派单（回传标记 FACTORY_RESULT_）仅按本次指定岗位、权限和工作树执行。每次只执行一个岗位。禁止转派、切回项目根目录或另启流水线。完成后按派单格式用 orca orchestration reply 向原调度器回传结果。跳过所有手动操作说明。'
+const nativeAssignment = '收到工厂排程时，机主 Home 只安排本机器人在指定原生群席位执行一次，不在 Home 执行工单。群内只处理本次指定岗位、权限和工作树，跳过手动操作说明。禁止转派、切回项目根目录或另启流水线。Home 与自动化期间禁止修改 SOUL、配置或记忆。'
 
 const withoutHeader = text => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
 const skill = (name, description, body) => '---\nname: ' + name + '\ndescription: ' + description + '\n---\n\n' + body
@@ -136,12 +136,12 @@ function addBotSkills({ botsDir, root, record, get, plan, identity, roster, skil
     const body = [
       '# ' + name + ' · ' + duty,
       nativeAssignment,
+      ...roles.map(role => withoutHeader(get('bots/' + role + '/SKILL.md'))),
       '## 以下仅供手动使用',
       '目标项目 ' + root + '。从该项目根目录执行 factory 命令。',
       '~~~sh\ncd ' + shellQuote(root) + ' && factory status\n~~~',
       '只执行本次指定的岗位。通过工单和证据交接。使用 factory context 查询产品与技术知识，factory add 入队，factory run 消费，factory retro 复盘。只有获得授权的协调员才能操作队列。',
-      '每次 repair 和 approve 必须分别使用全新独立会话。修复后再次独立评审，开发或修复者禁止自审自批。遵守各岗位权限和项目边界。',
-      ...roles.map(role => withoutHeader(get('bots/' + role + '/SKILL.md')))
+      '原生群中 repair 和 approve 由不同机器人负责。修复后再次独立评审，开发或修复者禁止自审自批。遵守各岗位权限和项目边界。'
     ].join('\n\n')
     plan('skills/' + skillName + '/SKILL.md', skill(skillName, duty + ' 的软件工厂协作流程。', body),
       { base: homes.get(name), key: 'bot/' + name + '/SKILL.md' })
@@ -424,7 +424,7 @@ export function install(root, source, target, { dryRun = false, botsDir, takeove
       nativeAssignment,
       '仅手动使用时从本机器人目录读取 skills/' + teamName + '-factory/SKILL.md。默认项目根目录为 ' + root + '。不沿用旧会话任务。',
       '仅在获派项目及指定工作树边界内操作。未经授权不得写入，不得向外发送消息、资料或推送代码。',
-      'repair 和 approve 由流水线分别启动全新独立会话。修复后重新独立评审，开发和修复人员不得自审自批。',
+      '修复后重新独立评审，开发和修复人员不得自审自批。',
       ...descriptions,
       marker
     ].join('\n\n') + '\n'

@@ -39,6 +39,10 @@ function fixture() {
 
 test('classify uses fixed engine prefixes only', () => {
   assert.equal(classify('Protected path: .factory/x'), '受保护路径')
+  assert.equal(classify('No changes'), '无改动')
+  assert.equal(classify('NO_CHANGES: build 未产生可提交的变更'), '无改动')
+  assert.equal(classify('NO_CHANGES: repair 未改变上一轮候选'), '无改动')
+  assert.equal(classify('see NO_CHANGES: repair'), '其他失败')
   assert.equal(classify('Repair budget exhausted: Check failed: {}'), '修复预算耗尽')
   assert.equal(classify('build 超时 (10 ms)'), '角色执行失败')
   assert.equal(classify('see Protected path: x'), '其他失败')

@@ -94,9 +94,11 @@ export function createInvoker(root, config, team, contextFn = () => '') {
       throw new Error(`岗位不存在或缺少提示词 ${role}`)
     }
     const permission = permissionFor(role)
-    const argv = argvFor(root, config, team, role, permission)
+    const runner = config.runners?.[role] ?? config.runner ?? 'codex'
     const prompt = makePrompt(team.name, instruction.trim(), config, root, task, permission, contextFn(task.ticket))
-    const text = await execute(argv, prompt, task, permission, timeout)
+    const text = runner === 'orca'
+      ? await (await import('./orca.mjs')).roomTask({config, team, task, prompt, permission, timeout})
+      : await execute(argvFor(root, config, team, role, permission), prompt, task, permission, timeout)
     if (!text) throw new Error(`${role} 未返回结果`)
     if (!verdicts[role]) return { text }
     const lines = text.split(/\r?\n/)

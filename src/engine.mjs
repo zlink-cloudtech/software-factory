@@ -120,11 +120,11 @@ function protectedPattern(pattern) {
       part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('')
   return new RegExp('^' + escaped + '(?:/|$)', 'i')
 }
-function gate(cwd, paths, ...refs) {
+function gate(cwd, paths, refs, noChanges = 'No changes') {
   const rules = ['.factory','.gitmodules', ...paths].map(protectedPattern)
   const rows = git(cwd,'diff','--raw','--no-abbrev','--no-renames','-z',...refs,'--').split('\0')
   const changed = []
-  if (!rows[0]) throw new Hold('No changes')
+  if (!rows[0]) throw new Hold(noChanges)
   for (let i=0; i < rows.length - 1; i+=2) {
     const [,mode,previous,blob,code] = rows[i].split(' ')
     const file = rows[i+1]
@@ -257,7 +257,9 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     signal?.throwIfAborted()
     event(role, {round})
     const before = head(cwd)
-    const result = await invoke({role,cwd,ticket:{id,title,body,kind,dependsOn:[...dependsOn]},spec,
+    const recordDispatch = receipt => fs.appendFileSync(path.join(out,'room.jsonl'),
+      JSON.stringify({ at:now(), ...receipt }) + '\n', {mode:0o600})
+    const result = await invoke({role,cwd,attempt,recordDispatch,ticket:{id,title,body,kind,dependsOn:[...dependsOn]},spec,
       feedback: role === 'repair' || role === 'approve' ? feedback : '',
       base:item.base,head:before,diff,checks,round,signal})
     if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('Empty ' + role + ' result')
@@ -298,11 +300,18 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     for (;;) {
       await stage(round ? 'repair':'build', work)
       git(work.cwd,'add','-A')
-      gate(work.cwd,protectedPaths,'--cached',item.base)
+      // A failed candidate already differs from the base. Check repair
+      // progress separately, then validate the full proposed delivery.
+      if (round && !git(work.cwd,'diff','--cached','--name-only','-z','HEAD','--')) {
+        throw new Hold('NO_CHANGES: repair 未改变上一轮候选，请核对检查或评审反馈并在指定工作树中落实修复。')
+      }
+      gate(work.cwd,protectedPaths,['--cached',item.base],round
+        ? 'NO_CHANGES: repair 将全部候选变更还原至基线，请核对交付范围并保留必要改动。'
+        : 'NO_CHANGES: build 未产生可提交的变更，请核对工作树、目标文件及忽略规则。')
       git(work.cwd,'commit','--no-gpg-sign','-m', 'factory(' + id + '): ' + (round ? 'repair ' + round : 'build'))
       item.head = head(work.cwd)
       clean(work.cwd,item.head)
-      const changed = gate(work.cwd,protectedPaths,item.base,item.head)
+      const changed = gate(work.cwd,protectedPaths,[item.base,item.head])
       diff = git(work.cwd,'diff','--stat',item.base,item.head)
       const inspection = await request('inspection-' + round,item.head)
       try {
@@ -336,7 +345,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
           throw err
         }
         target = head(staging.cwd)
-        const changed = gate(staging.cwd,protectedPaths,latest,target)
+        const changed = gate(staging.cwd,protectedPaths,[latest,target])
         if (!await test(staging,'integration-check',changed)) throw new Hold('Integration check failed')
         if (preflight(root,baseBranch) !== latest) throw new Hold('Base moved during integration')
         signal?.throwIfAborted()

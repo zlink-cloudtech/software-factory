@@ -163,6 +163,10 @@ export function renderAgentsMd(ctx) {
     '',
     '- Work only inside the target project. Never read private user configuration or secrets.',
     '- Keep each change scoped to the current work item.',
+    ...(ctx.target === 'orca' ? [
+      '- Each role uses its own bot and persistent group session. Check the assigned ticket and worktree on every turn.',
+      '- Only schedule once in owner Home. Execute and reply in the assigned group seat. Never switch to private chat.',
+    ] : []),
     '- Record progress through the factory CLI instead of editing factory state by hand.',
     '- Files listed in `manifest.json` are generated. Rebuild instead of editing them.',
     '',
@@ -197,6 +201,10 @@ export function renderSkill(ctx) {
     '2. Use `run` to process tickets. The engine controls hand-offs and integration.',
     '3. Use `context <query>` before acting on unfamiliar code.',
     '4. Use `retry <id>` after fixing the cause of a failure or hold, and `retro [--write]` when a batch is done.',
+    'A `NO_CHANGES` hold keeps the worktree. Check the build or repair diff before retrying.',
+    ...(ctx.target === 'orca' ? [
+      'For uncertain schedules, inspect Orca automations and group receipts before deciding whether to retry.',
+    ] : []),
     '',
     workflowTable(),
     '',

@@ -36,16 +36,8 @@ test('an instance always creates a distinct six-role roster and rejects conflict
   }
 })
 
-test('Orca runner resolves the instance rather than the template bindings', t => {
-  const previous = process.env.ORCA_TERMINAL_HANDLE
-  t.after(() => {
-    if (previous === undefined) delete process.env.ORCA_TERMINAL_HANDLE
-    else process.env.ORCA_TERMINAL_HANDLE = previous
-  })
-  process.env.ORCA_TERMINAL_HANDLE = 'fixture'
-  const config = { runner:'orca', orcaTeam:instance }
-  assert.equal(argvFor(source,config,template,'build','workspace-write').at(-1),'Alpha Builder')
-  assert.throws(() => argvFor(source,{...config,orcaBots:{}},template,'spec','read-only'), /orcaTeam.*orcaBots/)
+test('Orca cannot bypass room verification via a raw CLI command', () => {
+  assert.throws(() => argvFor(source, { runner:'orca', orcaTeam:instance }, template, 'build','workspace-write'), /runner/)
 })
 
 test('instance metadata is confined to Orca outputs and does not modify the template', t => {

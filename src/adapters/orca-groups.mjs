@@ -4,9 +4,9 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { orcaNameKey, ROLES } from '../contract.mjs'
 
-const database = join(homedir(), 'Library/Application Support/Orca/orchestration.db')
+export const database = join(homedir(), 'Library/Application Support/Orca/orchestration.db')
 const uiLock = join(tmpdir(), 'factory-orca-group-' + (process.getuid?.() ?? 'desktop'))
-const sqlite = process.platform === 'darwin' ? '/usr/bin/sqlite3' : 'sqlite3'
+export const sqlite = process.platform === 'darwin' ? '/usr/bin/sqlite3' : 'sqlite3'
 
 // No message, session or folder data. Never interpolate project input into SQL.
 // JSON aggregation returns [] for an empty table. Empty output is a read error.

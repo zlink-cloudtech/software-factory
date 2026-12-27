@@ -2,7 +2,7 @@
 
 给软件项目一条可复核的本地交付流程。提交带验收条件的工单后，工厂并发处理无依赖的任务，独立检查和评审每个候选版本，再逐个合入当前项目的基线分支。
 
-核心提炼自 [AI Software Factory](https://github.com/patchy631/ai-software-factory) 的思路：用隔离工作树承载每张工单，用独立的新会话把规划、实现、评审分开，用可复核的证据和独立审批守住合入，用复盘把问题变成改进工单。
+工厂借鉴 [AI Software Factory](https://github.com/patchy631/ai-software-factory) 的做法。每张工单使用隔离工作树，规划、实现、评审和审批由不同岗位负责。团队根据检查与评审证据决定能否合入，再通过复盘把问题变成改进工单。
 
 标准团队定义在 [teams/standard.json](teams/standard.json)，阶段与权限由 [src/contract.mjs](src/contract.mjs) 给出。默认岗位名称来自 `src/contract.mjs` 的 `botMap`。所有岗位只交证据，提交、检查、合并与快进由运行器完成。
 
@@ -48,7 +48,7 @@ factory install orca --team-name MyName --setup
 
 - `factory install dsh` 默认通过 `dsh plugin --profile web add link:<项目/.factory/tools/dsh>` 把项目包注册到 DSH 的 `web` profile，需要本机 `dsh` 命令，可能触发 profile 重启，`.factory/tools/dsh` 目录须保留。`--project-only` 只安装项目包不调用 DSH。完整选项见[运行手册](docs/operations.md#构建与安装)。
 - `factory install codex` 写入 `.codex/agents/` 下六个岗位 TOML，并在 `.factory/tools/codex` 放置 Codex 原生插件目录，用户在 Codex 插件市场中选择启用。
-- Orca 的 `--setup` 从普通终端开始，适用于还没有机器人的账户：机主在 Orca 中确认每个新岗位，工厂检查六个 ID、安装技能并同步原生群。已有机器人时改用 `factory install orca --bots --wait`。
+- Orca 的 `--setup` 从普通终端开始。机主在 Orca 中确认每个新岗位，工厂绑定六个 ID、安装技能并同步原生群。已有六个对应机器人时改用 `factory install orca --team-name MyName --bots --wait`。
 
 然后初始化项目配置：
 
@@ -57,6 +57,8 @@ factory init --runner codex
 ```
 
 `--runner` 可选 `codex`、`dsh` 或 `orca`。打开 `.factory/config.json`，把 `check` 设成适合该项目语言的检查命令，例如 `["cargo", "test"]` 或 `["go", "test", "./..."]`，默认命令为 `npm test`。设置好 Git 提交身份后提交配置。
+
+要在 Orca 群中执行工单，初始化时选 `factory init --runner orca`。先用 `factory bots --native` 和 `factory group --dry-run` 核对已命名团队的六个机器人和原生群。普通终端即可启动，岗位在各自的固定群会话中执行和回复。详见[原生群派单](docs/operations.md#orca-run)。
 
 ## 跑一张普通工单
 

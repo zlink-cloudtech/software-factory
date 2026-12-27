@@ -7,7 +7,7 @@ flowchart LR
   team["teams/standard.json<br/>模型无关岗位定义"] --> contract["src/contract.mjs<br/>阶段、裁定、权限"]
   contract --> engine["src/engine.mjs<br/>队列、核验、修复、串行合并"]
   engine --> invoke["src/invoke.mjs 执行岗位"]
-  invoke --> orca["src/orca.mjs 消息匹配"]
+  invoke --> orca["src/orca.mjs 原生群派单与回执"]
   targets["src/adapters/targets.mjs<br/>配置渲染与投影"] --> build["src/build.mjs 原生插件构建"]
   build --> dist["dist 三平台<br/>原生插件包"]
   dist -. "factory install" .-> install["src/install.mjs<br/>预检与哈希"]
@@ -35,8 +35,10 @@ flowchart LR
 | `src/install.mjs` | 安装前预检与哈希记录。把临时构建出的插件包写入 `.factory/tools/<平台>/`，拒绝覆盖本地改过或未托管文件，并把写入纳入 `.factory/installs/<平台>.json` |
 | `src/update.mjs` | 按安装记录更新项目平台与已绑定机器人：用当前 CLI 源码重建，或在 `--latest` 时从 npmjs 临时取得新版 CLI 后交由它继续更新；沿用安装器的预检与冲突拒绝，不创建新群 |
 | `src/productivity.mjs` | 工单类型契约 `acceptance` 与 `ticketKind`、按类型验证 `--kind`；`deliveryPrompt` 为岗位拼接对应只读手册；`inspectDelivery` 对技能、MCP、README 交付做静态证据检查 |
-| `src/invoke.mjs` | 为每个岗位起全新进程，按 `runner` 调用 CLI，写角色与权限提示，校验末行裁定 |
-| `src/orca.mjs` | 原生 Orca 运行时。发送带一次性标记的问题，按请求 id、标记与发送者匹配唯一最终回复，冲突即失败 |
+| `src/invoke.mjs` | 写岗位与权限提示，按 `runner` 选择独立进程或 Orca 原生群，校验末行裁定 |
+| `src/orca.mjs` | 生成临时任务文件与派单标记，调度原生群岗位，等待并核验本次最终回复 |
+| `src/adapters/orca-room-post.mjs` | 核对机器人的机主 Home 和群成员会话，请 Home 为本机器人安排一次性群自动化 |
+| `src/adapters/orca-room-store.mjs` | 只读核验本机原生群的六个席位，按派单标记、自动化记录、机器人和席位匹配原始群消息中的回复 |
 
 核心 CLI 只在工厂源码和 `npm pack` 生成的发行包里，由 `bin/factory.mjs` 提供 `factory`。`dist/<平台>` 只是原生插件包，不含 `src/` 与 `bin/`，不能自举运行。每个插件包里的 `workflow.json` 是从契约导出的检查清单，供人和工具核对阶段顺序，它不驱动执行，也不是另一个流程引擎。
 
@@ -51,11 +53,14 @@ flowchart LR
 阶段顺序为 `queued`、`start`、`spec`、`build`、`check`、`review`、`approve`、`integrate`、`integration-check`、`fast-forward`、`merged`，检查或评审不通过且有剩余额度时，经 `repair` 返回 `check`。另有 `held`、`failed` 和按需的 `retro`。
 
 - `spec`、`review`、`approve` 只读。`build`、`repair` 拥有 `workspace-write`，只能在获派工作树内改动，不能提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，只读岗位还要求工作树完全干净。
+- 提交前，引擎按工单基线检查整个候选的变更范围。`repair` 还要对照本轮开始时的 HEAD 确认修复有实际变更。空实现、空修复或还原全部交付会触发 `NO_CHANGES`，工单进入 `held`，保留工作树与已有候选，不创建空提交。
 - 引擎只用 `check` 配置的命令做真实检查，评审和审批的末行裁定分别为 `PASS|FAIL` 和 `MERGE|HOLD`，由 `invoke.mjs` 校验。裁定缺失或格式不对视为失败，不当作通过。
 
 ## 证据
 
 每次尝试的证据写入 `.factory/state/runs/<id>/<attempt>/`，包括 `events.jsonl`、每轮 `<round>-<role>.json` 的岗位原文与裁定、`<round>-check.json` 与 `integration-check.json` 的检查命令、提交、退出状态和截断输出，`workspaces.jsonl` 的工作树审计记录，以及异常时的 `error.json`。原始日志不进队列和看板，工单记录只保存阶段、错误摘要与目标提交。
+
+Orca 在同一目录的 `room.jsonl` 记录每次群派单的岗位、轮次、标记与可用的排程及回执标识。完整提示保存在本机临时文件，群消息只携带任务摘要、文件引用和派单标记。回执必须来自该次派单的成员会话，关联冲突即停止。
 
 ## 失败路径
 
@@ -66,7 +71,9 @@ flowchart LR
 
 ## 独立修复
 
-`check` 失败或 `review` 给出 `FAIL` 时，失败证据作为反馈交给新的 `repair` 会话，在一个新的修复轮次内只处理编号缺陷。修复提交后回到 `check`，评审和审批也各用全新会话，修复者不自审。次数受 `maxRepairs` 限制，用完进入 `held`。检查、评审与审批都在检查专用工作树里独立重跑，不采信上游自述。
+`check` 失败或 `review` 给出 `FAIL` 时，失败证据交给 `repair` 岗位。修复提交后回到 `check`，在检查专用工作树中重新验证，由独立岗位评审和审批。修复者不得自审，修复次数达到 `maxRepairs` 后仍未通过则进入 `held`。
+
+Codex 和 DSH 每次调用启动独立进程。Orca 通过不同机器人隔离岗位，同一岗位跨工单和轮次复用固定群成员会话。每次派单都要重新核对工单与工作树，不能假设会话上下文已清空。
 
 ## 隔离与工作树
 
