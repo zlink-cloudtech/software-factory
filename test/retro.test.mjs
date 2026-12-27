@@ -55,12 +55,12 @@ test('metrics come from check ok, review verdict and event stages', t => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const r = retro(root, tickets)
   assert.match(r, /\| 检查通过（check\.json ok） \| 60\.0%（3\/5） \|/)
-  assert.match(r, /\| 评审 PASS（review\.json verdict） \| 66\.7%（2\/3） \|/)
-  assert.match(r, /\| 修复成功（repair 轮检查通过且评审 PASS） \| 50\.0%（1\/2） \|/)
+  assert.match(r, /\| 历史评审 PASS（review\.json verdict） \| 66\.7%（2\/3） \|/)
+  assert.match(r, /\| 修复轮检查通过（机器检查） \| 50\.0%（1\/2） \|/)
   assert.match(r, /\| 集成检查失败 \| 1 \|/)
   assert.match(r, /\| 运行 \| 3 次有日志；缺失 0，损坏行 1，未知阶段 1 \|/)
-  // spec build check repair review approve integrate
-  assert.match(r, /\| 3 \| 3 \| 5 \| 2 \| 3 \| 2 \| 2 \|/)
+  // spec build check repair review approve policy needs-human merge-queued rejected integrate
+  assert.match(r, /\| 3 \| 3 \| 5 \| 2 \| 3 \| 2 \| 0 \| 0 \| 0 \| 0 \| 2 \|/)
   assert.match(r, /\| `a` \| 已合并 \| 1 \| 1 \| 0 \| 1 \| 1 \| 0 \| — \| — \|/)
   assert.match(r, /\| `b` \| 拦截 \| 2 \| 1 \| 1 \| 1 \| 0 \| 1 \| 集成检查失败 \| integrate \|/)
   assert.match(r, /\| `c` \| 失败 \| 1 \| 0 \| 0 \| 0 \| 0 \| 0 \| 协调器中断 \| — \|/)
@@ -69,7 +69,7 @@ test('metrics come from check ok, review verdict and event stages', t => {
   assert.match(r, /\| 合并率（已合并 \/ 有尝试） \| 25\.0%（1\/4） \|/)
   for (const c of ['修复预算耗尽', '集成检查失败', '协调器中断', '无效工单标识']) assert.match(r, new RegExp(`依据：“${c}”导致 1 次失败或拦截.*验证：`))
   assert.match(r, /依据：检查未通过 2 次/)
-  assert.match(r, /依据：评审 FAIL 1 次/)
+  assert.doesNotMatch(r, /依据：评审 FAIL|提高评审 PASS/)
   assert.match(r, /依据：修复 2 轮，仅 1 轮/)
 })
 
@@ -110,4 +110,43 @@ test('write is idempotent, private and refuses symlinked dirs', t => {
   fs.symlinkSync(other, path.join(root, '.agents'))
   assert.throws(() => retro(root, tickets, { write: true }), /拒绝写入/)
   assert.deepEqual(fs.readdirSync(other), [])
+})
+
+test('复盘区分人工决策和机器检查，不依赖模型评审裁定', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retro-policy-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const tickets = ['needs-human','merge-queued','rejected'].map((state,i) => ({
+    id:'M'+i, state, attempt:1, merge:{decision:{reason:SECRET}}
+  }))
+  const dir = path.join(root,'.factory/state/runs/M0/1')
+  fs.mkdirSync(dir, {recursive:true})
+  const log = ['repair','check','review','policy','needs-human'].map(stage => JSON.stringify({stage, round:1}))
+  fs.writeFileSync(path.join(dir,'events.jsonl'), log.join('\n'))
+  fs.writeFileSync(path.join(dir,'1-check.json'), JSON.stringify({ok:true}))
+  const report = retro(root, tickets)
+  assert.match(report, /修复轮检查通过（机器检查） \| 100\.0%（1\/1）/)
+  for (const name of ['待人工确认','等待合并','已拒绝']) assert.ok(report.includes('| '+name+' | 1 |'))
+  assert.match(report, /未知阶段 0/)
+  assert.ok(!report.includes(SECRET))
+})
+
+test('PR stages are counted separately and only synced PRs are merged', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retro-pr-'))
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }))
+  const stages = ['pr-ready', 'pr-open', 'merged']
+  const tickets = stages.map((state, i) => {
+    const id = 'P' + i
+    const dir = path.join(root, '.factory/state/runs', id, '1')
+    fs.mkdirSync(dir, { recursive:true })
+    const log = ['integrate', 'integration-check', ...stages.slice(0, i + 1)]
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), log.map(stage => JSON.stringify({stage})).join('\n'))
+    return {id, state, attempt:1, pr:{url:SECRET}}
+  })
+  const report = retro(root, tickets)
+  assert.ok(!report.includes(SECRET))
+  for (const name of ['待创建 PR', '已创建 PR', '已合并']) assert.ok(report.includes('| ' + name + ' | 1 |'))
+  assert.match(report, /未知阶段 0/)
+  assert.ok(report.includes('33.3%（1/3）'))
+  assert.ok(report.includes('| integrate | pr-ready | pr-open |'))
+  assert.ok(report.includes('| 3 | 3 | 2 |'))
 })

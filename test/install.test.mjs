@@ -111,7 +111,7 @@ test('preserves project instructions, maps only explicitly requested Orca bots, 
     const body = read(botsDir, role + '/' + file)
     assert.ok(body.includes('Role ' + role))
     assert.ok(body.includes(root))
-    assert.match(body, /repair 和 approve/)
+    assert.match(body, /repair 和 approve.*approve 仅供人工按需整理证据，无审批权/)
   }
   assert.equal(read(botsDir, 'build/SOUL.md'), 'Builder')
   write(botsDir, 'build/' + file, 'my custom skill')

@@ -4,11 +4,10 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { status } from './engine.mjs'
-import { ROLES } from './contract.mjs'
+import { ROLES, TICKET_STATES as states } from './contract.mjs'
 
-const states = ['queued', 'running', 'merged', 'failed', 'held']
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
-const stages = new Set([...states, 'start', 'spec', 'build', 'check', 'review', 'repair', 'approve',
+const stages = new Set([...states, 'start', 'spec', 'build', 'check', 'review', 'repair', 'approve', 'policy',
   'integrate', 'integration-check', 'fast-forward'])
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0
 const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -55,6 +54,22 @@ function roomProgress(directory, id, attempt) {
   return progress
 }
 
+// Never expose decision prose, worker output, usernames or changed file paths.
+const reasonCodes = ['explicit-human','unknown-lines','manual-mode','human-path','diff-limit']
+function mergeSummary(item) {
+  const { merge, head } = item
+  if (!merge || !['auto','risk-based','manual'].includes(merge.mode)) return null
+  const reasons = Array.isArray(merge.reasons) ? merge.reasons : []
+  const { action, at } = merge.decision ?? {}
+  return {
+    mode: merge.mode,
+    head: typeof head === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ? head : null,
+    reasons: reasonCodes.filter(code => reasons.includes(code)),
+    queuedAt: date(merge.queuedAt),
+    decision: ['approve','reject'].includes(action) ? { action, at: date(at) } : null
+  }
+}
+
 function summarize(root, item) {
   const { id, state } = item
   if (!states.includes(state)) throw new Error('Invalid state')
@@ -85,6 +100,10 @@ function summarize(root, item) {
   }
   return {
     id, title: label(item.title), kind: item.kind, state, attempt, round, review, approval, events,
+    // Never expose URLs or other remote metadata from a queue record.
+    prNumber: ['pr-open', 'merged', 'rejected'].includes(state) && Number.isSafeInteger(item.pr?.number) && item.pr.number > 0
+      ? item.pr.number : null,
+    merge: mergeSummary(item), needsHuman: item.needsHuman === true,
     stage: stages.has(item.stage) ? item.stage : events.at(-1)?.stage ?? state,
     dependsOn: item.dependsOn.filter(id =>
       typeof id === 'string' && /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)),
@@ -120,7 +139,7 @@ function readQueue(root) {
 function board(root, config) {
   const tickets = readQueue(root)
   const stats = {
-    total: tickets.length, queued: 0, running: 0, merged: 0, held: 0, failed: 0,
+    total: tickets.length, ...Object.fromEntries(states.map(state => [state, 0])),
     reviews: 0, repairs: 0, firstPass: 0, approvalHolds: 0
   }
   for (const item of tickets) {
@@ -135,6 +154,8 @@ function board(root, config) {
     team: label(config.orcaTeam?.name ?? config.team ?? 'standard'), baseBranch: label(config.baseBranch), runner: label(config.runner ?? 'codex'),
     concurrency: count(config.concurrency ?? 2), maxRepairs: count(config.maxRepairs ?? 1),
     knowledge: (config.knowledge ?? []).map(source => knowledgeSummary(root, source)),
+    deliveryMode: config.delivery?.mode === 'pull-request' ? 'pull-request' : 'local',
+    mergeMode: ['auto','manual'].includes(config.merge?.mode) ? config.merge.mode : 'risk-based',
     updatedAt: new Date().toISOString(), stats, tickets
   }
 }

@@ -28,7 +28,10 @@
     "src/update.mjs",
     "skills/",
     "src/doc-policy.mjs",
-    "src/doc-check.mjs"
+    "src/doc-check.mjs",
+    "src/merge-policy.mjs",
+    "bin/factory.mjs",
+    "src/pull-request.mjs"
   ],
   "knowledge": [],
   "docs": {
@@ -36,5 +39,18 @@
       "zh"
     ],
     "primary": "zh"
+  },
+  "merge": {
+    "mode": "risk-based",
+    "maxDiffLines": 400,
+    "humanPaths": [
+      ".github/",
+      "package.json",
+      "package-lock.json",
+      "migrations/"
+    ]
+  },
+  "delivery": {
+    "mode": "pull-request"
   }
 }

@@ -78,6 +78,7 @@ test('init 生成默认配置与 gitignore 条目', () => {
   assert.deepEqual({ ...config, baseBranch: undefined }, {
     team: 'standard', runner: 'dsh', baseBranch: undefined, concurrency: 2, maxRepairs: 1,
     check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [], docs: { languages: ['en'], primary: 'en' },
+    merge: { mode: 'risk-based', maxDiffLines: 400, humanPaths: ['.github/', 'package.json', 'package-lock.json', 'migrations/'] },
   })
   assert.equal(typeof config.baseBranch, 'string')
   assert.ok(config.baseBranch.length > 0)
@@ -397,4 +398,33 @@ test('native DSH preview checks the profile without writing or calling a plugin 
   assert.notEqual(preview('--profile', 'web', '--project-only').status, 0)
   assert.deepEqual(readdirSync(empty), [])
   assert.deepEqual(readdirSync(cwd), [])
+})
+
+test('人工确认需要完整提交、理由和本机交互终端，拒绝工作进程和重复参数', () => {
+  const cwd = tmp()
+  const head = 'b'.repeat(40)
+  const ticket = JSON.parse(factory(cwd, 'add', 'AUD-7', '审批', '核对候选', '--require-human').stdout)
+  assert.equal(ticket.needsHuman, true)
+  const path = join(cwd, '.factory/state/queue/AUD-7.json')
+  const original = JSON.stringify({ ...ticket, head, attempt: 1, state: 'needs-human', merge: { reasons: ['explicit-human'] } })
+  writeFileSync(path, original)
+  for (const action of ['approve', 'reject']) {
+    const cmd = [bin, action, ticket.id, '--head', head, '--reason', 'reviewed']
+    const input = action + ' AUD-7 ' + head.slice(0, 12) + '\n'
+    const tty = spawnSync(process.execPath, cmd, { cwd, input, encoding: 'utf8', env: {} })
+    assert.equal(tty.status, 1)
+    assert.match(tty.stderr, /交互终端/)
+    const worker = spawnSync(process.execPath, cmd, { cwd, input, encoding: 'utf8', env: { FACTORY_WORKER: '1' } })
+    assert.equal(worker.status, 1)
+    assert.match(worker.stderr, /工作进程/)
+    for (const args of [
+      ['--head', head.slice(0, 12), '--reason', 'too short'],
+      ['--head', head, '--reason', '  '],
+      ['--head', head, '--head', head, '--reason', 'duplicate'],
+      ['--head', head, '--reason', 'x', '--reason', 'y'],
+      ['--head', head, '--reason', 'bad\ninput'],
+      ['--head', head, '--reason', 'no', '--yes']
+    ]) assert.equal(factory(cwd, action, ticket.id, ...args).status, 2)
+  }
+  assert.equal(readFileSync(path, 'utf8'), original)
 })

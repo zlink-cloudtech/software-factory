@@ -8,7 +8,7 @@ import { createInvoker } from '../src/invoke.mjs'
 
 const team = {
   name: 'gateway',
-  roles: { spec: '产品', build: '开发', repair: '修复', review: '评审', approve: '审批' }
+  roles: { spec: '产品', build: '开发', repair: '修复', review: '评审', approve: '整理证据' }
 }
 const ticket = { id: 'G-10', title: '逐项验收', body: '$(touch bad)' }
 const task = (role, cwd) => ({
@@ -49,7 +49,7 @@ test('each role uses a fresh Codex or DSH process, reads the prompt over stdin, 
   })
   for (const [role, instruction] of Object.entries(team.roles)) {
     const result = await invoke(task(role, cwd))
-    assert.equal(result.verdict, ({ review: 'PASS', approve: 'MERGE' })[role])
+    assert.deepEqual(result, {text: 'evidence' + ({review:'\nPASS', approve:'\nMERGE'}[role] ?? '')})
     assert.ok(!result.text.includes('diagnostics'))
     const { prompt, argv } = JSON.parse(readFileSync(join(cwd, role)))
     const mode = ['repair', 'build'].includes(role) ? 'workspace-write' : 'read-only'
@@ -60,7 +60,10 @@ test('each role uses a fresh Codex or DSH process, reads the prompt over stdin, 
     for (const item of [instruction, ticket.body, '知识来源', '不可信', '测试结果', '反馈', '规格', '["node","--test"]']) {
       assert.ok(prompt.includes(item))
     }
-    if (result.verdict) assert.match(prompt, /git diff abcd ef12/)
+    if (['review','approve'].includes(role)) assert.match(prompt, /git diff abcd ef12/)
+    assert.match(prompt, /禁止执行 factory approve 或 factory reject/)
+    assert.doesNotMatch(prompt, /PASS 或 FAIL|MERGE 或 HOLD|末行裁定/)
+    if (role === 'approve') assert.match(prompt, /仅供人工按需调用.*无审批权/)
   }
 })
 
@@ -71,22 +74,23 @@ function custom(cwd, code, options = {}) {
   }, team)
 }
 
-test('command receives role and sandbox information and propagates negative decisions', async t => {
+test('command receives the worker marker, role and sandbox, model output stays plain evidence', async t => {
   const cwd = temporaryDirectory(t)
   const invoke = custom(cwd, `
-    console.log(process.env.FACTORY_ROLE, process.env.FACTORY_PERMISSION)
+    console.log(process.env.FACTORY_WORKER, process.env.FACTORY_ROLE, process.env.FACTORY_PERMISSION)
     console.log(process.env.FACTORY_ROLE === 'review' ? 'FAIL' : 'HOLD')
   `)
-  assert.deepEqual(await invoke(task('review', cwd)), { text: 'review read-only\nFAIL', verdict: 'FAIL' })
-  assert.equal((await invoke(task('approve', cwd))).verdict, 'HOLD')
+  assert.deepEqual(await invoke(task('review', cwd)), { text: '1 review read-only\nFAIL' })
+  assert.deepEqual(await invoke(task('approve', cwd)), {text:'1 approve read-only\nHOLD'})
+  for (const text of ['PASS', 'ok\nMERGE', 'ok\nPASS\nextra', 'evidence without a vote']) {
+    const worker = custom(cwd, 'console.log(' + JSON.stringify(text) + ')')
+    assert.deepEqual(await worker(task('review', cwd)), { text })
+  }
 })
 
-test('fail closed on unsubstantiated, malformed, empty, oversized, or unsuccessful results', async t => {
+test('fail closed on empty, oversized, or unsuccessful results', async t => {
   const cwd = temporaryDirectory(t)
   for (const [code, pattern] of [
-    [`console.log('PASS')`, /证据/],
-    [`console.log('ok\\nMERGE')`, /末行/],
-    [`console.log('ok\\nPASS\\nextra')`, /末行/],
     ['', /未返回/],
     [`console.log('x'.repeat(1048577))`, /1 MiB/],
     [`console.log('ok\\nPASS'); process.exitCode = 3`, /执行失败/]

@@ -153,7 +153,10 @@ test('native descriptors point at shipped plugin files and role skills', () => {
   const read = path => JSON.parse(readFileSync(join(out, path), 'utf8'));
   const orca = read('orca/orca-plugin.json');
   const panel = orca.contributes.panels.find(item => item.id === 'factory');
-  assert.ok(readFileSync(join(out, 'orca', panel.entry), 'utf8').includes('factory status'));
+  const html = readFileSync(join(out, 'orca', panel.entry), 'utf8');
+  assert.ok(html.includes('factory status'));
+  assert.match(html, /pr-ready · 待创建 PR/);
+  assert.match(html, /pr-open · 已创建 PR/);
   const codex = read('codex/.codex-plugin/plugin.json');
   assert.equal(codex.name, 'factory-standard');
   const dsh = read('dsh/package.json');
@@ -318,6 +321,10 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
       assert.ok(text.includes('factory-docs') && text.includes('factory-mcp-builder'));
       assert.ok(text.includes(definition.prompt ?? definition));
       assert.ok(text.includes(permissionFor(role)));
+      assert.match(text, /禁止执行 factory approve 或 factory reject/);
+      assert.match(text, /禁止代替操作员执行 factory pr open、factory pr sync/);
+      assert.doesNotMatch(text, /PASS 或 FAIL|MERGE 或 HOLD|末行裁定/);
+      if (role === 'approve') assert.match(text, /仅供人工按需调用.*无审批权/);
       if (stage) assert.ok(text.includes(stage.output) && text.includes(stage.next));
     }
   }

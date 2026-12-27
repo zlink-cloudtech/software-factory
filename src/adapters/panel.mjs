@@ -5,12 +5,14 @@ const ROLE_LABELS = {
   build: '实现',
   review: '评审',
   repair: '修复',
-  approve: '审批'
+  approve: '证据整理（手动）'
 };
 
 const STAGES = {
   queued: '等待依赖', start: '准备工作区', check: '候选版本检查',
+  policy: '机器策略', 'needs-human': '等待人审', 'merge-queued': '排队合并', rejected: '拒绝或关闭',
   integrate: '串行集成', 'integration-check': '集成检查', 'fast-forward': '快进基线',
+  'pr-ready': '待创建 PR', 'pr-open': '已创建 PR',
   merged: '已合入', held: '人工处理', failed: '执行失败', retro: '复盘'
 }
 

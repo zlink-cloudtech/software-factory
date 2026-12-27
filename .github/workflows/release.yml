@@ -12,6 +12,9 @@ concurrency:
 
 jobs:
   verify:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -20,6 +23,17 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+      - name: Require a merged PR into main for this exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          commit=$(git rev-parse HEAD)
+          gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg commit "$commit" '
+              any(.[]; .base.repo.full_name == $repo and .base.ref == "main"
+                and .merged_at != null and .merge_commit_sha == $commit)
+            ' || { echo "::error::Tag the merge result of a pull request into main"; exit 1; }
       - name: Require a matching stable version
         run: |
           node --input-type=module <<'JS'

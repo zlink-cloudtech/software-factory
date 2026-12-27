@@ -69,11 +69,11 @@ export function workspaceProvider(root, config = {}) {
     if (created.common !== origin.common || created.admin === origin.admin ||
         created.head !== ref || created.branch !== branch) throw Error('Unexpected worktree checkout')
     const lease = Object.freeze({ cwd, branch, provider, worktreeId })
-    active.set(lease, { created, inode: lstatSync(cwd).ino })
+    active.set(lease, { created, inode: lstatSync(cwd).ino, purpose, id, attempt })
     return lease
   }
 
-  async function release(lease) {
+  async function release(lease,pinned) {
     const record = active.get(lease)
     if (!record) throw Error('Not an active workspace allocation')
     active.delete(lease) // A lost CLI receipt is not permission to remove a second time.
@@ -83,8 +83,14 @@ export function workspaceProvider(root, config = {}) {
         actual.branch !== branch || actual.common !== record.created.common) throw Error('Workspace identity changed')
     if (await git(cwd, 'status', '--porcelain', '--untracked-files=all')) throw Error('Dirty workspace retained')
     if (record.created.head !== actual.head) {
-      // Keep new commits not yet incorporated into the main checkout.
-      await git(root, 'merge-base', '--is-ancestor', actual.head, 'HEAD')
+      // Keep unmerged work unless the engine preserved this exact commit
+      // under the same ticket's dedicated PR reference.
+      if (pinned !== undefined) {
+        const ref = 'refs/factory/pr/' + record.id + '/' + record.attempt + '/' +
+          (record.purpose === 'work' ? 'head' : 'integration/' + actual.head)
+        if (!['work','integration'].includes(record.purpose) || pinned !== ref || (await git(root,'rev-parse','--verify',ref)).trim() !== actual.head)
+          throw Error('Unverified PR workspace reference')
+      } else await git(root, 'merge-base', '--is-ancestor', actual.head, 'HEAD')
     }
     if (provider === 'git') await git(root, 'worktree', 'remove', cwd)
     else await orca(root, 'rm', '--worktree', 'id:' + worktreeId)

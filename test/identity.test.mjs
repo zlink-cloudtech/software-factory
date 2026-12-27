@@ -119,7 +119,8 @@ test('owner Home schedules once while native group turns precede manual instruct
       assert.match(guide, /--runs-in chat:<memberSessionId> --once/)
       assert.match(guide, /原生群内直接给出一次最终回复，不 @/)
       assert.match(guide, /指定临时任务文件/)
-      assert.match(guide, /review 末行单独写 PASS 或 FAIL，approve 末行单独写 MERGE 或 HOLD/)
+      assert.match(guide, /禁止执行 factory approve 或 factory reject/)
+      assert.doesNotMatch(guide, /PASS 或 FAIL|MERGE 或 HOLD|末行裁定/)
       assert.doesNotMatch(guide, /FACTORY_RESULT_|orca orchestration reply|--chat new|全新独立会话|ORCA_TERMINAL_HANDLE/)
     }
     assert.match(soul, /仅手动使用时从本机器人目录读取/)

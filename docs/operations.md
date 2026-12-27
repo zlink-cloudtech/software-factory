@@ -21,13 +21,21 @@ factory init --runner <orca|codex|dsh> [--team 团队]
 factory workflow [--team 团队]
 factory bots [--native]
 factory bots --offer [--agent dsh] [--dry-run]
+factory add <id> <标题> <正文> [--after <id,id>] [--kind software|skill|mcp|readme] [--require-human]
+factory run [--watch]
+factory status
+factory approve <id> --head <完整候选SHA> --reason <理由>
+factory reject <id> --head <完整候选SHA> --reason <理由>
+factory pr open <id>
+factory pr sync <id>
+factory retry <id>
 ```
 
 核心 CLI `factory` 只在工厂源码和 `npm pack` 生成的发行包里。`factory build` 根据 `teams/<团队>.json` 渲染原生插件包，默认构建 `orca`、`codex`、`dsh` 全部平台到当前目录的 `dist/`，可只构建一个平台，并用 `--out` 指定输出目录。`dist/<平台>` 只是原生插件包，不含 `src/` 与 `bin/`，不能自举运行，各平台插件都复用 PATH 中的 `factory` CLI。
 
 `factory install` 先在临时目录构建目标平台，再安装到目标项目，不改动任何 `dist/`。平台包位于 `.factory/tools/<平台>/`，项目技能入口 `.agents/skills/<team>-factory-<平台>/SKILL.md`，安装记录位于 `.factory/installs/<平台>.json`。多个平台可共存。先用 `--dry-run` 预览。安装器保留项目已有的非托管 `AGENTS.md`、`orca.yaml` 与 `.agents/plugins/marketplace.json`，拒绝覆盖本地改过的托管文件。升级适配时重跑对应安装命令。
 
-`standard` 团队包含协调员和五个模型岗位。协调员 `coordinator` 默认名 `Factory Coordinator`，只操作队列，不进入自动执行序列。模型岗位按流程顺序为 `spec`、`build`、`review`、`repair`、`approve`，默认名称分别是 `Factory Planner`、`Factory Builder`、`Factory Inspector`、`Factory Fixer`、`Factory Approver`，均来自 `src/contract.mjs` 的 `botMap`。`spec`、`review`、`approve` 只读，`build`、`repair` 具有工作区写权限。评审末行输出 `PASS` 或 `FAIL`，审批末行输出 `MERGE` 或 `HOLD`。
+`standard` 包含协调员和五个岗位。`Factory Coordinator` 只建议拆单、跟踪进度和汇总复盘，由操作员决定入队与重试。其余[岗位及默认名称](#原生群派单)由 `src/contract.mjs` 的 `botMap` 给出。只有 `build` 和 `repair` 能在获派工作树内写文件。
 
 | 平台 | 项目内安装内容 |
 | --- | --- |
@@ -106,18 +114,18 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 
 ### 原生群派单
 
-启动前在项目根目录核对 `factory bots --native` 和 `factory group --dry-run`。确认每个执行岗位的机器人有机主 Home、对应群席位和可用的本机自动化权限。协调员只操作队列，五个执行岗位各用一个机器人的固定群成员会话。
+启动前在项目根目录核对 `factory bots --native` 和 `factory group --dry-run`。确认各机器人有机主 Home、固定的群成员会话和所需的本机自动化权限。引擎只自动调度 `spec`、`build`、`repair` 和 `review`。
 
-| 阶段 | 岗位名称 | 机器人（默认前缀） |
+| 岗位 ID | 职责 | 机器人（默认前缀） |
 | --- | --- | --- |
 | `spec` | 规格 | `Factory Planner` |
 | `build`、`repair` | 开发与修复 | `Factory Builder`、`Factory Fixer` |
-| `review` | 独立评审 | `Factory Inspector` |
-| `approve` | 审批 | `Factory Approver` |
+| `review` | 只读评审（只给证据） | `Factory Inspector` |
+| `approve` | 按需汇总证据，不自动流转 | `Factory Approver` |
 
 1. 工厂只让对应机器人的机主 Home 为自己的群席位安排一次性自动化（`--runs-in chat:<memberSessionId> --once`）。Home 不执行工单。Home 和自动化过程中禁止自行修改 SOUL、配置或记忆，禁止转派。
 2. 原生群消息激活该岗位，指向本机临时任务文件。并行工单可能共享同一岗位会话，须逐次核对工单、轮次、岗位、权限与获派工作树。文件缺失时停止并报告。仅在该工作树执行，实际权限由 Orca 控制，只用于可信项目。
-3. 岗位在群内直接给出最终回复，不 @ 其他成员，不复制知识库正文、临时任务内容或敏感资料。`review` 末行单独给出 `PASS` 或 `FAIL`，`approve` 末行单独给出 `MERGE` 或 `HOLD`。工厂读取本次群消息的回执。
+3. 岗位在群内直接给出最终回复，不 @ 其他成员，不复制知识库正文、临时任务内容或敏感资料。`review` 的回复只是证据，不决定流转；工厂读取本次群消息的回执。
 
 排程失败、超时或回执不明时，先对照 `.factory/state/runs/<id>/<attempt>/room.jsonl`、Orca 原生自动化记录和原生群消息。确认旧排程不会再执行、机器人已停且工作树现场已核查，再决定是否重试，避免重复派单。
 
@@ -132,13 +140,73 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 | `workspaceProvider` | 未设置 | 工作树提供方，可选 `orca` 或 `git` |
 | `concurrency` / `maxRepairs` | 2 / 1 | 并行工单数 1–64，每单每次尝试的修复上限 0–50 |
 | `pollMs` | 1000 | 常驻时的轮询间隔，单位毫秒 |
-| `check` | `["npm","test"]` | 检查命令与参数数组，不经 shell 拼接，评审前及集成后各执行一次 |
+| `check` | `["npm","test"]` | 命令与参数数组，直接启动。候选及集成的静态检查通过后各执行一次 |
 | `checkEnv` | `[]` | 额外允许检查进程继承的环境变量名 |
 | `checkTimeoutMs` / `agentTimeoutMs` | 300000 / 1800000 | 分别限制一次检查和一次岗位执行的时间 |
 | `protectedPaths` | `[".github/",".env*"]` | 按项目增加保护路径。引擎始终保护 `.factory/` 和 `.gitmodules`，并拦截删除与类型变更 |
 | `docs` | `{"languages":["en"],"primary":"en"}` | [文档语言](#文档语言)与译本配对 |
+| `merge` | `{"mode":"risk-based","maxDiffLines":400,"humanPaths":[".github/","package.json","package-lock.json","migrations/"]}` | 合并门禁，见[合并门禁与人工批准](#合并门禁与人工批准) |
+| `delivery` | `{"mode":"local"}` | 集成后的交付方式，见[交付方式](#交付方式) |
 
-检查进程默认只继承已有的 `PATH`、`HOME`、`TMPDIR`、`TMP`、`TEMP`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot`、`USERPROFILE` 和 `PATHEXT`。例如测试依赖 Java 时可追加 `"checkEnv": ["JAVA_HOME"]`。白名单只约束检查命令，岗位进程仍继承启动环境。工作树提供 Git 隔离，检查脚本仍可访问本机文件。只在可信项目运行，凭证交由运行器管理。
+检查进程默认只继承已有的 `PATH`、`HOME`、`TMPDIR`、`TMP`、`TEMP`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot`、`USERPROFILE` 和 `PATHEXT`。测试依赖 Java 时可追加 `"checkEnv": ["JAVA_HOME"]`。白名单只约束检查命令，岗位进程仍继承启动环境。
+
+**信任边界是本机操作系统账户和执行环境。** 即使启用全人工审批，`check` 也可能在批准前运行候选工作树中的脚本和代码。工作树只隔离 Git 文件，终端确认和工作进程标记无法防范同一账户下的恶意进程。仅在可信项目运行，隔离敏感凭证。用 `protectedPaths` 保护关键测试、脚本和配置，或由可信的外部程序执行独立检查。
+
+### 合并门禁与人工批准
+
+`review` 在候选检查通过后只读评审。`Factory Approver` 保留岗位 ID `approve`，仅供人工按需整理证据。任何模型回复都不能触发返修、放行或拦截。只有候选机器检查不通过且仍有额度才触发 `repair`。机器人不得执行 `factory approve` 或 `factory reject`、读写审批凭证、修改工单状态或自身规则。
+
+`.factory/config.json` 顶层 `merge` 对象决定哪些候选自动进入合并队列：
+
+```json
+{
+  "team": "standard",
+  "merge": {
+    "mode": "risk-based",
+    "maxDiffLines": 400,
+    "humanPaths": [".github/", "package.json", "package-lock.json", "migrations/"]
+  }
+}
+```
+
+- `risk-based`（默认）在命中 `humanPaths` 或增删行数之和严格大于 `maxDiffLines` 时转人工。`manual` 全部转人工，`auto` 跳过上述路径和行数阈值。
+- 含二进制等无法统计行数的差异，或以 `factory add ... --require-human` 创建的工单，在任何模式下都转人工。标题和正文不改变策略。
+- `humanPaths` 使用仓库相对路径，文件精确匹配，以 `/` 结尾的目录按前缀匹配，不支持通配符。`humanPaths` 与 `protectedPaths` 均按 Unicode NFC 规范化并忽略大小写。
+- 保护规则优先。例如默认 `.github/` 同时出现在两张清单中，改动会直接进入 `held`。删除、文件类型变更或受保护路径改动都不能用人工批准放行。
+
+待审工单不占开发并发槽位。请在项目根目录按以下步骤处理。
+
+1. 执行 `factory status`，在 JSON 中找到对应 `id` 且 `state` 为 `needs-human` 的工单。记录 `attempt`、`base`、完整 `head` 和 `merge.reasons`。请使用工单的候选 `head`，不要用当前检出分支的 HEAD。
+2. 将实际提交代入 `git diff <base> <head>`，亲自核对范围与风险。打开 `.factory/state/runs/<id>/<attempt>/policy.json`，按其中的 `round` 查阅同目录下 `<round>-check.json` 和 `<round>-review.json`，逐项核实验收条件、检查结果与评审疑点。CLI 不会代替人判断内容是否正确。
+3. 在本机交互终端选择上方清单中的 `factory approve` 或 `factory reject`，指定 `--head`（完整 40 或 64 位小写提交 ID）及 `--reason`（非空单行理由，最多 2000 字符）。按提示逐字回输动作、工单 ID 和提交前 12 位，例如 `approve T-1 0123456789ab`。其他输入取消。标准输入和标准错误都须连接 TTY。Web 看板只读，Orca 安装用的 `--approve` 指纹与工单无关。
+4. 批准时引擎核验本次尝试、候选分支、检查与评审记录摘要及配置。通过后进入 `merge-queued`，由 `factory run` 或常驻进程串行集成。拒绝则进入 `rejected`。人工决定在该次尝试的 `human.json` 留档，包含本机用户名、动作、提交、理由和时间，理由中不要填写秘密。
+
+引擎在最新基线的独立工作树合并，再核对风险和保护规则、执行集成检查、复核基线与入队依据。通过后按 `delivery.mode` 决定去向：`local` 只快进本地分支；`pull-request` 不直接快进本地分支，而是进入 `pr-ready`，见[交付方式](#交付方式)。
+
+### 交付方式
+
+`.factory/config.json` 顶层 `delivery` 对象决定集成检查通过后如何交付。默认 `{"mode":"local"}`：只快进本地基线分支，永不自动推送。工厂自身仓库显式开启 `pull-request`：
+
+```json
+{
+  "team": "standard",
+  "delivery": { "mode": "pull-request" }
+}
+```
+
+`pull-request` 下禁止直接快进，即使 `merge.mode` 为 `auto` 或候选已经人工批准也一样。集成检查通过后进入 `pr-ready`，原始候选提交保持不变，本地基线不动。
+
+`pull-request` 模式以 GitHub 为唯一发布目标，本机不得把该项目覆盖为 `local`，也不得改换基线：
+- 远端 `origin` 必须是唯一的 GitHub 仓库地址，使用 HTTPS 或 SSH，且 fetch 与 push 指向同一仓库；本机 `gh` 须已登录。
+- 工厂不会检测仓库私有内容，也不会自动把分离的私有仓库接到公共上游。操作员先核对发布目标与 `git` 署名，再执行 `factory pr open <ID>`。
+
+1. 可信操作员在项目根目录执行 `factory pr open <ID>`，上传该工单的独立分支并创建或复用一个完全匹配的 PR，随后进入 `pr-open`。上传的只有原始候选（返修后的单一最终提交）及其已有历史，不推送临时集成提交。
+2. 多个待交付候选可以基于同一个基线，未合入的候选互不叠加。若远端基线已经前进，先在本地执行 `git pull --ff-only`，再重试 `factory pr open <ID>` 会让工单回到 `merge-queued`，随后用 `factory run` 按最新基线重新集成，完成后再次执行 `factory pr open <ID>`。
+3. 打开 PR 后基线仍可能继续变化。建议在 GitHub 启用规则集，要求通过 PR 和最新基线上的 CI 检查。工单绑定原候选 SHA，请勿点击 GitHub 的 “Update branch”、追加提交或变基。需要重新集成时，在候选 SHA 仍匹配时关闭旧 PR，执行 `factory pr sync <ID>` 将其标为 `rejected`，再从新基线创建新工单。若候选 SHA 已变，核验会中止，依赖继续阻塞，须由维护者核对远端历史。
+4. GitHub 上的评审与合并独立完成，不等同于本地的 `factory approve`。工厂不会自动合并 GitHub PR。
+5. PR 合并后在本地执行 `git pull --ff-only`，再执行 `factory pr sync <ID>`。命令核对 PR 头 SHA，并要求 GitHub 返回的合并结果 SHA 已在本地基线中，两者无需相等，同时核对目标分支与合并状态；全部满足才把工单标为 `merged`，依赖它的工单才会继续。PR 已关闭但未合并时转为 `rejected`；尚未合并时不会释放依赖。
+
+GitHub 仓库的 `origin` 是唯一发布目标；本地 `approve`/`reject` 只决定候选能否进入 `merge-queued`，不触发推送或 PR。本工厂仓库发版时，只允许给已合入 `main` 的 PR 合并结果打对应版本标签，`release` 会验证这种关联。
 
 ### 文档语言
 
@@ -162,7 +230,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 - **全量检查**覆盖根 `README.md`、`docs/` 及 `.agents/notes/` 下 `proposed/`、`implemented/`、`rejected/` 中的 Markdown。跳过 `AGENTS.md`、归档和临时证据。启用新语言会显示已有主文缺少的译本。
 - **文件名**使用大写 `README`、小写 `.md` 和小写语言后缀。检查器识别配置中的语言及 `en`、`zh`。全量检查忽略已有的主语言后缀文件或未启用的英中译本。工单新增或修改这些文件时会报错。
 - **工单检查**在候选和集成阶段读取本次变更涉及的 Git 版本及配对文件。`--kind readme` 还检查本次改动的子目录 README。主文有实质改动时，需在同一工单同步所有启用的译本。比较改动时忽略空行和行尾空白，不能只在译文末尾加空格来通过检查。允许单独修正译文。检查失败时先处理阶段记录里的 `docs.issues`，本轮项目检查不会执行。
-- **验证边界**包括主文与译本是否齐全、内容是否为空，以及常见 Markdown 标题层级、列表类型和数量、表格形状、代码和链接是否对应。检查器不判断实际写作语言。独立评审还要核实事实、术语、翻译语义、链接可达性和锚点。
+- **验证边界**包括主文与译本是否齐全、内容是否为空，以及常见 Markdown 标题层级、列表类型和数量、表格形状、代码和链接是否对应。检查器不判断实际写作语言。独立评审者核实事实、术语、翻译语义、链接可达性和锚点，但只给证据和建议，不决定流转。
 
 ### 运行器选择
 
@@ -178,7 +246,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 
 `dsh` runner 默认使用用户本机的 DSH 默认模型，发行包不再内置模型补丁。`dshPatches` 是可选的逐岗补丁路径，相对项目根目录解析，不配置时沿用用户默认模型。`workspaceProvider` 可选 `orca` 或 `git`，默认 `runner` 为 `orca` 时使用 `orca worktree`，其余 headless runner 使用 `git worktree`。
 
-Codex 和 DSH 对 `spec`、`review`、`approve` 使用只读权限，对 `build`、`repair` 使用工作区写权限。接入其他 agent 时可配置 `"runner": "command"` 和 `"command": ["my-agent", "--stdio"]`。程序从 stdin 读取提示词，在 stdout 返回最终结果，自行落实 `FACTORY_PERMISSION` 权限，按 `FACTORY_ROLE` 区分岗位。评审和审批需给出非空证据，末行分别为 `PASS` 或 `FAIL`、`MERGE` 或 `HOLD`。
+Codex 和 DSH 对 `spec`、`review`、`approve` 使用只读权限，对 `build`、`repair` 使用工作区写权限。接入其他 agent 时可配置 `"runner": "command"` 和 `"command": ["my-agent", "--stdio"]`。程序从 stdin 读取提示词，在 stdout 返回最终结果，自行落实 `FACTORY_PERMISSION` 权限，按 `FACTORY_ROLE` 区分岗位。`review` 返回的证据文本不是裁定，`PASS`、`FAIL` 或其他模型文字都不触发流转。
 
 ## 产品与架构知识库示例
 
@@ -215,21 +283,28 @@ factory web --port 4317
 
 看板仅监听 `127.0.0.1`，端口设为 `0` 可自动分配。`/` 为页面，`/api/board` 为只读 JSON。看板隐藏正文和原始日志，但会显示标题，勿在工单中放入凭证。两个前台进程可分别用 Ctrl+C 停止。
 
-一次性 `factory run` 处理当前可执行工单后退出。依赖未合入的任务保持 `queued`。`--after` 只能引用已入队的工单，多个 ID 用逗号分隔。存在 `held` 或 `failed` 时退出码为 1，收到 SIGINT 或 SIGTERM 时分别为 130 或 143。
+一次性 `factory run` 处理当前可执行工单后退出。有 `held`、`failed` 或 `needs-human` 时退出码为 1，单有 `rejected`、`pr-ready` 或 `pr-open` 不导致非零退出（`pr-ready`/`pr-open` 只提示下一步）。收到 SIGINT 或 SIGTERM 时分别为 130 或 143。`--after` 只能引用已入队的工单，多个 ID 用逗号分隔。依赖未合入的任务保持 `queued`。
 
 | 状态 | 恢复方法 |
 | --- | --- |
-| `held` | 核查受保护路径、审批、修复预算、分支状态或集成冲突。解决原因后再重试 |
-| `failed` | 检查运行器、超时、必需资料或无效裁定。先查看 `.factory/state/runs/<id>/<attempt>/` 的阶段证据 |
+| `needs-human` | 按[人工确认步骤](#合并门禁与人工批准)处理。重启后仍须等待人工决定 |
+| `merge-queued` | 保持 `--watch` 或重启 `factory run`。引擎复核已记录的入队依据，已批准的候选无需重复批准 |
+| `pr-ready` | `delivery.mode` 为 `pull-request` 且集成检查已通过，等待操作员在终端执行 `factory pr open <ID>`。重启不改变状态，基线保持不动。远端基线前进时先 `git pull --ff-only`，再重试 `factory pr open <ID>` 回到 `merge-queued` 用 `factory run` 重新集成 |
+| `pr-open` | PR 已创建或复用，等待 GitHub 审查合并。合并后在本地 `git pull --ff-only` 并执行 `factory pr sync <ID>`；未合并时依赖不释放，PR 被关闭且未合并时转为 `rejected` |
+| `rejected` | 终态，不自动重跑，也不能 `retry`。仍需交付时用新 ID 建单，并检查依赖旧工单的任务 |
+| `held` | 核查保护路径、修复预算、候选证据、基线变化或集成冲突，解决原因后再重试 |
+| `failed` | 检查运行器、超时或必需资料。查看 `.factory/state/runs/<id>/<attempt>/` 的阶段证据 |
 | 异常退出后遗留的 `running` | 重启协调器时核对已记录的集成提交。已合入则记为 `merged`，否则记为 `failed`，不会自动重放 |
 
-`NO_CHANGES` 会让工单进入 `held`。若实现为空，检查获派目录、目标文件和忽略规则。若修复为空或撤销了全部交付，核对上一轮候选、检查和评审反馈。引擎保留现场与已有候选，不创建空提交。
+`NO_CHANGES` 会让工单进入 `held`。若实现为空，检查获派目录、目标文件和忽略规则。若修复为空或撤销了全部交付，核对上一轮候选和检查反馈。引擎保留现场与已有候选，不创建空提交。
 
-队列位于 `.factory/state/queue/`。确认旧进程已退出后重新启动即可，不要手动删锁或改写状态。用 `git worktree list` 或 Orca 工作树列表查看保留的现场。确认需要重做时执行 `factory retry GW-1`，仅限 `held` 或 `failed`，随后由协调器在新的分支和工作树中处理。
+队列保存在 `.factory/state/queue/`。确认旧进程退出后再启动，不要手动删锁或改写状态。`--watch` 退出时，待审或已入队的开发工作树可能保留。重启能恢复队列，但不会自动接管和清理旧工作树。对照该次尝试的 `workspaces.jsonl` 和 `git worktree list` 或 Orca 工作树列表，确认候选已处理、无进程使用、无需保留现场后再由原提供方清理。
+
+`factory retry GW-1` 只适用于 `held` 或 `failed`。它会发起新尝试，在新的分支和工作树重新开发，不能沿用旧批准。
 
 ## 自动化交付工单
 
-`factory add <id> <标题> <正文> --kind skill|mcp|readme` 登记按工件验收的工单类型；省略 `--kind` 即 `software`。类型只影响交付要求和静态证据检查，阶段、权限、检查流程、评审与审批不变。可用示例、证据要求和复核要点见 [复盘与演进](evolution.md#生产力分支与文档交付)。
+`factory add <id> <标题> <正文> --kind skill|mcp|readme` 登记按工件验收的工单类型；省略 `--kind` 即 `software`。类型只影响交付要求和静态证据检查，阶段、权限、检查流程与合并门禁不变。可用示例、证据要求和复核要点见 [复盘与演进](evolution.md#生产力分支与文档交付)。
 
 按需读取岗位手册。安装目录为 `.factory/tools/<平台>/skills/<名称>/SKILL.md`，缺失时回退到 CLI 随包的技能。完整清单见 [共享技能定义](../src/shared-skills.mjs)。
 

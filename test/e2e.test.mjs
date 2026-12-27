@@ -19,7 +19,7 @@ const factory = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { 
 const ok = (r, what) => { assert.equal(r.status, 0, `${what} 失败（status=${r.status}）：\n${r.stderr || r.stdout}`); return r }
 const json = r => JSON.parse(ok(r, '').stdout)
 
-// mock 按 FACTORY_ROLE 返回；spec 只读；review 只看当前文件内容；证据换行后给出裁定。
+// 机器检查决定返修。评审故意输出旧协议的否决字样，验证它只能作为证据。
 const MOCK = `'use strict'
 const fs = require('node:fs')
 const role = process.env.FACTORY_ROLE
@@ -33,16 +33,12 @@ else if (role === 'build') {
   write('draft')
   out('构建：写入 draft。')
 } else if (role === 'review') {
-  if (read() === 'fixed') out('复审：文件已是 fixed。\\nPASS')
-  else if (read() === 'draft') out('评审：文件仍是 draft。\\nFAIL')
-  else fail('意外内容 ' + JSON.stringify(read()))
+  if (read() !== 'fixed') fail('机器检查未拦截 draft')
+  out('评审：文件已是 fixed。\\nFAIL')
 } else if (role === 'repair') {
   if (read() !== 'draft') fail('修复基于 draft，实际 ' + JSON.stringify(read()))
   write('fixed')
   out('修复：改为 fixed。')
-} else if (role === 'approve') {
-  if (read() !== 'fixed') fail('审批时内容不是 fixed')
-  out('审批：内容已修复。\\nMERGE')
 } else fail('未知岗位 ' + role)
 `
 
@@ -68,7 +64,8 @@ test('真实 CLI 端到端：临时 Git 仓库完成 init/add/run/status/retro -
   const gi = readFileSync(join(project, '.gitignore'), 'utf8')
   assert.ok(gi.includes('.factory/state/') && gi.includes('.factory/local.json'))
   writeFileSync(join(project, '.factory', 'local.json'), JSON.stringify({
-    runner: 'command', command: [process.execPath, mock], concurrency: 1, maxRepairs: 1, check: ['node', '--version'],
+    runner: 'command', command: [process.execPath, mock], concurrency: 1, maxRepairs: 1,
+    check: [process.execPath, '-e', "require('node:assert/strict').equal(require('node:fs').readFileSync('feature.txt','utf8').trim(), 'fixed')"],
   }))
   ok(factory(project, 'init'), 'factory init 重复')
   git(project, 'add', '.factory/config.json', '.gitignore')
@@ -93,12 +90,16 @@ test('真实 CLI 端到端：临时 Git 仓库完成 init/add/run/status/retro -
   git(project, 'merge-base', '--is-ancestor', base, 'HEAD')
   assert.equal(git(project, 'status', '--porcelain', '--untracked-files=all'), '')
 
-  // 运行记录：首轮 review FAIL，复审 PASS，approve MERGE
+  // 运行记录应包含失败检查、修复后的成功检查、只读评审和合并复测。
   const runDir = join(project, '.factory', 'state', 'runs', 'GW.1', String(gw.attempt))
-  const verdict = name => JSON.parse(readFileSync(join(runDir, name), 'utf8')).verdict
-  assert.equal(verdict('0-review.json'), 'FAIL')
-  assert.equal(verdict('1-review.json'), 'PASS')
-  assert.equal(verdict('1-approve.json'), 'MERGE')
+  const record = name => JSON.parse(readFileSync(join(runDir, name), 'utf8'))
+  assert.equal(record('0-check.json').ok, false)
+  assert.ok(!existsSync(join(runDir,'0-review.json')))
+  assert.equal(record('1-check.json').ok, true)
+  assert.match(record('1-review.json').text, /FAIL$/)
+  assert.ok(!Object.hasOwn(record('1-review.json'), 'verdict'))
+  assert.ok(!existsSync(join(runDir,'1-approve.json')))
+  assert.equal(record('1-integration-check.json').ok, true)
 
   // retro --write 写出复盘报告并包含工单
   ok(factory(project, 'retro', '--write'), 'factory retro --write')
