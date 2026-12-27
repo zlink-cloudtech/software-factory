@@ -26,7 +26,15 @@
     "src/shared-skills.mjs",
     "src/install.mjs",
     "src/update.mjs",
-    "skills/"
+    "skills/",
+    "src/doc-policy.mjs",
+    "src/doc-check.mjs"
   ],
-  "knowledge": []
+  "knowledge": [],
+  "docs": {
+    "languages": [
+      "zh"
+    ],
+    "primary": "zh"
+  }
 }

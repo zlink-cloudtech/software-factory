@@ -58,6 +58,8 @@ factory init --runner codex
 
 `--runner` 可选 `codex`、`dsh` 或 `orca`。打开 `.factory/config.json`，把 `check` 设成适合该项目语言的检查命令，例如 `["cargo", "test"]` 或 `["go", "test", "./..."]`，默认命令为 `npm test`。设置好 Git 提交身份后提交配置。
 
+工厂默认只写英文文档。要用中文起草、英文作为译本，在 `.factory/config.json` 中设置 `"docs": {"languages":["en","zh"],"primary":"zh"}`，用 `factory docs check` 核对[文档语言与配对](docs/operations.md#文档语言)。
+
 要在 Orca 群中执行工单，初始化时选 `factory init --runner orca`。先用 `factory bots --native` 和 `factory group --dry-run` 核对已命名团队的六个机器人和原生群。普通终端即可启动，岗位在各自的固定群会话中执行和回复。详见[原生群派单](docs/operations.md#orca-run)。
 
 ## 升级后刷新岗位

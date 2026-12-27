@@ -10,7 +10,7 @@
 
 沿用工单和独立审查。协调员先确认复盘建议值得实施，再用显式类型选择交付物。生产力工单在普通源码路径开发，先用离线样例验证。通过集成只代表源码已合入，启用、联网、授予凭证与发布各有独立的授权范围。
 
-参考 DeepSeek Harness 的 [文档分工](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/docs/AGENTS.md) 与 [决策记录规则](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/.agents/notes/README.md)。采用四种状态、六种分类和单一事实归属。语言与译本跟随接入项目，避免小项目为每次决策维护翻译元数据。所有岗位按需读取同一个文档技能。
+所有岗位共享一个文档技能，避免项目规则、技能和各平台生成物分别维护同一事实。文档归属、决策记录和译文方向的取舍见[文档学习决策](2026-12-27-docs-learning.md)。
 
 ## 备选方案
 

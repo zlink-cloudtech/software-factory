@@ -136,8 +136,33 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 | `checkEnv` | `[]` | 额外允许检查进程继承的环境变量名 |
 | `checkTimeoutMs` / `agentTimeoutMs` | 300000 / 1800000 | 分别限制一次检查和一次岗位执行的时间 |
 | `protectedPaths` | `[".github/",".env*"]` | 按项目增加保护路径。引擎始终保护 `.factory/` 和 `.gitmodules`，并拦截删除与类型变更 |
+| `docs` | `{"languages":["en"],"primary":"en"}` | [文档语言](#文档语言)与译本配对 |
 
 检查进程默认只继承已有的 `PATH`、`HOME`、`TMPDIR`、`TMP`、`TEMP`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot`、`USERPROFILE` 和 `PATHEXT`。例如测试依赖 Java 时可追加 `"checkEnv": ["JAVA_HOME"]`。白名单只约束检查命令，岗位进程仍继承启动环境。工作树提供 Git 隔离，检查脚本仍可访问本机文件。只在可信项目运行，凭证交由运行器管理。
+
+### 文档语言
+
+`factory init` 为新项目设置英文单语。旧项目省略 `docs` 时也只用英文。工厂仓库自身显式选择中文。对话语言、运行器和列表顺序不决定主语言。
+
+在 `.factory/config.json` 中设置顶层 `docs` 对象。下表给出该对象的完整取值。在 `.factory/local.json` 覆盖时也要给出整个对象。
+
+| 目标 | `docs` 值 | 主文与译本 |
+|---|---|---|
+| 仅中文 | `{"languages":["zh"],"primary":"zh"}` | 中文 `guide.md` |
+| 英文主文 | `{"languages":["en","zh"],"primary":"en"}` | 英文 `guide.md`，中文 `guide.zh.md` |
+| 中文主文 | `{"languages":["en","zh"],"primary":"zh"}` | 中文 `guide.md`，英文 `guide.en.md` |
+| 增加法语 | `{"languages":["en","zh","fr"],"primary":"zh"}` | 中文 `guide.md`，英文 `guide.en.md`，法文 `guide.fr.md` |
+
+`languages` 必须是非空列表。标签转为小写后不能重复，`primary` 必须在列表中。主文不带语言后缀。每个译本都从主文翻译，使用同目录的 `X.<语言>.md`。切换主语言前先安排主文与译本的迁移和入链修复。修改配置不会翻译、重命名或删除已有文件。
+
+#### 检查配对
+
+在项目根目录运行 `factory docs check`。命令只读，无需 `--dry-run`。输出 JSON 中的 `policy` 是生效配置，`files` 是检查到的文件数，`ok` 是检查结果。配对失败时退出码为 1，按 `issues` 中的路径和消息修复后重试。配置无效时先修正配置。
+
+- **全量检查**覆盖根 `README.md`、`docs/` 及 `.agents/notes/` 下 `proposed/`、`implemented/`、`rejected/` 中的 Markdown。跳过 `AGENTS.md`、归档和临时证据。启用新语言会显示已有主文缺少的译本。
+- **文件名**使用大写 `README`、小写 `.md` 和小写语言后缀。检查器识别配置中的语言及 `en`、`zh`。全量检查忽略已有的主语言后缀文件或未启用的英中译本。工单新增或修改这些文件时会报错。
+- **工单检查**在候选和集成阶段读取本次变更涉及的 Git 版本及配对文件。`--kind readme` 还检查本次改动的子目录 README。主文有实质改动时，需在同一工单同步所有启用的译本。比较改动时忽略空行和行尾空白，不能只在译文末尾加空格来通过检查。允许单独修正译文。检查失败时先处理阶段记录里的 `docs.issues`，本轮项目检查不会执行。
+- **验证边界**包括主文与译本是否齐全、内容是否为空，以及常见 Markdown 标题层级、列表类型和数量、表格形状、代码和链接是否对应。检查器不判断实际写作语言。独立评审还要核实事实、术语、翻译语义、链接可达性和锚点。
 
 ### 运行器选择
 

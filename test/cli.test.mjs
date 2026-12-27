@@ -77,7 +77,7 @@ test('init 生成默认配置与 gitignore 条目', () => {
   const config = JSON.parse(readFileSync(join(dir, '.factory', 'config.json'), 'utf8'))
   assert.deepEqual({ ...config, baseBranch: undefined }, {
     team: 'standard', runner: 'dsh', baseBranch: undefined, concurrency: 2, maxRepairs: 1,
-    check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [],
+    check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [], docs: { languages: ['en'], primary: 'en' },
   })
   assert.equal(typeof config.baseBranch, 'string')
   assert.ok(config.baseBranch.length > 0)

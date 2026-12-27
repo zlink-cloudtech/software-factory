@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
 import { workspaceProvider } from './adapters/workspace.mjs'
+import { docPolicy } from './doc-policy.mjs'
+import { checkDocChanges } from './doc-check.mjs'
 import { ticketKind, inspectDelivery } from './productivity.mjs'
 
 const now = () => new Date().toISOString()
@@ -131,9 +133,34 @@ function gate(cwd, paths, refs, noChanges = 'No changes') {
     // No symlinks or gitlinks: inspecting a path must not follow a link outside the tree.
     if (!['A','M'].includes(code) || !['100644','100755'].includes(mode)) throw new Hold('Deletion or type change: ' + file)
     if (rules.some(re => re.test(file))) throw new Hold('Protected path: ' + file)
-    if (blob !== previous) changed.push({file,blob})
+    if (blob !== previous) changed.push({file,blob,previous:code === 'M' ? previous : undefined})
   }
   return changed
+}
+
+// Check only committed Markdown. Changed regular files already have blob IDs
+// from gate(); resolve unchanged counterparts in the inspected Git tree.
+function checkDocuments(cwd, revision, policy, changed, kind) {
+  const docs = new Map(changed.filter(({file}) => /\.md$/i.test(file)).map(row => [row.file,row]))
+  if (!docs.size) return
+  function text(blob) {
+    if (!blob) return undefined
+    if (Number(git(cwd, 'cat-file', '-s', blob)) > 1024 * 1024) return ''
+    const content = git(cwd, 'cat-file', 'blob', blob)
+    return content.includes('\0') ? '' : content
+  }
+  return checkDocChanges(cwd, policy, [...docs.keys()], {
+    includePackageReadmes: kind === 'readme',
+    readPrevious: file => text(docs.get(file)?.previous),
+    read(file) {
+      if (docs.has(file)) return text(docs.get(file).blob)
+      const entry = git(cwd, 'ls-tree', '-z', revision, '--', ':(literal)' + file)
+      if (!entry) return undefined
+      const match = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry)
+      if (!match || entry.slice(match[0].length) !== file + '\0') return ''
+      return text(match[1])
+    }
+  })
 }
 
 // Limit ambient credentials in checks. This is NOT a sandbox: only run
@@ -276,10 +303,13 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     // Read only regular Git blobs from the checked diff. Never follow a worktree path.
     const delivery = kind === 'software' ? undefined : inspectDelivery(kind, changed, blob =>
       Number(git(cwd,'cat-file','-s',blob)) <= 1024 * 1024 ? git(cwd,'cat-file','blob',blob) : '')
-    const result = delivery && !delivery.ok
-      ? {ok:false, skipped:true, output:delivery.requirement}
+    const docs = checkDocuments(cwd, before, config.docs, changed, kind)
+    const failure = delivery && !delivery.ok ? delivery.requirement
+      : docs && !docs.ok ? '文档配对检查失败，见 docs.issues' : undefined
+    const result = failure
+      ? {ok:false, skipped:true, output:failure}
       : await check(cwd,config.check,config.checkTimeoutMs ?? 300000,signal,checkEnvironment(config.checkEnv ?? []))
-    checks = JSON.stringify({head:before,argv:config.check,delivery,...result})
+    checks = JSON.stringify({head:before,argv:config.check,delivery,docs,...result})
     fs.writeFileSync(path.join(out,round + '-' + phase + '.json'), checks)
     signal?.throwIfAborted()
     clean(cwd,before)
@@ -378,6 +408,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
 
 export async function run(root, config, invoke, {watch=false,signal,workspaces=workspaceProvider(root,config)}={}) {
   root = fs.realpathSync(root)
+  config = {...config, docs:docPolicy(config)}
   const {baseBranch,concurrency=2,maxRepairs=1,check:argv,pollMs=1000,checkTimeoutMs=300000} = config
   if (fs.realpathSync(git(root,'rev-parse','--show-toplevel').trim()) !== root) throw Error('Expected repository root')
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64 ||
