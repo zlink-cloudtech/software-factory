@@ -21,6 +21,9 @@
     "src/web.html",
     "teams/standard.json",
     "docs/**/*.md",
+    "README.en.md",
+    "docs/images/board.png",
+    "docs/images/ticket.png",
     "skills/factory-*/**",
     "THIRD_PARTY.md"
   ],
