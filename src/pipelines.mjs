@@ -149,7 +149,7 @@ export function control(root,config,options={}) {
     const local = teams(config)
     queue.register({id:'local',teams:local})
     while (active.size<local.reduce((n,t)=>n+t.capacity,0)) {
-      const lease = queue.claim('local')
+      const lease = queue.claim('local',base())
       if (!lease) break
       const pending = build(lease).finally(()=>active.delete(pending))
       active.add(pending)
@@ -209,9 +209,9 @@ export function control(root,config,options={}) {
   async function deliver() {
     requireCondition(config.delivery.autoMerge===true,'Explicit delivery.autoMerge opt-in required')
     unchanged()
-    async function beforeSubmit({number,head,sourceBranch,base:target}) {
+    async function beforeSubmit({number,head,sourceBranch,base:target,queued}) {
       unchanged()
-      if (target && target!==base()) return false
+      if (!queued && target && target!==base()) return false
       const linked = jobs().find(j=>j.result?.pr?.number===number)
       if (!linked) return !queue.ownedPR(number,prefix) && !sourceBranch?.startsWith('factory/issue-')
       const previous = linked.result.pr.head
@@ -226,8 +226,12 @@ export function control(root,config,options={}) {
     }
     const release = acquire(root,'pipeline-delivery')
     try {
+      const tracked = jobs().filter(j=>j.state==='candidate' && j.result?.pr).map(j=>({
+        number:j.result.pr.number,head:j.result.pr.head,
+        sourceBranch:'factory/'+jobId(j)+'-'+j.result.head.slice(0,12)
+      }))
       const rows = await timed('delivery','scan',()=> (options.deliver ?? deliveryScan)(root,store,config,
-        {...api,escalate:options.escalate,beforeWrite:unchanged,beforeSubmit}))
+        {...api,tracked,escalate:options.escalate,beforeWrite:unchanged,beforeSubmit}))
       for (const row of rows) {
         config.telemetry?.record({pipeline:'delivery',stage:row.status==='merged'?'merge':'gate',
           ok:!['blocked','needs-human'].includes(row.status)})
@@ -245,6 +249,9 @@ export function control(root,config,options={}) {
         if (!job) continue
         try {
           unchanged()
+          // A remote merge cannot unblock dependent builds on an older local base.
+          try { git(root,'merge-base','--is-ancestor',row.mergeCommit,base()) }
+          catch { row.sync='awaiting-base'; continue }
           await sync(job.issue,'merged')
           queue.reconcile(job.issue.key,'done',job.fence)
         } catch { row.sync='pending' }
@@ -276,7 +283,7 @@ export function control(root,config,options={}) {
     }
     try {
       if (once) await scan()
-      if (remote) server = await serveWorkers(queue,{...remote,beforeClaim})
+      if (remote) server = await serveWorkers({...queue,claim:id=>queue.claim(id,base())},{...remote,beforeClaim})
       if (server) report({listening:server.address().port})
       if (once) await dispatch()
       else await Promise.all([loop(scan,period),loop(dispatch,3000),

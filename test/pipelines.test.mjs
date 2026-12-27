@@ -77,7 +77,7 @@ function fixture(t,rows=[issue(1)]) {
   f.status = n=>f.restart().status().find(job=>job.key===key(n))
   f.confirm = ()=>{
     const {number,head} = f.published[0]
-    return {number,head,status:'merged',mergeCommit:'b'.repeat(40)}
+    return {number,head,status:'merged',mergeCommit:head}
   }
   return f
 }
@@ -105,6 +105,12 @@ test('restart reuses publication, only confirmed matching merge releases depende
   assert.equal(await f.guards.beforeSubmit(receipt),true)
   assert.equal(await f.guards.beforeSubmit({...receipt,head:'c'.repeat(40)}),false)
   f.receipts = [receipt,receipt]
+  const [pending] = await f.restart().deliver()
+  assert.equal(pending.sync,'awaiting-base')
+  assert.equal(f.status(1).state,'candidate')
+  assert.equal(f.status(2).state,'queued')
+  assert.deepEqual(f.guards.tracked,[{number:21,head,sourceBranch:f.labels[0].branch}])
+  git(f.root,'merge','--ff-only',head)
   await f.restart().deliver()
   await f.restart().deliver()
   assert.equal(f.status(1).state,'done')
@@ -113,7 +119,8 @@ test('restart reuses publication, only confirmed matching merge releases depende
   assert.equal(f.status(2).state,'candidate')
   assert.equal(f.status(2).pr,22)
   assert.equal(f.published.length,2)
-  assert.equal(git(f.root,'rev-parse','main'),f.base)
+  assert.equal(git(f.root,'rev-parse','main'),head)
+  assert.equal(f.published[1].prBase,head)
   assert.deepEqual(f.reports,[])
   assert.deepEqual(resumed,{labels:1,changes:[[1,'in-progress'],[1,'in-review']]})
 })
@@ -149,6 +156,7 @@ test('failed label sync resumes from durable PR receipt and closure failures sta
   const job = f.status(1)
   assert.throws(()=>f.restart().reconcile(job.key,'retry',job.fence))
   f.receipts = [f.confirm()]
+  git(f.root,'merge','--ff-only',f.published[0].head)
   f.options.sync = async()=>{throw Error('unavailable')}
   const [row] = await f.restart().deliver()
   assert.equal(row.sync,'pending')

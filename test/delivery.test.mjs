@@ -197,7 +197,7 @@ function gl(t,queue=false) {
     allow_merge_on_skipped_pipeline:false,only_allow_merge_if_all_discussions_are_resolved:true}
   s.approvals = {iid:7,state:'opened',project_id:1,approved:true,approvals_left:0,approvals_required:0,approved_by:[]}
   s.responses = {
-    '':()=>repo,'/merge_requests':()=>mr.state==='opened'?[mr]:[],'/merge_requests/7':()=>mr,
+    '':()=>repo,'/merge_requests':()=>mr.state==='opened' && mr.labels.includes(label.name)?[mr]:[],'/merge_requests/7':()=>mr,
     '/merge_requests/7/resource_label_events':()=>[{id:1,label,action:'add',user:{username:'ops',state:'active',bot:false}}],
     '/merge_requests/7/diffs':()=>[{new_path:'lib/index.js',diff:'@@\n+A\n-B'}],
     '/merge_requests/7/approvals':()=>s.approvals,
@@ -437,4 +437,79 @@ test('ambiguous CI evidence and out-of-order label history cannot authorize repa
   s.events[1].event='unlabeled'
   assert.equal((await s.scan()).repair,'suggested')
   assert.deepEqual(s.writes,[])
+})
+
+const trackedPR = {number:7,head,sourceBranch:'feature'}
+
+test('manual GitHub and GitLab merges are reconciled from owned receipts without a submission',async t=>{
+  for (const platform of [gh,gl]) {
+    const s=platform(t)
+    const remote=s.pr??s.mr
+    remote.labels=[]
+    s.options.tracked=[trackedPR]
+    assert.equal(await s.scan(),undefined)
+    s.merge()
+    const expected={number:7,head,status:'merged',mergeCommit}
+    assert.deepEqual(await s.scan(),expected)
+    assert.deepEqual(await s.scan(),expected)
+    assert.deepEqual(s.writes,[])
+    assert.deepEqual(fs.readdirSync(s.dir,{recursive:true}).filter(name=>name.endsWith('.json')),[])
+  }
+})
+
+test('manual merge reconciliation rejects closed, retargeted and mismatched receipts',async t=>{
+  for (const change of [
+    s=>{s.pr.merged=false},
+    s=>{s.pr.base.ref='release'},
+    s=>{s.pr.head.repo.full_name='fork/repo'},
+    s=>{s.pr.head.ref='unrelated'},
+    s=>{s.pr.head.sha=base},
+    s=>{s.pr.merge_commit_sha=null}
+  ]) {
+    const s=gh(t)
+    s.options.tracked=[trackedPR]
+    s.merge()
+    change(s)
+    s.responses['/pulls']=()=>[]
+    assert.equal((await s.scan()).status,'blocked')
+    assert.deepEqual(s.writes,[])
+  }
+})
+
+test('native queue reconciliation distinguishes initial submission from a moving base',async t=>{
+  const s=gh(t,true)
+  const flags=[]
+  let local=base
+  s.options.beforeSubmit=ref=>{
+    flags.push(ref.queued===true)
+    return ref.queued===true || ref.base===local
+  }
+  s.onWrite=()=>{s.node.isInMergeQueue=true}
+  assert.equal((await s.scan()).status,'queued')
+  local=s.pr.base.sha=s.node.baseRefOid='d'.repeat(40)
+  assert.equal((await s.scan()).status,'queued')
+  assert.deepEqual(flags,[false,false,true,true])
+  assert.equal(s.writes.length,1)
+})
+
+test('authorization lost during repeated platform reads prevents both merge and CI retry',async t=>{
+  for (const platform of [gh,gl]) {
+    const s=platform(t)
+    if (s.mr) {
+      Object.assign(s.mr.head_pipeline,{id:23,status:'failed'})
+      s.responses['/pipelines/23/jobs']=()=>[{id:71,status:'failed',pipeline:{id:23,sha:head},
+        failure_reason:'runner_system_failure'}]
+    }
+    let grant=true,checks=0
+    const path=s.mr?'/merge_requests/7':'/pulls/7'
+    const read=s.responses[path]
+    s.responses[path]=()=>{
+      if (checks) grant=false
+      return read()
+    }
+    s.options.beforeSubmit=()=>{checks++;return grant}
+    assert.equal((await s.scan()).reason,'authorization')
+    assert.equal(checks,2)
+    assert.deepEqual(s.writes,[])
+  }
 })

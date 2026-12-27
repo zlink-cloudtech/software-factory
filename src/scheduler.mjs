@@ -156,7 +156,7 @@ export function scheduler(store,{now=Date.now,leaseMs=120000,workerTtlMs=leaseMs
       ...row,teams:JSON.parse(row.teams),online:row.lastSeen > at-workerTtlMs
     })))
   }
-  function claim(id) {
+  function claim(id,expectedBase) {
     return transaction((db,at)=>{
       check(db.prepare('UPDATE workers SET lastSeen=? WHERE id=?').run(at,id).changes,'Unregistered worker')
       const slots = db.prepare(`SELECT w.id,t.value AS team,coalesce(a.last,0) AS last,
@@ -174,7 +174,8 @@ export function scheduler(store,{now=Date.now,leaseMs=120000,workerTtlMs=leaseMs
         WHERE NOT EXISTS (SELECT 1 FROM jobs p WHERE p.key=d.value AND p.state='done')
       ) ORDER BY priority,position`).all()
       for (const job of jobs) {
-        const {team,capabilities=[]} = JSON.parse(job.issue)
+        const {team,capabilities=[],base} = JSON.parse(job.issue)
+        if (expectedBase && base!==expectedBase) continue
         const slot = slots.find(s=>(!team || team === s.team.name) &&
           capabilities.every(c=>s.team.capabilities.includes(c)))
         if (slot?.id !== id) continue

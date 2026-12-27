@@ -90,6 +90,8 @@ async function beforeWrite(options) {
 async function verify(adapter,options,ref,item) {
   check(await options.beforeSubmit?.({...ref,sourceBranch:item.sourceBranch})!==false,'authorization')
   check(digest(await adapter.inspect(ref.number))===digest(item),'stale')
+  // The Issue may have lost its grant or fence during the platform reads.
+  check(await options.beforeSubmit?.({...ref,sourceBranch:item.sourceBranch})!==false,'authorization')
   await beforeWrite(options)
 }
 
@@ -108,14 +110,29 @@ async function retry(dir,adapter,options,ref,item) {
   } catch { return {...ref,status:'reconciling',reason:'retry-unconfirmed'} }
 }
 
-async function reconcile(adapter,file,entry,options,policy) {
+function confirmed(remote,{number,head,sourceBranch}) {
+  // adapter.read has already verified the project and configured target.
+  check(remote.number===number && remote.head===head && remote.sourceBranch===sourceBranch &&
+    !remote.open && sha(remote.mergeCommit),'unconfirmed-merge')
+  return {number,head,status:'merged',mergeCommit:remote.mergeCommit}
+}
+
+async function reconcile(adapter,file,entry,options,policy,tracked) {
   const {number,head,base,queue} = entry
   check(positive(number) && sha(head) && sha(base) && typeof queue==='boolean','invalid-receipt')
   const ref = {number,head,base}
-  if (sha(entry.mergeCommit)) return {...ref,status:'merged',mergeCommit:entry.mergeCommit}
+  if (sha(entry.mergeCommit)) {
+    if (tracked) {
+      check(head===tracked.head,'stale')
+      if (entry.source) check(entry.source===digest(tracked.sourceBranch),'identity')
+      else check(confirmed(await adapter.read(number),tracked).mergeCommit===entry.mergeCommit,'stale')
+    }
+    return {...ref,status:'merged',mergeCommit:entry.mergeCommit}
+  }
   const remote = await adapter.read(number)
   function merged(result) {
-    check(result.head===head,'stale')
+    if (tracked) confirmed(result,tracked)
+    check(result.head===head && (!entry.source || entry.source===digest(result.sourceBranch)),'stale')
     save(file,{...entry,mergeCommit:result.mergeCommit})
     return {...ref,status:'merged',mergeCommit:result.mergeCommit}
   }
@@ -130,7 +147,7 @@ async function reconcile(adapter,file,entry,options,policy) {
       entry.id=id
       save(file,entry)
     }
-    if (!entry.cancel && authorized && await options.beforeSubmit?.({...ref,sourceBranch:remote.sourceBranch})!==false)
+    if (!entry.cancel && authorized && await options.beforeSubmit?.({...ref,sourceBranch:remote.sourceBranch,queued:true})!==false)
       return {...ref,status:'queued'}
     if (!entry.cancel) {
       await beforeWrite(options)
@@ -189,7 +206,12 @@ export async function deliveryScan(root,store,config,options={}) {
   const dir = join(store.dir,'delivery-'+digest([provider,repository,config.baseBranch]))
   fs.mkdirSync(dir,{recursive:true,mode:0o700})
   check(fs.lstatSync(dir).isDirectory(),'invalid-storage')
-  const rows = [], seen = new Set()
+  const rows = [], seen = new Set(), tracked = new Map()
+  for (const item of options.tracked??[]) {
+    check(positive(item?.number) && sha(item.head) && typeof item.sourceBranch==='string' &&
+      item.sourceBranch && !tracked.has(item.number),'invalid-tracked-pr')
+    tracked.set(item.number,item)
+  }
   let serial = false
   for (const name of fs.readdirSync(dir)) {
     const match = /^submit-(\d+)\.json$/.exec(name)
@@ -198,7 +220,7 @@ export async function deliveryScan(root,store,config,options={}) {
     try {
       const entry = read(file)
       check(entry.number===number,'invalid-receipt')
-      const row = await reconcile(adapter,file,entry,options,policy)
+      const row = await reconcile(adapter,file,entry,options,policy,tracked.get(number))
       if (!entry.queue && row.status==='reconciling') serial=true
       rows.push(row)
     } catch (error) {
@@ -207,14 +229,26 @@ export async function deliveryScan(root,store,config,options={}) {
     }
     seen.add(number)
   }
-  let numbers
-  try { numbers = await adapter.list() } catch (error) { return [...rows,failure(error)] }
+  const numbers = new Set()
+  try { for (const number of await adapter.list()) numbers.add(number) }
+  catch (error) { rows.push(failure(error)) }
+  // A manual merge disappears from the open list without a local write
+  // journal. Query only known receipts and never submit from this path.
+  for (const [number,expected] of tracked) {
+    if (seen.has(number) || numbers.has(number)) continue
+    try {
+      const remote = await adapter.read(number)
+      if (!remote.open) rows.push(confirmed(remote,expected))
+    } catch (error) { rows.push({number,...failure(error)}) }
+  }
   for (const number of numbers) {
     if (!positive(number) || seen.has(number)) continue
     seen.add(number)
     const ref = {number}
     try {
       const item = await adapter.inspect(number)
+      const expected = tracked.get(number)
+      if (expected) check(expected.sourceBranch===item.sourceBranch,'identity')
       const {head,base,queue,problem} = item
       Object.assign(ref,{head,base})
       if (problem==='infrastructure') {
@@ -240,12 +274,12 @@ export async function deliveryScan(root,store,config,options={}) {
       }
       await verify(adapter,options,ref,item)
       const file = join(dir,'submit-'+number+'.json')
-      const entry = {...ref,queue,grant:item.grant,snapshot:digest([policy,item.body,item.sourceBranch])}
+      const entry = {...ref,queue,grant:item.grant,source:digest(item.sourceBranch),snapshot:digest([policy,item.body,item.sourceBranch])}
       save(file,entry)
       if (!queue) serial=true
       try { entry.id=await adapter.submit(item) } catch { /* reconcile even on transport failure */ }
       if (entry.id) save(file,entry)
-      rows.push(await reconcile(adapter,file,entry,options,policy))
+      rows.push(await reconcile(adapter,file,entry,options,policy,tracked.get(number)))
     } catch (error) { rows.push({...ref,...failure(error)}) }
   }
   return rows
