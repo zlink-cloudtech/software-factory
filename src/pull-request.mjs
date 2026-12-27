@@ -24,10 +24,10 @@ function repository(url) {
 const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const positive = n => Number.isSafeInteger(n) && n > 0
 
-export function githubPR({action,item,baseBranch,cwd}, exec = run) {
+export function githubTarget({item,baseBranch,cwd}, exec = run) {
   if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) throw Error('工厂工作进程无权交付 PR')
   const {id,head,prBase,pr} = item
-  if (!['open','sync'].includes(action) || !sha(head) || !sha(prBase) || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(id))
+  if (!sha(head) || !sha(prBase) || !/^[a-z0-9][a-z0-9._-]{0,79}$/i.test(id))
     throw Error('工单或候选提交无效')
   const branch = 'factory/' + id + '-' + head.slice(0,12)
   if (!baseBranch || branch === baseBranch) throw Error('禁止写入基线')
@@ -45,11 +45,22 @@ export function githubPR({action,item,baseBranch,cwd}, exec = run) {
         !positive(data.number) || data.html_url !== 'https://github.com/' + data.base.repo.full_name + '/pull/' + data.number)
       throw Error('PR 来源、目标、提交或链接不匹配')
   }
-  if (action === 'sync') {
+  function readPR() {
     if (!positive(pr?.number)) throw Error('无有效 PR 编号')
     const data = api('GET','/pulls/' + pr.number)
     verify(data)
     if (data.number !== pr.number || data.html_url !== pr.url) throw Error('PR 身份变更')
+    return data
+  }
+  return {api,git,slug,same,branch,readPR,verify}
+}
+
+export function githubPR({action,item,baseBranch,cwd}, exec = run) {
+  if (!['open','sync'].includes(action)) throw Error('工单或候选提交无效')
+  const {id,head,prBase} = item
+  const {api,git,slug,same,branch,readPR,verify} = githubTarget({item,baseBranch,cwd},exec)
+  if (action === 'sync') {
+    const data = readPR()
     if (data.state !== 'closed') throw Error('PR 尚未关闭或合并')
     if (data.merged === false) return {closed:true}
     if (data.merged !== true || !sha(data.merge_commit_sha)) throw Error('缺少合并提交证据')

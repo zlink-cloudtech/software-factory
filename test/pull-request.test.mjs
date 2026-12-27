@@ -119,3 +119,29 @@ test('CLI validates actions, blocks worker publication and prevents local downgr
   writeFileSync(join(cwd,'.factory/local.json'),JSON.stringify({baseBranch:'main'}))
   assert.match(invoke('open').stderr,/ENOENT.*T-1/)
 })
+
+test('local settings cannot enable auto-merge or weaken project checks',operator,t => {
+  const cwd = mkdtempSync(join(tmpdir(),'factory-auto-merge-'))
+  t.after(() => rmSync(cwd,{recursive:true,force:true}))
+  const cli = fileURLToPath(new URL('../bin/factory.mjs',import.meta.url))
+  mkdirSync(join(cwd,'.factory'))
+  const delivery = {mode:'pull-request',autoMerge:true}
+  const project = {delivery,baseBranch:'main',merge:{mode:'risk-based'},protectedPaths:['src/'],
+    check:['npm','test'],docs:{languages:['zh','en'],primary:'zh'}}
+  function invoke(config,local) {
+    writeFileSync(join(cwd,'.factory/config.json'),JSON.stringify(config))
+    writeFileSync(join(cwd,'.factory/local.json'),JSON.stringify(local))
+    const result = spawnSync(process.execPath,[cli,'pr','open','T-1'],{cwd,encoding:'utf8'})
+    assert.notEqual(result.status,0)
+    return result.stderr
+  }
+  for (const policy of [{mode:'pull-request'},{mode:'pull-request',autoMerge:false},{mode:'local'}])
+    assert.match(invoke({...project,delivery:policy},{delivery}),/本地配置.*自动合并/)
+  for (const local of [
+    {merge:{mode:'auto'}},{merge:{mode:'risk-based',humanPaths:[]}},
+    {protectedPaths:[]},{check:['true']},{checkEnv:['TEST']},{checkTimeoutMs:9999},
+    {docs:{languages:['zh'],primary:'zh'}}
+  ]) assert.match(invoke(project,local),/本地配置.*自动合并/)
+  for (const local of [{runner:'dsh'},{delivery:{mode:'pull-request',autoMerge:false}}])
+    assert.match(invoke(project,local),/ENOENT.*T-1/)
+})

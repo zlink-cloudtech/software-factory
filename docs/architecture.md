@@ -20,6 +20,7 @@ flowchart LR
 ## 流程核心
 
 - `src/contract.mjs` 定义流程契约。`ROLES` 保留 `spec`、`build`、`review`、`repair`、`approve` 五个岗位，`WORKFLOW` 列出阶段和流向，`permissionFor` 约束岗位权限，`botMap` 提供包含协调员在内的[默认名称](operations.md#原生群派单)。
+- `src/system-one.mjs` 只发送固定风险指标，建议记录与审批凭证分开。`src/auto-merge.mjs` 对符合条件的 PR 核对 GitHub 规则集、检查结果和候选身份。只有同步合并结果才能释放依赖。
 - `src/engine.mjs` 按 `concurrency` 并行处理依赖已全部合入的工单，负责提交、检查和串行集成。`src/merge-policy.mjs` 只根据项目策略、工单标记和实际差异计算是否需人工确认。任何模型回复都不参与判定。集成检查通过后的去向由 `delivery.mode` 决定：`local` 只快进本地分支，`pull-request` 进入 `pr-ready`，由操作员用 `factory pr open`/`factory pr sync` 经 GitHub PR 交付。
 - 团队定义 `teams/standard.json` 只有协调员和岗位提示词等文字，不写模型名、CLI 参数或平台路径。换团队只改这个文件，不碰引擎。
 

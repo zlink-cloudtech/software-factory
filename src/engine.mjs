@@ -2,6 +2,7 @@
 import { spawn, execFileSync } from 'node:child_process'
 import {userInfo} from 'node:os'
 import {mergePolicy, assessMerge} from './merge-policy.mjs'
+import {approvalPolicy, systemOneAdvice} from './system-one.mjs'
 import {createHash, randomUUID} from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
@@ -13,7 +14,7 @@ import { ticketKind, inspectDelivery } from './productivity.mjs'
 const now = () => new Date().toISOString()
 const git = (cwd, ...args) => execFileSync('git', args, {
   cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore','pipe','pipe'],
-  env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' },
+  env: { ...process.env, SYSTEM_ONE_API_KEY: undefined, GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' },
 })
 const head = cwd => git(cwd, 'rev-parse', 'HEAD').trim()
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -108,9 +109,10 @@ export function deliveryPolicy(config = {}) {
   const d = config.delivery
   if (!d || typeof d !== 'object' || Array.isArray(d) ||
       ![Object.prototype,null].includes(Object.getPrototypeOf(d)) ||
-      !Object.hasOwn(d,'mode') || Object.keys(d).length !== 1 ||
+      !Object.hasOwn(d,'mode') || Object.keys(d).some(k=>!['mode','autoMerge'].includes(k)) ||
+      (Object.hasOwn(d,'autoMerge') && (d.mode !== 'pull-request' || typeof d.autoMerge !== 'boolean')) ||
       !['local','pull-request'].includes(d.mode)) throw Error('Invalid delivery.mode')
-  return {mode:d.mode}
+  return Object.hasOwn(d,'autoMerge') && d.autoMerge ? {mode:d.mode,autoMerge:true} : {mode:d.mode}
 }
 const signature = config => digest(JSON.stringify([
   config.baseBranch, mergePolicy(config), deliveryPolicy(config), docPolicy(config), config.protectedPaths ?? [],
@@ -202,8 +204,73 @@ function assess(root, config, item, base, head) {
   }
   if (!files.length) throw new Hold('No changes')
   const stats = {files,lines:Number.isSafeInteger(lines) ? lines : null,needsHuman:!!item.needsHuman}
-  const result = assessMerge(config.merge,stats)
-  return {...result,lines:stats.lines}
+  const policy = mergePolicy(config)
+  const result = assessMerge(policy,stats)
+  // The same risk indicators apply even when the project routes every ticket
+  // to a human or only routes explicit requests. Keep admission reasons intact.
+  const indicators = result.mode === 'risk-based' ? result.reasons :
+    assessMerge({...policy,mode:'risk-based'},stats).reasons
+  return {...result,lines:stats.lines,files:files.length,
+    highRiskPath:indicators.includes('human-path'),largeChange:indicators.includes('diff-limit')}
+}
+
+// Advice is an independent receipt, never an input to admission or a human
+// decision. Only derived counts and fixed risk flags may leave this machine.
+async function collectAdvice(root, item, policy, risk, verify) {
+  const file = path.join(evidenceDir(root,item),'system-one.json')
+  const identity = {id:item.id,attempt:item.attempt,head:item.head,snapshot:item.merge.snapshot,
+    provider:policy.provider,requestedModel:policy.model}
+  if (fs.lstatSync(file,{throwIfNoEntry:false})?.isFile()) {
+    let cached
+    try { cached = read(file) } catch { /* An unreadable receipt has no authority. */ }
+    if (cached?.status === 'ok' && Object.entries(identity).every(([key,value]) => cached[key] === value) &&
+        typeof cached.model === 'string' && typeof cached.at === 'string' &&
+        Number.isFinite(cached.probability) && cached.probability >= 0 && cached.probability <= 1)
+      return {...identity,status:'ok',at:cached.at,model:cached.model,probability:cached.probability}
+  }
+  const summary = {
+    lines:risk.lines,files:risk.files,binary:risk.lines === null,
+    highRiskPath:risk.highRiskPath,largeChange:risk.largeChange,
+    explicitHuman:!!item.needsHuman,checksPassed:true,manualMode:risk.mode === 'manual'
+  }
+  let result
+  try {
+    const {model,probability} = await systemOneAdvice(policy,summary)
+    result = {...identity,at:now(),status:'ok',model,probability}
+  } catch {
+    // Provider errors may contain credentials, payloads or untrusted text.
+    result = {...identity,at:now(),status:'unavailable'}
+  }
+  verify()
+  const tmp = file + '.' + randomUUID()
+  fs.writeFileSync(tmp,JSON.stringify(result,null,2),{flag:'wx',mode:0o600,flush:true})
+  try { fs.renameSync(tmp,file) } finally { fs.rmSync(tmp,{force:true}) }
+  return result
+}
+
+export async function advise(root,config,id) {
+  if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env)
+    throw Error('Factory workers cannot request System One advice')
+  const policy = approvalPolicy(config)
+  if (!policy) throw Error('请先配置 approval.provider 为 systemOne，并指定 approval.model')
+  // Never hold the human decision lock during a network operation.
+  const release = acquire(root,'advice-'+validId(id))
+  try {
+    const current = () => read(record(root,id))
+    const item = current()
+    if (item.id !== id || item.state !== 'needs-human' || item.merge?.decision)
+      throw Error('System One advice requires a needs-human ticket')
+    const candidate = validateSnapshot(root,item)
+    if (!candidate.needsHuman || candidate.config !== signature(config))
+      throw Error('Merge policy or checks changed')
+    const risk = assess(root,{merge:mergePolicy(config)},item,item.base,item.head)
+    if (!risk.needsHuman || JSON.stringify(risk.reasons) !== JSON.stringify(candidate.reasons))
+      throw Error('Candidate risk assessment changed')
+    return await collectAdvice(root,item,policy,risk,()=>{
+      if (JSON.stringify(current()) !== JSON.stringify(item)) throw Error('Ticket changed during evaluation')
+      validateSnapshot(root,item)
+    })
+  } finally { release() }
 }
 
 function clean(cwd, expected) {
@@ -276,7 +343,7 @@ function checkDocuments(cwd, revision, policy, changed, kind) {
 function checkEnvironment(names) {
   const keys = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'SystemRoot', 'USERPROFILE', 'PATHEXT', ...names]
-  return {...Object.fromEntries(keys.filter(key => Object.hasOwn(process.env, key)).map(key => [key, process.env[key]])),FACTORY_WORKER:'1'}
+  return {...Object.fromEntries(keys.filter(key => key !== 'SYSTEM_ONE_API_KEY' && Object.hasOwn(process.env, key)).map(key => [key, process.env[key]])),FACTORY_WORKER:'1'}
 }
 
 // No shell interpolation. Cap captured output and kill the process group on timeout.
@@ -398,7 +465,7 @@ function validPR(pr) {
 export function deliver(root,config,id,action,driver) {
   if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env)
     throw Error('Factory workers cannot deliver tickets')
-  if (deliveryPolicy(config).mode !== 'pull-request' || !['open','sync'].includes(action) || typeof driver !== 'function')
+  if (deliveryPolicy(config).mode !== 'pull-request' || !['open','sync','auto-merge'].includes(action) || typeof driver !== 'function')
     throw Error('Expected open/sync and delivery.mode pull-request')
   const release = acquire(root,'delivery-'+validId(id))
   try {
@@ -416,6 +483,23 @@ export function deliver(root,config,id,action,driver) {
         git(root,'show','-s','--format=%P',item.prTested).trim() !== item.prBase+' '+item.head)
       throw new Hold('Integration evidence changed')
     const latest = preflight(root,baseBranch)
+    if (action === 'auto-merge') {
+      // Revalidate admission under the delivery lock. Remote success alone
+      // never releases dependent tickets. Only sync can issue that receipt.
+      if (!deliveryPolicy(config).autoMerge || candidate.needsHuman !== false ||
+          item.merge.decision || latest !== item.prBase || item.autoMerge === 'merged')
+        return item
+      const risk = assess(root,config,item,item.base,item.head)
+      if (risk.needsHuman || risk.mode !== candidate.mode) return item
+      const result = driver({action,item:structuredClone(item),baseBranch,cwd:root})
+      if (!receipt(result,'status') || !['merged','waiting','blocked','unavailable'].includes(result.status))
+        throw new Hold('Invalid auto-merge result')
+      if (item.autoMerge !== result.status) {
+        item.autoMerge = result.status
+        return transition(root,item,'pr-open',{autoMerge:result.status})
+      }
+      return item
+    }
     if (opening && latest !== item.prBase) {
       git(root,'merge-base','--is-ancestor',item.prBase,latest)
       item.merge.queuedAt = now()
@@ -555,6 +639,16 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       {flag:'wx',mode:0o600,flush:true})
     item.merge = {mode:result.mode,reasons:result.reasons,lines:result.lines,snapshot:digest(snapshot)}
     validateSnapshot(root,item)
+    if (result.needsHuman && config.approval?.auto) {
+      // A stale watch session must not transmit after the operator opts out.
+      try {
+        const live = readConfig ? approvalPolicy(readConfig()) : config.approval
+        if (live?.auto && live.model === config.approval.model)
+          await collectAdvice(root,item,live,result,()=>validateSnapshot(root,item))
+      } catch { /* Even an unwritable advisory receipt cannot block manual review. */ }
+      verifyConfig()
+      validateSnapshot(root,item)
+    }
     if (!result.needsHuman) item.merge.queuedAt = now()
     item.state = result.needsHuman ? 'needs-human' : 'merge-queued'
     event(item.state,{round,head:item.head})
@@ -648,9 +742,11 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
   }
 }
 
-export async function run(root, config, invoke, {watch=false,signal,readConfig,workspaces=workspaceProvider(root,config)}={}) {
+export async function run(root, config, invoke, {watch=false,signal,readConfig,autoMerge,workspaces=workspaceProvider(root,config)}={}) {
   root = fs.realpathSync(root)
+  const approval = approvalPolicy(config)
   config = {...config, docs:docPolicy(config), merge:mergePolicy(config), delivery:deliveryPolicy(config)}
+  if (approval) config.approval = approval
   const {baseBranch,concurrency=2,maxRepairs=1,check:argv,pollMs=1000,checkTimeoutMs=300000} = config
   if (fs.realpathSync(git(root,'rev-parse','--show-toplevel').trim()) !== root) throw Error('Expected repository root')
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64 ||
@@ -667,6 +763,7 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,w
   const release = acquire(root,'coordinator')
   const active = new Map()
   const leases = new Map()
+  const nextMergeCheck = new Map()
   let tail = Promise.resolve()
   let wake, fatal
   function finished(id, error) {
@@ -722,6 +819,23 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,w
         const job = processTicket(root,config,invoke,item,serialize,signal,allocate,leases,readConfig)
         active.set(item.id,job)
         job.then(() => finished(item.id), err => finished(item.id,err))
+      }
+      // Do not stall in-flight builds with synchronous GitHub API checks.
+      if (!active.size && config.delivery.autoMerge && typeof autoMerge === 'function') {
+        for (const item of items) {
+          if (signal?.aborted) break
+          if (item.state !== 'pr-open' || item.autoMerge === 'merged' || item.merge?.decision ||
+              Date.now() < nextMergeCheck.get(item.id)) continue
+          nextMergeCheck.set(item.id,Date.now()+60000)
+          try {
+            const live = readConfig ? readConfig() : config
+            if (signature(live) === signature(config))
+              deliver(root,live,item.id,'auto-merge',autoMerge)
+          } catch {
+            // A stale candidate, busy delivery lock or unavailable service
+            // cannot authorize a remote write or block unrelated tickets.
+          }
+        }
       }
       if (!active.size && !watch) break
       await waitForWork()

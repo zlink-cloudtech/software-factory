@@ -297,3 +297,69 @@ test('PR delivery shows pending states and safe PR numbers without exposing remo
   assert.match(html, /factory pr sync /)
   assert.match(html, /GitHub 已合并.*同步本地基线/)
 })
+
+test('System One advice is bound to ticket evidence and exposes only an allowed status and probability', async t => {
+  const root = workspace(t)
+  const url = await start(t, root)
+  const id = 'S-1', attempt = 1, head = 'a'.repeat(40), snapshot = 'b'.repeat(64)
+  const item = enqueue(root, {id, title:'test'})
+  const merge = {mode:'manual', snapshot}
+  writeFileSync(join(root, '.factory/state/queue', id + '.json'),
+    JSON.stringify({...item, state:'needs-human', attempt, head, merge}))
+  const directory = join(root, '.factory/state/runs', id, '1')
+  mkdirSync(directory, {recursive:true})
+  const file = join(directory, 'system-one.json')
+  const receipt = {id, attempt, head, snapshot, provider:'systemOne', status:'ok', probability:0.81,
+    requestedModel:'SECRET', model:'SECRET', response:'SECRET'}
+  async function summary() {
+    const raw = await (await fetch(url + '/api/board')).text()
+    assert.ok(!raw.includes('SECRET') && !raw.includes(snapshot))
+    const ticket = JSON.parse(raw).tickets[0]
+    assert.equal(ticket.state, 'needs-human')
+    return ticket.systemOne
+  }
+  assert.equal(await summary(), null)
+  for (const probability of [0, 0.81, 1]) {
+    writeFileSync(file, JSON.stringify({...receipt, probability}))
+    assert.deepEqual(await summary(), {status:'ok', probability})
+  }
+  writeFileSync(file, JSON.stringify({...receipt, status:'unavailable'}))
+  assert.deepEqual(await summary(), {status:'unavailable'})
+  for (const change of [{attempt:2}, {id:'S-2'}, {head:'c'.repeat(40)}, {snapshot:'d'.repeat(64)},
+    {provider:'SECRET'}, {status:'SECRET'}, {probability:'0.5'}, {probability:-0.1}, {probability:1.1},
+    {status:'unavailable', snapshot:null}]) {
+    writeFileSync(file, JSON.stringify({...receipt, ...change}))
+    assert.equal(await summary(), null)
+  }
+  writeFileSync(file, '{')
+  assert.equal(await summary(), null)
+  rmSync(file)
+  writeFileSync(join(root, 'other.json'), JSON.stringify(receipt))
+  symlinkSync(join(root, 'other.json'), file)
+  assert.equal(await summary(), null)
+  const html = await (await fetch(url)).text()
+  assert.match(html, /System One 建议/)
+  assert.match(html, /仅供人工参考/)
+})
+
+test('auto-merge shows only known codes for pr-open without marking a remote result locally merged', async t => {
+  const root = workspace(t)
+  const url = await start(t, root)
+  const allowed = ['merged', 'waiting', 'blocked', 'unavailable']
+  for (const [i, autoMerge] of [...allowed, 'SECRET', {status:'SECRET'}, 'merged'].entries()) {
+    const id = 'A-' + i
+    const item = enqueue(root, {id, title:'test'})
+    const state = i === 6 ? 'pr-ready' : 'pr-open'
+    writeFileSync(join(root, '.factory/state/queue', id + '.json'),
+      JSON.stringify({...item, state, attempt:1, autoMerge}))
+  }
+  const raw = await (await fetch(url + '/api/board')).text()
+  assert.doesNotMatch(raw, /SECRET/)
+  const {stats,tickets} = JSON.parse(raw)
+  assert.deepEqual(tickets.map(t => t.autoMerge), [...allowed, null, null, null])
+  assert.equal(stats['pr-open'], 6)
+  assert.equal(stats.merged, 0)
+  const html = await (await fetch(url)).text()
+  assert.match(html, /远端已合并，待本地同步/)
+  assert.match(html, /factory pr sync /)
+})

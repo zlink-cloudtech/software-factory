@@ -31,12 +31,15 @@
     "src/doc-check.mjs",
     "src/merge-policy.mjs",
     "bin/factory.mjs",
-    "src/pull-request.mjs"
+    "src/pull-request.mjs",
+    "src/system-one.mjs",
+    "src/auto-merge.mjs"
   ],
   "knowledge": [],
   "docs": {
     "languages": [
-      "zh"
+      "zh",
+      "en"
     ],
     "primary": "zh"
   },
@@ -51,6 +54,12 @@
     ]
   },
   "delivery": {
-    "mode": "pull-request"
+    "mode": "pull-request",
+    "autoMerge": true
+  },
+  "approval": {
+    "provider": "systemOne",
+    "model": "jev",
+    "auto": false
   }
 }
