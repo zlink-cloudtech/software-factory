@@ -26,9 +26,19 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
+      - name: Verify document lifecycle against the base revision
+        env:
+          DOCS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$DOCS_BASE" || "$DOCS_BASE" =~ ^0+$ ]]; then
+            node bin/factory.mjs docs check
+          else
+            node bin/factory.mjs docs check --base "$DOCS_BASE"
+          fi
       - name: Prepare sqlite3 for adapter tests
         run: |
           if [ "${{ matrix.os }}" = "macos-latest" ]; then

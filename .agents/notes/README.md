@@ -16,6 +16,8 @@
 
 日期是主题首次提出的日期。分类只用六种：`feature`、`bug-fix`、`simplification`、`architecture`、`process`、`testing`，含义见 [factory-docs](../../skills/factory-docs/SKILL.md#决策笔记)。不建汇总索引，按目录浏览或搜索。
 
+流转前阅读相应规则，分别为[提案](proposed/AGENTS.md)、[已实施](implemented/AGENTS.md)、[已否决](rejected/AGENTS.md)和[已归档](archived/AGENTS.md)。
+
 ## 何时写决策笔记
 
 决策理由会影响以后的工作，且代码、测试和现有文档都说明不了时才写。机械改动和局部界面调整不写。同一决策已有笔记时更新它。

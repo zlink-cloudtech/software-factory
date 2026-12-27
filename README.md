@@ -64,6 +64,8 @@ factory init --runner codex
 
 工厂默认只写英文文档。要用中文起草、英文作为译本，在 `.factory/config.json` 中设置 `"docs": {"languages":["en","zh"],"primary":"zh"}`，用 `factory docs check` 核对[文档语言与配对](docs/operations.md#文档语言)。
 
+用 `factory docs init --dry-run` 预览决策目录，再运行 `factory docs init` 补齐缺失文件。新增页面前，先确定[事实归属与目标读者](docs/documentation.md)。
+
 要在 Orca 群中执行工单，初始化时选 `factory init --runner orca`。先用 `factory bots --native` 和 `factory group --dry-run` 核对已命名团队的六个机器人和原生群。普通终端即可启动，岗位在各自的固定群会话中执行和回复。详见[原生群派单](docs/operations.md#orca-run)。
 
 ## 升级后刷新岗位

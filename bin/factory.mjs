@@ -51,7 +51,9 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory bots --offer [--agent dsh] [--dry-run]         从 Orca bot 聊天为新实例提议创建卡片
   factory workflow [--team <团队>]                      以 JSON 打印团队流程阶段与岗位机器人映射
   factory init [--runner <orca|codex|dsh>] [--team <团队>]   生成 .factory/config.json（不覆盖已有配置）
-  factory docs check                                    只读核对文档语言配置和译本配对
+  factory docs init [--dry-run]                         补齐决策笔记目录和规则
+  factory docs check [--base <SHA>]                     检查笔记、归档、引用与译本
+  factory docs archive <主文路径> [--dry-run]           冻结整组已实现笔记
   factory context [查询词...]                           打印项目知识上下文
   factory add <id> <标题> <正文> [--after <id,id>] [--kind software|skill|mcp|readme] [--require-human]
                                                         --require-human 强制人工确认本工单，不接受模型裁定
@@ -478,11 +480,24 @@ const commands = {
   },
 
   async docs(args) {
-    const { positionals } = parse(args, {}, { min: 1, max: 1 })
-    if (positionals[0] !== 'check') fail('用法：factory docs check')
+    const operation = args[0]
+    if (!['init','check','archive'].includes(operation)) fail('用法：factory docs check | init | archive')
+    const count = operation === 'archive' ? 1 : 0
+    const {positionals,values} = parse(args.slice(1),operation === 'check'
+      ? {base:{type:'string'}} : {'dry-run':{type:'boolean'}},{min:count,max:count})
     const policy = loadConfig({ required: false }).docs
-    const { checkDocs } = await load('doc-check.mjs')
-    const report = checkDocs(root, policy)
+    const dryRun = values['dry-run'] ?? false
+    if (operation === 'init') {
+      const {initNotes} = await load('notes-init.mjs')
+      return print({policy,dryRun,...initNotes(root,policy,{dryRun})})
+    }
+    if (operation === 'archive') {
+      if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) fail('归档需由操作者执行')
+      const {archiveNote} = await load('note-archive.mjs')
+      return print(archiveNote(root,policy,positionals[0],{dryRun}))
+    }
+    const {checkGovernance} = await load('docs-governance.mjs')
+    const report = checkGovernance(root,policy,{base:values.base})
     print({ policy, ...report })
     if (!report.ok) process.exitCode = 1
   },

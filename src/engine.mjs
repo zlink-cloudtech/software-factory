@@ -8,6 +8,7 @@ import * as fs from 'node:fs'
 import path from 'node:path'
 import { workspaceProvider } from './adapters/workspace.mjs'
 import { docPolicy } from './doc-policy.mjs'
+import { checkGovernance } from './docs-governance.mjs'
 import { checkDocChanges } from './doc-check.mjs'
 import { ticketKind, inspectDelivery } from './productivity.mjs'
 
@@ -566,13 +567,16 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     if (role !== 'build' && role !== 'repair') clean(cwd,before)
     return result
   }
-  async function test({cwd,branch},phase,changed) {
+  async function test({cwd,branch},phase,changed,base) {
     event(phase, {round})
     const before = head(cwd)
     // Read only regular Git blobs from the checked diff. Never follow a worktree path.
     const delivery = kind === 'software' ? undefined : inspectDelivery(kind, changed, blob =>
       Number(git(cwd,'cat-file','-s',blob)) <= 1024 * 1024 ? git(cwd,'cat-file','blob',blob) : '')
-    const docs = checkDocuments(cwd, before, config.docs, changed, kind)
+    let docs = checkDocuments(cwd, before, config.docs, changed, kind)
+    if (docs?.ok || (!docs && changed.some(({file}) => /^([.]agents\/notes\/|docs\/)/.test(file)))) {
+      docs = checkGovernance(cwd,config.docs,{base,paired:docs})
+    }
     const failure = delivery && !delivery.ok ? delivery.requirement
       : docs && !docs.ok ? '文档配对检查失败，见 docs.issues' : undefined
     const result = failure
@@ -618,7 +622,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       diff = git(work.cwd,'diff','--stat',item.base,item.head)
       const inspection = await request('inspection-' + round,item.head)
       try {
-        if (await test(inspection,'check',changed)) {
+        if (await test(inspection,'check',changed,item.base)) {
           // The reviewer supplies observations, never a branch decision.
           await stage('review',inspection)
           break
@@ -686,7 +690,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       const final = assess(root,config,item,latest,target)
       if (final.needsHuman && (!candidate.needsHuman || final.reasons.some(r=>!candidate.reasons.includes(r))))
         throw new Hold('New risk during integration')
-      if (!await test(staging,'integration-check',changed)) throw new Hold('Integration check failed')
+      if (!await test(staging,'integration-check',changed,latest)) throw new Hold('Integration check failed')
       if (preflight(root,baseBranch) !== latest) throw new Hold('Base moved during integration')
       verifyAdmission()
       const current = read(record(root,id))

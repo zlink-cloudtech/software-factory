@@ -11,7 +11,7 @@ description: 软件工厂工单涉及项目文档、README、决策笔记或译�
 
 有工单时遵循工厂下发的语言策略，其中已合入本机覆盖。工作树中缺少 `.factory/local.json` 时仍沿用该策略。独立使用时读取项目 `.factory/config.json` 的 `docs.languages` 和 `docs.primary`。若本机 `.factory/local.json` 提供 `docs`，它会整体替换项目的 `docs`。未配置时只写英文。已有中文项目也要显式选择中文，不根据对话语言、旧文语言或列表顺序猜测主语言。项目约定与配置冲突时报告具体冲突，不自行更改配置或批量翻译历史文件。
 
-主文用 `X.md`。每种附属语言都直接从主文翻译为同目录的 `X.<语言>.md`。该约定覆盖根 `README.md`、`docs/` 下的 Markdown 和 `.agents/notes/` 中的 proposed、implemented、rejected 决策笔记。`--kind readme` 工单还覆盖本次交付的包级 README。排除 `AGENTS.md`、冻结归档和临时证据。多语言交付先读[译文同步](references/translation.md)。
+主文用 `X.md`。每种附属语言都直接从主文翻译为同目录的 `X.<语言>.md`。该约定覆盖根 `README.md`、`docs/` 下的 Markdown 和 `.agents/notes/` 中的 proposed、implemented、rejected 决策笔记。`--kind readme` 工单还覆盖本次交付的包级 README。通用配对检查不强制翻译 `AGENTS.md`，跳过冻结归档和临时证据。若项目提供多语言目录规则，也要随主文同步。多语言交付先读[译文同步](references/translation.md)。
 
 ## 单一事实归属
 
@@ -25,7 +25,7 @@ description: 软件工厂工单涉及项目文档、README、决策笔记或译�
 | 为什么作此决定、放弃了什么 | `.agents/notes/` 的决策笔记 |
 | 如何复核一次运行 | 工单检查结果或已批准的临时证据目录 |
 
-上级页面介绍直接下级的职责和选择条件。具体行为由最接近实现的页面负责，生成内容修改生成源后再生成。新增页面、升级说明、操作指南或参考文档时读[按读者组织页面](references/pages.md)。
+上级页面介绍直接下级的职责和选择条件。具体行为由最接近实现的页面负责，生成内容修改生成源后再生成。先确定主题与树层级，按读者结果选教程或参考；读[按读者组织页面](references/pages.md)。
 
 ## 决策笔记
 
@@ -34,7 +34,7 @@ description: 软件工厂工单涉及项目文档、README、决策笔记或译�
 - 四种状态为 `proposed`（提案）、`implemented`（生效）、`rejected`（否决）、`archived`（冻结归档）。
 - 六种分类为 `feature`（新能力）、`bug-fix`（修复）、`simplification`（不改变行为的简化）、`architecture`（交付源码结构）、`process`（工具与流程）、`testing`（测试策略和设施）。
 
-新增、迁移、替代或归档时读[决策的维护](references/decisions.md)。只修改原决策的事实细节时，就地修正路径、符号和默认值。
+新增、迁移、替代或归档时读[决策的维护](references/decisions.md)，覆盖状态变更、同步事实、改变决策与归档；归档只由现有归档工具冻结，不在正文手工签封。
 
 ## 岗位分工
 
@@ -44,4 +44,4 @@ description: 软件工厂工单涉及项目文档、README、决策笔记或译�
 
 ## 交付前检查
 
-写作和修复也遵守[交付检查](references/review.md)。运行 `factory docs check` 和项目适用的验证，说明实际执行结果与未覆盖范围。结构合格后仍需逐项核实事实和译文。未经验证、脱敏、独立评审和人工确认的复盘证据只能作为待核实线索。
+写作和修复也遵守[交付检查](references/review.md)。运行 `factory docs check` 和项目适用的验证，说明实际执行结果与未覆盖范围。结构合格后仍需逐项核实事实和译文；链接校验与语义核对分离，AI 意见不能直接改变门禁。未经验证、脱敏、独立评审和人工确认的复盘证据只能作为待核实线索。
