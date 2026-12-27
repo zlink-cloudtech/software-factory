@@ -80,6 +80,8 @@ factory init --runner codex
 
 ## 跑一张普通工单
 
+**运行前请核对目标仓库并脱敏**。规格通过后，引擎默认通过 `gh` 创建 Issue。只跑本地队列时，在 `.factory/config.json` 设置 `"issues":{"provider":"none"}`。用 `--type feat` 选择需求类型，执行 `factory spec show T-1` 查看待答问题。详见[规格与 Issue 配置](docs/specification.md)。
+
 以下示例给普通软件工单和 README 工单，请改成自己的需求：
 
 ```sh

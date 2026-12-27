@@ -155,3 +155,19 @@ test('accepts role objects from team packages and rejects invalid prompts', asyn
     await assert.rejects(spec(value)(task('spec', cwd)), /缺少提示词/)
   }
 })
+
+test('all planning phases retain team guidance and are read-only even for the repair worker',async t => {
+  const cwd = temporaryDirectory(t)
+  const invoke = createInvoker(cwd,{runner:'command',command:[process.execPath,'-e',`
+    const prompt = require('node:fs').readFileSync(0,'utf8')
+    console.log(JSON.stringify([process.env.FACTORY_PERMISSION,process.env.FACTORY_ROLE,prompt]))
+  `]},team)
+  for (const [phase,role] of Object.entries({spec:'spec',clarify:'spec','spec-check':'review','spec-fix':'repair'})) {
+    const result = await invoke({...task(role,cwd),ticket:{...ticket,type:'feat'},phase,answers:[]})
+    const [permission,actual,prompt] = JSON.parse(result.text)
+    assert.equal(permission,'read-only')
+    assert.equal(actual,role)
+    assert.ok(prompt.startsWith('FACTORY_SPEC_PHASE='+phase+' TYPE=feat'))
+    assert.ok(prompt.includes(team.roles[role]))
+  }
+})

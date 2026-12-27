@@ -96,7 +96,7 @@ function loadTeam(source, teamName) {
   };
   if (names.includes('coordinator')) throw new Error('coordinator belongs at team.coordinator');
   const roles = ordered.map((name) => roleFrom(name, team.roles[name],
-    name === 'approve' ? EVIDENCE_ROLE : WORKFLOW.find(stage => stage.role === name)?.output));
+    name === 'approve' ? EVIDENCE_ROLE : WORKFLOW.find(stage => stage.id === name)?.output));
   return {
     id: teamName,
     bots: team.bots,

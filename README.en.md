@@ -80,6 +80,8 @@ The old form `factory update [target]` still works. See the [runbook](docs/opera
 
 ## Running a normal ticket
 
+**Before running**, check the target repository and remove private information. Once a spec passes, the engine creates an issue through `gh` by default. For a local queue set `"issues":{"provider":"none"}` in `.factory/config.json`. Choose a requirement type with `--type feat` and inspect open questions with `factory spec show T-1`. See [specification and issue settings](docs/specification.en.md).
+
 The example below gives a normal software ticket and a README ticket; change them to your own needs:
 
 ```sh

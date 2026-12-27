@@ -116,6 +116,6 @@ test('real DSH profiles discover all packaged roles, including live web skill re
       { ...opts, stdio:'ignore', killSignal:'SIGKILL' })
     assert.equal(result.status, 0)
     assert.deepEqual(JSON.parse(read(join(home,'roles.json'))),
-      ['factory-docs','factory-mcp-builder','factory-readme-creator','factory-skill-creator',
+      ['factory-docs','factory-mcp-builder','factory-readme-creator','factory-skill-creator','factory-spec',
         ...['approve','build','coordinator','repair','review','spec'].map(role => 'standard-dsh-' + role)])
   })

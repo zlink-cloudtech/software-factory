@@ -10,7 +10,8 @@ import { sharedSkillFiles } from '../src/shared-skills.mjs'
 
 const source = fileURLToPath(new URL('../', import.meta.url))
 const script = 'skills/factory-skill-creator/scripts/init_skill.py'
-const assets = [script, 'skills/factory-mcp-builder/reference/evaluation.md',
+const assets = [script, 'skills/factory-spec/references/drafter.md', 'skills/factory-spec/references/clarifier.md',
+  'skills/factory-spec/references/checker.md', 'skills/factory-spec/references/types.md', 'skills/factory-mcp-builder/reference/evaluation.md',
   'skills/factory-readme-creator/LICENSE.txt', 'skills/factory-docs/SKILL.md']
 
 test('all factory skill sources are in the native distribution allowlist', () => {

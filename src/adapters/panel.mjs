@@ -9,6 +9,7 @@ const ROLE_LABELS = {
 };
 
 const STAGES = {
+  clarify:'逐轮澄清','needs-clarification':'等待答复','spec-check':'独立规格检查','spec-fix':'修订规格','spec-gate':'规格门禁',issue:'登记 Issue',
   queued: '等待依赖', start: '准备工作区', check: '候选版本检查',
   policy: '机器策略', 'needs-human': '等待人审', 'merge-queued': '排队合并', rejected: '拒绝或关闭',
   integrate: '串行集成', 'integration-check': '集成检查', 'fast-forward': '快进基线',

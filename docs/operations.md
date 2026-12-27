@@ -297,6 +297,8 @@ GitHub 仓库的 `origin` 是唯一发布目标；本地 `approve`/`reject` 只�
 
 `dsh` runner 默认使用用户本机的 DSH 默认模型，发行包不再内置模型补丁。`dshPatches` 是可选的逐岗补丁路径，相对项目根目录解析，不配置时沿用用户默认模型。`workspaceProvider` 可选 `orca` 或 `git`，默认 `runner` 为 `orca` 时使用 `orca worktree`，其余 headless runner 使用 `git worktree`。
 
+四个规格阶段均为只读，包括 `spec-fix`。运行器收到的提示词首行含 `FACTORY_SPEC_PHASE` 与 `TYPE`，按提示中的 JSON 协议响应。以下写权限仅适用于代码交付阶段。
+
 Codex 和 DSH 对 `spec`、`review`、`approve` 使用只读权限，对 `build`、`repair` 使用工作区写权限。接入其他 agent 时可配置 `"runner": "command"` 和 `"command": ["my-agent", "--stdio"]`。程序从 stdin 读取提示词，在 stdout 返回最终结果，自行落实 `FACTORY_PERMISSION` 权限，按 `FACTORY_ROLE` 区分岗位。`review` 返回的证据文本不是裁定，`PASS`、`FAIL` 或其他模型文字都不触发流转。
 
 ## 产品与架构知识库示例
@@ -338,6 +340,7 @@ factory web --port 4317
 
 | 状态 | 恢复方法 |
 | --- | --- |
+| `needs-clarification` | 执行 `factory spec show ID`，按[逐题澄清流程](specification.md)回答当前问题 |
 | `needs-human` | 按[人工确认步骤](#合并门禁与人工批准)处理。重启后仍须等待人工决定 |
 | `merge-queued` | 保持 `--watch` 或重启 `factory run`。引擎复核已记录的入队依据，已批准的候选无需重复批准 |
 | `pr-ready` | `delivery.mode` 为 `pull-request` 且集成检查已通过，等待操作员在终端执行 `factory pr open <ID>`。重启不改变状态，基线保持不动。远端基线前进时先 `git pull --ff-only`，再重试 `factory pr open <ID>` 回到 `merge-queued` 用 `factory run` 重新集成 |

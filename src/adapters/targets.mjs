@@ -52,6 +52,7 @@ export function cliUsage(ctx) {
     ...(adapter.nativeInit?.(cli, ctx.team.id) ?? []),
     `${cli} add <id> <title> <body> [--kind software|skill|mcp|readme] [--require-human]  # queue a work item`,
     `${cli} update [--dry-run]           # refresh installed targets`,
+    `${cli} spec show <id>              # inspect the requirement and pending question`,
     `${cli} status                      # show work items and their stage`,
     `${cli} run [--watch]               # advance items through the roles`,
     `${cli} web [--port <port>]         # local read-only board (default 4317, 0 = auto)`,
@@ -101,7 +102,7 @@ export function renderCodexAgent(ctx, role) {
 }
 
 function roleInstructions(ctx, role) {
-  const stage = WORKFLOW.find(s => s.role === role.name);
+  const stage = WORKFLOW.find(s => s.id === role.name);
   const handoff = stage
     ? [stage.output, stage.next, '只执行当前岗位，不转派、不自行提交或合并。交接、提交及重试由工厂引擎控制。']
     : [role.name === 'approve' ? EVIDENCE_ROLE : '此岗位仅供手动使用。涉及项目写入的队列命令交由获授权的操作员执行。'];
@@ -117,6 +118,7 @@ function roleInstructions(ctx, role) {
     '',
     `工作树权限 \`${permissionFor(role.name)}\`。`,
     ...handoff,
+    '若派单标明需求拆解阶段，以 factory-spec 协议为准。Planner 仅起草和逐步澄清，Inspector 独立提供证据，Fixer 仅返回修订后的规格。所有这些阶段只读，禁止修改代码与代答。',
   ].join('\n');
 }
 

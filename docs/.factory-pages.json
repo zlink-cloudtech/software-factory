@@ -4,5 +4,6 @@
   "docs/documentation.md": "reference",
   "docs/evolution.md": "reference",
   "docs/operations.md": "reference",
-  "docs/product/index.md": "reference"
+  "docs/product/index.md": "reference",
+  "docs/specification.md": "reference"
 }

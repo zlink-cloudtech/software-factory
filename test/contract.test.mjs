@@ -4,9 +4,9 @@ import { ROLES, WORKFLOW, botMap, permissionFor } from '../src/contract.mjs'
 
 test('the workflow distinguishes agent handoffs from engine stages and manual actions', () => {
   assert.deepEqual(ROLES, ['spec', 'build', 'review', 'repair', 'approve'])
-  assert.deepEqual(WORKFLOW.filter(step => step.role !== null).map(step => step.role), ['spec', 'build', 'review', 'repair'])
+  assert.deepEqual(WORKFLOW.filter(step => step.role !== null).map(step => step.role), ['spec', 'spec', 'review', 'repair', 'build', 'review', 'repair'])
   assert.deepEqual(WORKFLOW.map(step => step.id), [
-    'queued', 'start', 'spec', 'build', 'check', 'review', 'repair', 'policy', 'needs-human', 'rejected', 'merge-queued', 'integrate',
+    'queued', 'start', 'spec', 'clarify', 'needs-clarification', 'spec-check', 'spec-fix', 'spec-gate', 'issue', 'build', 'check', 'review', 'repair', 'policy', 'needs-human', 'rejected', 'merge-queued', 'integrate',
     'integration-check', 'fast-forward', 'pr-ready', 'pr-open', 'merged', 'held', 'failed', 'retro'
   ])
   for (const step of WORKFLOW) {

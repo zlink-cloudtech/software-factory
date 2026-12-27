@@ -2,7 +2,7 @@
 export const ROLES = Object.freeze(['spec', 'build', 'review', 'repair', 'approve'])
 
 export const TICKET_STATES = Object.freeze([
-  'queued', 'running', 'needs-human', 'merge-queued', 'pr-ready', 'pr-open', 'rejected', 'merged', 'held', 'failed'
+  'queued', 'running', 'needs-clarification', 'needs-human', 'merge-queued', 'pr-ready', 'pr-open', 'rejected', 'merged', 'held', 'failed'
 ])
 
 export const WORKER_BOUNDARY = '所有机器人只提供证据或建议，无权裁定门禁。禁止执行 factory approve 或 factory reject，禁止代替操作员执行 factory pr open、factory pr sync 或自行推送和合并，禁止读写审批凭证、修改工单状态或自身规则。'
@@ -17,7 +17,13 @@ export function permissionFor(role) {
 export const WORKFLOW = Object.freeze([
   { id: 'queued', role: null, output: '工单 ID、标题、正文和已入队的依赖。', next: '依赖全部 merged 且有空闲工位时进入 start，否则等待。' },
   { id: 'start', role: null, output: '串行核对干净的基线分支，记录基线提交并创建独立工作树。', next: '就绪后进入 spec，基线不合要求则 held。' },
-  { id: 'spec', role: 'spec', output: '给出需求边界、可逐项核验的验收条件、依据及缺口、预期结果和验证步骤。', next: '将规格交给 build。' },
+  { id: 'spec', role: 'spec', output: '按需求类型一次起草规格，拆成任务并映射验收条件。', next: '进入 clarify，后续从已有草案续跑。' },
+  { id: 'clarify', role: 'spec', output: '使用已有答案逐轮消除歧义，每次只问一个问题或返回完整规格。', next: '有待决项转 needs-clarification，否则由引擎检查结构。' },
+  { id: 'needs-clarification', role: null, output: '保留草案和待答问题，释放工位。', next: '操作员执行 factory spec answer 后重新入队，最多五题。' },
+  { id: 'spec-check', role: 'review', output: '独立核对每条验收条件，提供原文证据和定位明确的发现。', next: '证据交 spec-gate，不给出批准或拒绝指令。' },
+  { id: 'spec-fix', role: 'repair', output: '只读修正规格，不写代码，不代答。', next: '再次验证结构并由 spec-check 独立复核。' },
+  { id: 'spec-gate', role: null, output: '验证字段、任务和验收映射、独立证据及修复预算。', next: '通过后进入 issue，结构不合规则 spec-fix，证据不足或修复耗尽则 held。' },
+  { id: 'issue', role: null, output: '引擎在目标仓库同步一张 Issue，配置 none 时跳过。', next: '确认回执后进入 build，失败则 held。' },
   { id: 'build', role: 'build', output: '在获派工作树实现需求、补充测试，列出变更文件、验收条件对应的自测命令、结果与局限。', next: '引擎检查变更范围并提交，再进入 check。触发保护规则则 held。' },
   { id: 'check', role: null, output: '在全新工作树检出候选提交，记录检查命令、提交、退出状态与输出。', next: '通过则 review，未通过且仍有修复额度则 repair，额度耗尽则 held。' },
   { id: 'review', role: 'review', output: '只读核对规格和候选差异，逐项记录证据、复现步骤、预期与实际结果，列出未验证项。', next: '评审意见仅供参考。引擎进入 policy，不根据回复内容决定返修、放行或拦截。' },

@@ -293,7 +293,7 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     const agents = read(target + '/AGENTS.md');
     for (const stage of WORKFLOW) assert.ok(agents.includes(stage.next));
     assert.ok(agents.includes('项目负责人'));
-    for (const name of ['factory-docs', 'factory-skill-creator', 'factory-mcp-builder', 'factory-readme-creator']) {
+    for (const name of ['factory-docs', 'factory-spec', 'factory-skill-creator', 'factory-mcp-builder', 'factory-readme-creator']) {
       assert.ok(agents.includes(name));
       assert.ok(read(target + '/.agents/skills/sample-factory/SKILL.md').includes(name));
       assert.ok(read(target + '/skills/' + name + '/SKILL.md').includes('name: ' + name + '\n'));
@@ -308,7 +308,7 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     const toml = parseToml(read(`codex/.codex/agents/${role}.toml`));
     assert.equal(toml.sandbox_mode, permissionFor(role));
     if (definition.description) assert.equal(toml.description, definition.description);
-    const stage = WORKFLOW.find(s => s.role === role);
+    const stage = WORKFLOW.find(s => s.id === role);
     const artifacts = [toml.developer_instructions, read(`orca/bots/${role}/SOUL.md`),
       read(`orca/bots/${role}/SKILL.md`), read(`dsh/skills/sample-dsh-${role}/SKILL.md`)];
     for (const text of artifacts.slice(1, 3)) {

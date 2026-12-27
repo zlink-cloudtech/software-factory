@@ -59,7 +59,7 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   const { stats, tickets } = JSON.parse(body)
   assert.deepEqual(stats, {
     total: 2, queued: 1, running: 0, merged: 0, failed: 0, held: 1,
-    'needs-human': 0, 'merge-queued': 0, 'pr-ready': 0, 'pr-open': 0, rejected: 0,
+    'needs-clarification': 0, 'needs-human': 0, 'merge-queued': 0, 'pr-ready': 0, 'pr-open': 0, rejected: 0,
     repairs: 1, reviews: 2, approvalHolds: 1, firstPass: 0
   })
   assert.equal(tickets[0].review, 'PASS')
@@ -374,4 +374,65 @@ test('auto-merge shows only known codes for pr-open without marking a remote res
   const html = await (await fetch(url)).text()
   assert.match(html, /远端已合并，待本地同步/)
   assert.match(html, /factory pr sync /)
+})
+
+test('room receipts distinguish planning and development within the same role and round', async t => {
+  const root = workspace(t)
+  const api = await start(t, root) + '/api/board'
+  const ticket = enqueue(root, { id:'PLAN', title:'计划' })
+  const dir = join(root,'.factory/state/runs/PLAN/1')
+  mkdirSync(dir, {recursive:true})
+  writeFileSync(join(root,'.factory/state/queue/PLAN.json'), JSON.stringify({...ticket,state:'running',attempt:1}))
+  const turns = [
+    ['spec',0,'spec','posted'], ['clarify',0,'spec','answered'],
+    ['spec-check',0,'review','scheduled'], ['spec-fix',1,'repair','requesting'],
+    ['spec-check',1,'review','posted'], ['build',0,'build','answered'],
+    ['review',0,'review','posted'], ['repair',1,'repair','requested'], ['review',1,'review','answered']
+  ]
+  const events = turns.map(([stage,round]) => ({stage,round,at:ticket.createdAt}))
+  const receipt = {ticket:'PLAN',attempt:1,round:0,state:'requested',questionId:'SECRET'}
+  const progress = turns.map(([stage,round,role,state],i) => ({
+    ...receipt, role, round, state, phase:i < 5 ? stage : undefined
+  }))
+  const lines = entries => entries.map(entry => JSON.stringify(entry)).join('\n')
+  writeFileSync(join(dir,'events.jsonl'), lines(events))
+  writeFileSync(join(dir,'room.jsonl'), lines([
+    ...progress,
+    {...receipt,role:'review',phase:'clarify'}, {...receipt,role:'spec',phase:'spec-check'},
+    {...receipt,role:'review',phase:'spec-fix',round:1}, {...receipt,role:'repair',phase:'spec'},
+    {...receipt,role:'spec',phase:null}, {...receipt,role:'spec',phase:['clarify']},
+    {...receipt,role:'review',phase:'review'}, {...receipt,role:'review',phase:'SECRET'}
+  ]))
+  const raw = await (await fetch(api)).text()
+  assert.doesNotMatch(raw,/SECRET/)
+  const { tickets:[job], stats } = JSON.parse(raw)
+  assert.deepEqual(job.events, events.map((event,i) => ({...event, room:turns[i][3]})))
+  assert.equal(stats.reviews,2)
+  assert.equal(stats.repairs,1)
+})
+
+test('waiting tickets point to the terminal before merge and keep all clarification data private', async t => {
+  const root = workspace(t)
+  const url = await start(t,root)
+  const ticket = enqueue(root,{id:'ASK',title:'待补充'})
+  const dir = join(root,'.factory/state/runs/ASK/2')
+  mkdirSync(dir,{recursive:true})
+  const state = 'needs-clarification'
+  const pending = {question:'SECRET',questionId:'SECRET',options:['SECRET']}
+  const planning = {pending,answers:[{answer:'SECRET'}],draft:'SECRET',spec:'SECRET'}
+  writeFileSync(join(root,'.factory/state/queue/ASK.json'), JSON.stringify({...ticket,state,stage:state,attempt:2,planning}))
+  const events = [{stage:'clarify',round:1},{stage:state,...pending}]
+  writeFileSync(join(dir,'events.jsonl'),events.map(event => JSON.stringify({...event,at:ticket.createdAt})).join('\n'))
+  const raw = await (await fetch(url+'/api/board')).text()
+  assert.doesNotMatch(raw,/SECRET|questionId|planning|answers/)
+  const { tickets:[job], stats } = JSON.parse(raw)
+  assert.equal(stats[state],1)
+  assert.equal(job.merge,null)
+  assert.equal(job.stage,state)
+  assert.equal(job.round,0)
+  assert.equal(job.events[0].round,1)
+  const html = await (await fetch(url)).text()
+  const detail = html.slice(html.indexOf('function detail(t)'), html.indexOf('if(t.merge)'))
+  assert.ok(detail.includes('factory spec answer '))
+  assert.match(detail,/t\.state==='needs-clarification'[\s\S]*'factory spec show '\+t\.id/)
 })

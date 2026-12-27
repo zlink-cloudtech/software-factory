@@ -20,14 +20,16 @@ const ok = (r, what) => { assert.equal(r.status, 0, `${what} 失败（status=${r
 const json = r => JSON.parse(ok(r, '').stdout)
 
 // 机器检查决定返修。评审故意输出旧协议的否决字样，验证它只能作为证据。
-const MOCK = `'use strict'
-const fs = require('node:fs')
+const MOCK = `
+import fs from 'node:fs'
+import { commandSpecReply } from ${JSON.stringify(new URL('./worker-fixture.mjs', import.meta.url))}
+const reply = commandSpecReply(fs.readFileSync(0, 'utf8'))
 const role = process.env.FACTORY_ROLE
 const read = () => { try { return fs.readFileSync('feature.txt', 'utf8').trim() } catch { return '' } }
 const write = text => fs.writeFileSync('feature.txt', text + '\\n')
 const out = text => process.stdout.write(text + '\\n')
 const fail = msg => { process.stderr.write(role + ': ' + msg + '\\n'); process.exit(1) }
-if (role === 'spec') out('规格：交付 feature.txt，内容 fixed。')
+if (reply) out(reply.text)
 else if (role === 'build') {
   if (fs.existsSync('feature.txt')) fail('feature.txt 已存在')
   write('draft')
@@ -45,7 +47,7 @@ else if (role === 'build') {
 test('真实 CLI 端到端：临时 Git 仓库完成 init/add/run/status/retro --write', t => {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'factory-e2e-')))
   t.after(() => rmSync(tmp, { recursive: true, force: true }))
-  const project = join(tmp, 'project'), mockDir = join(tmp, 'mock'), mock = join(mockDir, 'mock.cjs')
+  const project = join(tmp, 'project'), mockDir = join(tmp, 'mock'), mock = join(mockDir, 'mock.mjs')
   mkdirSync(project); mkdirSync(mockDir)
   writeFileSync(mock, MOCK)
 
@@ -64,7 +66,7 @@ test('真实 CLI 端到端：临时 Git 仓库完成 init/add/run/status/retro -
   const gi = readFileSync(join(project, '.gitignore'), 'utf8')
   assert.ok(gi.includes('.factory/state/') && gi.includes('.factory/local.json'))
   writeFileSync(join(project, '.factory', 'local.json'), JSON.stringify({
-    runner: 'command', command: [process.execPath, mock], concurrency: 1, maxRepairs: 1,
+    issues: { provider: 'none' }, runner: 'command', command: [process.execPath, mock], concurrency: 1, maxRepairs: 1,
     check: [process.execPath, '-e', "require('node:assert/strict').equal(require('node:fs').readFileSync('feature.txt','utf8').trim(), 'fixed')"],
   }))
   ok(factory(project, 'init'), 'factory init 重复')
@@ -90,9 +92,12 @@ test('真实 CLI 端到端：临时 Git 仓库完成 init/add/run/status/retro -
   git(project, 'merge-base', '--is-ancestor', base, 'HEAD')
   assert.equal(git(project, 'status', '--porcelain', '--untracked-files=all'), '')
 
-  // 运行记录应包含失败检查、修复后的成功检查、只读评审和合并复测。
+  // 规格审查独立留证，首轮机器检查失败时不应产生代码评审。
   const runDir = join(project, '.factory', 'state', 'runs', 'GW.1', String(gw.attempt))
   const record = name => JSON.parse(readFileSync(join(runDir, name), 'utf8'))
+  const { spec } = JSON.parse(record('0-clarify.json').text)
+  const { coverage } = JSON.parse(record('0-spec-check.json').text)
+  assert.deepEqual(coverage, spec.acceptance.map(({ id, expected }) => ({ id, evidence: expected })))
   assert.equal(record('0-check.json').ok, false)
   assert.ok(!existsSync(join(runDir,'0-review.json')))
   assert.equal(record('1-check.json').ok, true)
@@ -107,5 +112,5 @@ test('真实 CLI 端到端：临时 Git 仓库完成 init/add/run/status/retro -
   assert.equal(reports.length, 1)
   const report = readFileSync(join(project, '.agents', 'notes', 'factory', reports[0]), 'utf8')
   assert.ok(report.includes('GW.1'))
-  assert.ok(!existsSync(join(project, 'mock.cjs')))
+  assert.ok(!existsSync(join(project, 'mock.mjs')))
 })

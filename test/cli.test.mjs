@@ -77,6 +77,7 @@ test('init 生成默认配置与 gitignore 条目', () => {
   const config = JSON.parse(readFileSync(join(dir, '.factory', 'config.json'), 'utf8'))
   assert.deepEqual({ ...config, baseBranch: undefined }, {
     team: 'standard', runner: 'dsh', baseBranch: undefined, concurrency: 2, maxRepairs: 1,
+    issues: { provider: 'gh' },
     check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [], docs: { languages: ['en'], primary: 'en' },
     merge: { mode: 'risk-based', maxDiffLines: 400, humanPaths: ['.github/', 'package.json', 'package-lock.json', 'migrations/'] },
   })
@@ -185,7 +186,7 @@ test('SIGTERM stops the detached runner before exiting watch mode', { timeout: 1
   assert.equal(factory(cwd, 'init').status, 0)
   const command = [process.execPath, '-e',
     'const fs = require("node:fs"); const pending = process.argv[1] + ".tmp"; fs.writeFileSync(pending, String(process.pid)); fs.renameSync(pending, process.argv[1]); setInterval(() => {}, 500)', pidFile]
-  writeFileSync(join(cwd, '.factory/local.json'), JSON.stringify({ runner: 'command', command, agentTimeoutMs: 12000 }))
+  writeFileSync(join(cwd, '.factory/local.json'), JSON.stringify({ issues: { provider: 'none' }, runner: 'command', command, agentTimeoutMs: 12000 }))
   git('add', '.')
   git('-c', 'user.name=Test', '-c', 'user.email=t@example.com', 'commit', '--no-gpg-sign', '-m', 'init')
   assert.equal(factory(cwd, 'add', 'GW', 'title', 'body').status, 0)
@@ -222,11 +223,12 @@ test('必需库缺口阻止领取与模型调用，context 保留诊断，每个
   symlinkSync(entry, join(lib, 'link.md'))
   const source = { root: lib, entry: 'index.md', kind: 'product', required: true }
   const configure = knowledge => writeFileSync(join(cwd, '.factory/local.json'), JSON.stringify({
-    runner: 'command', knowledge, command: [process.execPath, '-e', `
-      const fs = require('node:fs')
+    issues: { provider: 'none' }, runner: 'command', knowledge, command: [process.execPath, '--input-type=module', '-e', `
+      import fs from 'node:fs'
+      import { commandSpecReply } from ${JSON.stringify(new URL('./worker-fixture.mjs', import.meta.url))}
       fs.appendFileSync(process.argv[1], process.env.FACTORY_ROLE)
       fs.unlinkSync(process.argv[2])
-      console.log('spec')
+      console.log(commandSpecReply(fs.readFileSync(0, 'utf8')).text)
     `, marker, entry]
   }))
   assert.equal(factory(cwd, 'add', 'GW1', 'title', 'body').status, 0)
@@ -248,7 +250,7 @@ test('必需库缺口阻止领取与模型调用，context 保留诊断，每个
   const result = factory(cwd, 'run')
   assert.equal(result.status, 1)
   const error = JSON.parse(readFileSync(join(cwd, '.factory/state/runs/GW1/1/error.json')))
-  assert.equal(error.stage, 'build')
+  assert.equal(error.stage, 'clarify')
   assert.match(error.message, /必需的 knowledge 入口不可用/)
   assert.equal(readFileSync(marker, 'utf8'), 'spec')
 })

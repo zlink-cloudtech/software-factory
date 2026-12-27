@@ -46,6 +46,7 @@ flowchart LR
 | `src/build.mjs` | 原生插件构建。从 `teams/<团队>.json` 渲染 `dist/orca`、`dist/codex`、`dist/dsh` 每平台一个插件包，输出确定且不覆盖非本工具生成的文件 |
 | `src/install.mjs` | 安装前预检与哈希记录。把临时构建出的插件包写入 `.factory/tools/<平台>/`，拒绝覆盖本地改过或未托管文件，并把写入纳入 `.factory/installs/<平台>.json` |
 | `src/update.mjs` | 按安装记录更新项目平台与已绑定机器人：用当前 CLI 源码重建，或在 `--latest` 时从 npmjs 临时取得新版 CLI 后交由它继续更新；沿用安装器的预检与冲突拒绝，不创建新群 |
+| `src/planning.mjs`、`src/spec-schema.mjs`、`src/issues.mjs` | [规格流程](specification.md)、任务覆盖与证据校验、仓库 Issue 回执 |
 | `src/productivity.mjs` | 工单类型契约 `acceptance` 与 `ticketKind`、按类型验证 `--kind`；`deliveryPrompt` 为岗位拼接对应只读手册；`inspectDelivery` 对技能、MCP、README 交付做静态证据检查 |
 | `src/invoke.mjs` | 写岗位与权限提示，按 `runner` 选择独立进程或 Orca 原生群，核对回复来自本次派单 |
 | `src/orca.mjs` | 生成临时任务文件与派单标记，调度原生群岗位，等待并核验本次最终回复 |
@@ -62,11 +63,11 @@ flowchart LR
 
 ## 阶段与权限
 
-1. `queued → start → spec → build → check`。机器核对交付工件、文档配对及项目检查。检查失败且额度允许时走 `repair → check`。
+1. `queued → start → spec → clarify → spec-check → spec-gate → issue → build → check`。机器核对交付工件、文档配对及项目检查。检查失败且额度允许时走 `repair → check`。
 2. 通过后执行 `review → policy`。评审只记录证据和疑点。策略允许自动入队的候选进入 `merge-queued`，其余转 `needs-human`。操作员在[本机终端](operations.md#合并门禁与人工批准)批准后入队，拒绝则进入终态 `rejected`。
 3. `merge-queued → integrate → integration-check`。引擎按入队时间排序，时间相同按工单 ID 排序。逐个基于最新基线合并，再检查变更范围、风险、集成结果和入队依据。之后按 `delivery.mode` 分流：`local`（默认）确认基线未移动后 `fast-forward → merged`；`pull-request` 禁止直接快进，进入 `pr-ready`，保留原始候选提交且基线不动，操作员执行 `factory pr open <ID>` 后进入 `pr-open`，待 GitHub 合并、本地 `git pull --ff-only` 且 `factory pr sync <ID>` 核对通过才标 `merged`，详见[交付方式](operations.md#交付方式)。`retro` 按需运行。
 
-- `spec`、`review` 只读。`approve` 仅供人工按需调用，保留原 ID 和名称，只读整理证据，没有审批权。`build`、`repair` 拥有 `workspace-write`，只能改获派工作树，不得提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，并要求只读岗位的工作树干净。
+- `spec`、`review` 只读。`approve` 仅供人工按需调用，保留原 ID 和名称，只读整理证据，没有审批权。代码阶段的 `build`、`repair` 拥有 `workspace-write`，只能改获派工作树，不得提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，并要求只读岗位的工作树干净。
 - 提交前，引擎按工单基线检查整个候选的变更范围。`repair` 还要对照本轮开始时的 HEAD 确认修复有实际变更。空实现、空修复或还原全部交付会触发 `NO_CHANGES`，工单进入 `held`，保留工作树与已有候选，不创建空提交。
 - `protectedPaths` 与 `merge.humanPaths` 匹配时都按 NFC 规范化并忽略大小写。保护规则先执行，人工无权绕过。
 

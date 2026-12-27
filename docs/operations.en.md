@@ -297,6 +297,8 @@ Move a proposal and all translations together on a maintenance branch. Update se
 
 The `dsh` runner uses the user's local DSH default model; distributions no longer bundle model patches. `dshPatches` is an optional per-role patch path resolved relative to the project root; when unset, the user's default model is used. `workspaceProvider` accepts `orca` or `git`; by default, a `runner` set to `orca` uses `orca worktree`, and other headless runners use `git worktree`.
 
+All four specification phases use read-only access, including `spec-fix`. The runner receives `FACTORY_SPEC_PHASE` and `TYPE` on the first line of its prompt. Use the JSON contract in that prompt. The write permissions below apply only during code delivery.
+
 Codex and DSH use read-only permission for `spec`, `review`, and `approve`, and workspace write permission for `build` and `repair`. To integrate other agents, configure `"runner": "command"` and `"command": ["my-agent", "--stdio"]`. The program reads the prompt from stdin, returns the final result on stdout, enforces `FACTORY_PERMISSION` permissions itself, and distinguishes roles by `FACTORY_ROLE`. Evidence text returned by `review` is not a verdict; `PASS`, `FAIL`, or other model text never triggers flow.
 
 ## Product and architecture knowledge base example
@@ -338,6 +340,7 @@ A one-shot `factory run` handles currently executable tickets and exits. The exi
 
 | State | Recovery |
 | --- | --- |
+| `needs-clarification` | Run `factory spec show ID` and follow [the clarification procedure](specification.en.md) to answer one question |
 | `needs-human` | Follow the [human confirmation steps](#merge-gate-and-human-approval). After restart it still waits for a human decision |
 | `merge-queued` | Keep `--watch` running or restart `factory run`. The engine re-verifies the recorded basis for queueing; approved candidates need no re-approval |
 | `pr-ready` | `delivery.mode` is `pull-request` and the integration check passed; waiting for the operator to run `factory pr open <ID>` in a terminal. Restarts do not change the state and the base stays unchanged. When the remote base advances, first run `git pull --ff-only`, then retry `factory pr open <ID>` to return to `merge-queued` and re-integrate with `factory run` |

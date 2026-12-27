@@ -5,12 +5,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { enqueue, run } from '../src/engine.mjs'
+import { specReply } from './worker-fixture.mjs'
 
 const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
-const config = {baseBranch:'main', check:[process.execPath,'--version']}
-const worker = ({role,cwd}) => {
+const config = {issues:{provider:'none'},baseBranch:'main', check:[process.execPath,'--version']}
+const worker = task => {
+  const {role,cwd} = task
   if (role === 'build') writeFileSync(join(cwd,'result'),'ok')
-  return {text:'evidence',verdict:{review:'PASS',approve:'MERGE'}[role]}
+  return specReply(task) ?? {text:'evidence',verdict:{review:'PASS',approve:'MERGE'}[role]}
 }
 
 function fixture(t) {

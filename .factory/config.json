@@ -18,6 +18,9 @@
     "AGENTS.md",
     "orca.yaml",
     "src/engine.mjs",
+    "src/issues.mjs",
+    "src/planning.mjs",
+    "src/spec-schema.mjs",
     "src/invoke.mjs",
     "src/contract.mjs",
     "src/adapters/",
@@ -46,6 +49,7 @@
     "src/auto-merge.mjs"
   ],
   "knowledge": [],
+  "issues": {"provider":"gh"},
   "docs": {
     "languages": [
       "zh",

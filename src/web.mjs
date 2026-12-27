@@ -8,7 +8,7 @@ import { status } from './engine.mjs'
 import { ROLES, TICKET_STATES as states } from './contract.mjs'
 
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
-const stages = new Set([...states, 'start', 'spec', 'build', 'check', 'review', 'repair', 'approve', 'policy',
+const stages = new Set([...states, 'start', 'spec', 'spec-drafted', 'clarify', 'clarification-required', 'clarified', 'spec-check', 'spec-fix', 'spec-revised', 'spec-gate', 'issue', 'issue-ready', 'build', 'check', 'review', 'repair', 'approve', 'policy',
   'integrate', 'integration-check', 'fast-forward'])
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0
 const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -37,19 +37,22 @@ function verdict(directory, role, round, allowed) {
   } catch { return null }
 }
 
+const specRoles = new Map([['spec','spec'], ['clarify','spec'], ['spec-check','review'], ['spec-fix','repair']])
 const roomStates = new Set(['requesting', 'requested', 'scheduled', 'posted', 'answered'])
 
-// Keep only the last valid progress code per role and round. Never expose
+// Keep only the last valid progress code per phase and round. Never expose
 // the private receipt or infer a stage result from a dispatch update.
 function roomProgress(directory, id, attempt) {
   const progress = new Map()
   for (const line of evidence(directory, 'room.jsonl').split('\n')) {
     if (!line) continue
     try {
-      const { ticket, attempt: run, role, round, state } = JSON.parse(line)
+      const { ticket, attempt: run, role, phase, round, state } = JSON.parse(line)
       if (ticket !== id || run !== attempt || !ROLES.includes(role) ||
           !Number.isSafeInteger(round) || round < 0 || !roomStates.has(state)) continue
-      progress.set(role + ':' + round, state)
+      // Legacy and development receipts use the role as the event stage.
+      if (phase !== undefined && specRoles.get(phase) !== role) continue
+      progress.set((phase ?? role) + ':' + round, state)
     } catch { /* Skip incomplete JSONL appends. */ }
   }
   return progress
@@ -108,9 +111,10 @@ function summarize(root, item) {
         const at = date(e.at)
         if (!at || !stages.has(e.stage)) continue
         const explicitRound = Number.isSafeInteger(e.round) && e.round >= 0
-        if (explicitRound) round = e.round
-        const event = { stage: e.stage, at, round }
-        const room = explicitRound && progress.get(e.stage + ':' + round)
+        // Planning turns have their own numbering, independent of code repairs.
+        if (explicitRound && !specRoles.has(e.stage)) round = e.round
+        const event = { stage: e.stage, at, round: explicitRound ? e.round : round }
+        const room = explicitRound && progress.get(e.stage + ':' + e.round)
         if (room) event.room = room
         events.push(event)
       } catch { /* An append may still be in flight. */ }

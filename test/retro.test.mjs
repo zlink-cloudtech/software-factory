@@ -34,7 +34,7 @@ function fixture() {
     { id: 'a', state: 'failed', attempt: 9 },
     { id: '../x', state: 'failed', attempt: 1 }
   ]
-  return { root, tickets }
+  return { root, tickets, run }
 }
 
 test('classify uses fixed engine prefixes only', () => {
@@ -59,8 +59,9 @@ test('metrics come from check ok, review verdict and event stages', t => {
   assert.match(r, /\| 修复轮检查通过（机器检查） \| 50\.0%（1\/2） \|/)
   assert.match(r, /\| 集成检查失败 \| 1 \|/)
   assert.match(r, /\| 运行 \| 3 次有日志；缺失 0，损坏行 1，未知阶段 1 \|/)
-  // spec build check repair review approve policy needs-human merge-queued rejected integrate
-  assert.match(r, /\| 3 \| 3 \| 5 \| 2 \| 3 \| 2 \| 0 \| 0 \| 0 \| 0 \| 2 \|/)
+  assert.match(r, /\| spec \| spec-drafted .*\n.*\n\| 3 \| 0 \|/)
+  // build check repair review approve policy needs-human merge-queued rejected integrate
+  assert.match(r, /\| 3 \| 5 \| 2 \| 3 \| 2 \| 0 \| 0 \| 0 \| 0 \| 2 \|/)
   assert.match(r, /\| `a` \| 已合并 \| 1 \| 1 \| 0 \| 1 \| 1 \| 0 \| — \| — \|/)
   assert.match(r, /\| `b` \| 拦截 \| 2 \| 1 \| 1 \| 1 \| 0 \| 1 \| 集成检查失败 \| integrate \|/)
   assert.match(r, /\| `c` \| 失败 \| 1 \| 0 \| 0 \| 0 \| 0 \| 0 \| 协调器中断 \| — \|/)
@@ -149,4 +150,27 @@ test('PR stages are counted separately and only synced PRs are merged', t => {
   assert.ok(report.includes('33.3%（1/3）'))
   assert.ok(report.includes('| integrate | pr-ready | pr-open |'))
   assert.ok(report.includes('| 3 | 3 | 2 |'))
+})
+
+test('planning and issue stages survive clarification across attempts without counting code repairs', t => {
+  const { root, run } = fixture()
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }))
+  const log = stages => stages.map(stage => ({stage, questionId:SECRET, errors:[SECRET]}))
+  const draft = ['start','spec','spec-drafted','clarify','needs-clarification']
+  run('waiting', 1, log(draft))
+  run('done', 1, log([...draft,'queued']))
+  run('done', 2, log(['start','clarify','clarified','spec-check','spec-gate','spec-fix','spec-revised',
+    'spec-check','spec-gate','issue','issue-ready','build','check','review','policy','merge-queued',
+    'integrate','integration-check','fast-forward','merged']))
+  const report = retro(root, [
+    {id:'waiting', state:'needs-clarification', attempt:1, planning:{pending:{question:SECRET}}},
+    {id:'done', state:'merged', attempt:2, planning:{answers:[{answer:SECRET}], spec:SECRET}, issue:{url:SECRET}}
+  ])
+  assert.ok(!report.includes(SECRET))
+  assert.match(report, /未知阶段 0/)
+  assert.ok(report.includes('| 待澄清 | 1 |'))
+  assert.ok(report.includes('| spec | spec-drafted | clarify | clarification-required | needs-clarification | queued | clarified | spec-check | spec-gate | spec-fix | spec-revised | issue | issue-ready |'))
+  assert.ok(report.includes('| 2 | 2 | 3 | 0 | 2 | 1 | 1 | 2 | 2 | 1 | 1 | 1 | 1 |'))
+  assert.ok(report.includes('| `done` | 已合并 | 2 | 0 | 0 | 0 | 0 | 0 |'))
+  assert.ok(report.includes('不提出新建议'))
 })

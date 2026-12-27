@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { workspaceProvider } from '../src/adapters/workspace.mjs'
 import { enqueue, run, status, retry, decide, deliver, deliveryPolicy } from '../src/engine.mjs'
+import { specReply } from './worker-fixture.mjs'
 
 const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
 const file = (dir,name) => readFileSync(join(dir,name),'utf8')
@@ -23,15 +24,16 @@ function repo(t) {
   git(root,'commit','-m','seed')
   return root
 }
-const config = {baseBranch:'main', concurrency:2, maxRepairs:1, check:[process.execPath,'-e','console.log("tests ran")']}
+const config = {issues:{provider:'none'},baseBranch:'main', concurrency:2, maxRepairs:1, check:[process.execPath,'-e','console.log("tests ran")']}
 const ticket = (id,...dependsOn) => ({id,title:'Work on ' + id,body:'ticket',dependsOn})
 const manual = {...config,merge:{mode:'manual'}}
 const owner = (item,extra={})=>({head:item.head,attempt:item.attempt,config:manual,reason:'verified tests',...extra})
 const refuse = () => assert.fail('Resuming a merge must not call an agent')
-function worker({ticket:{id},cwd,role}) {
+function worker(task) {
+  const {ticket:{id},cwd,role} = task
   if (role === 'build') writeFileSync(join(cwd,id),'ok')
   assert.notEqual(role,'approve')
-  return {text:'MERGE',verdict:'MERGE'}
+  return specReply(task) ?? {text:'MERGE',verdict:'MERGE'}
 }
 // Status order follows createdAt then id; when creation times tie, child sorts
 // before one. Assert on the specific tickets, including exact membership.
@@ -170,7 +172,7 @@ test('candidate checks cannot be changed during review', async t=>{
   const root=repo(t)
   enqueue(root,ticket('changed'))
   const [item]=await run(root,config,input=>{
-    if (input.role==='review') writeFileSync(join(root,'.factory/state/runs/changed/1/0-check.json'),'{"ok":false}')
+    if ((input.phase ?? input.role) === 'review') writeFileSync(join(root,'.factory/state/runs/changed/1/0-check.json'),'{"ok":false}')
     return worker(input)
   })
   assert.equal(item.state,'held')
@@ -195,7 +197,7 @@ test('a live coordinator stops when its loaded policy becomes stale',async t=>{
   enqueue(root,ticket('stale'))
   let live=config
   const [item]=await run(root,config,input=>{
-    if (input.role==='review') live=manual
+    if ((input.phase ?? input.role) === 'review') live=manual
     return worker(input)
   },{readConfig:()=>live})
   assert.equal(item.state,'held')
@@ -357,7 +359,7 @@ test('PR repair checks progress but never publishes the failed tree as history',
   const policy={...pr,check:[process.execPath,'-e','process.exit(require("fs").readFileSync("one","utf8")==="fixed"?0:1)']}
   let failed
   const [ready]=await run(root,policy,task=>{
-    if (task.role==='repair') {
+    if ((task.phase ?? task.role) === 'repair') {
       failed=task.head
       writeFileSync(join(task.cwd,'one'),'fixed')
     }

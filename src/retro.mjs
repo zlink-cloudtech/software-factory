@@ -5,9 +5,13 @@ import * as fs from 'node:fs'
 import path from 'node:path'
 import { TICKET_STATES as STATES } from './contract.mjs'
 
-const LABELS = { queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', 'pr-ready': '待创建 PR', 'pr-open': '已创建 PR', rejected: '已拒绝' }
-const STAGES = ['spec', 'build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate', 'pr-ready', 'pr-open']
-const STAGE_OF = { ...Object.fromEntries(STAGES.map(s => [s, s])), 'integration-check': 'integrate', 'fast-forward': 'integrate' }
+const LABELS = { 'needs-clarification':'待澄清', queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', 'pr-ready': '待创建 PR', 'pr-open': '已创建 PR', rejected: '已拒绝' }
+const PLANNING = ['spec', 'spec-drafted', 'clarify', 'clarification-required', 'needs-clarification', 'queued', 'clarified', 'spec-check', 'spec-gate', 'spec-fix', 'spec-revised', 'issue', 'issue-ready']
+const DELIVERY = ['build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate', 'pr-ready', 'pr-open']
+const STAGES = [...PLANNING, ...DELIVERY]
+const STAGE_OF = new Map(STAGES.map(s => [s, s]))
+STAGE_OF.set('integration-check', 'integrate')
+STAGE_OF.set('fast-forward', 'integrate')
 // [类别, src/engine.mjs 与 src/invoke.mjs 的错误前缀, 改进动作]
 const CATEGORIES = [
   ['受保护路径', /^Protected path:/, '在 spec/build 提示词中列出 protectedPaths，要求改动只落在非保护路径'],
@@ -52,7 +56,7 @@ function readRun(dir, row) {
     let e
     try { e = JSON.parse(line) } catch { row.damaged++; continue }
     if (!e || typeof e !== 'object' || typeof e.stage !== 'string') { row.damaged++; continue }
-    const stage = STAGE_OF[e.stage]
+    const stage = STAGE_OF.get(e.stage)
     if (stage) {
       if (stage !== 'integrate' || last !== 'integrate') row.stages[stage]++ // 一次集成的三个事件只计一次
       last = stage
@@ -105,6 +109,9 @@ function render(rows, hash) {
   const t = Object.fromEntries(['runs', 'missing', 'damaged', 'unknown', 'checkOk', 'checkFail', 'reviewPass', 'reviewFail', 'fixed', 'intFail'].map(k => [k, sum(k)]))
   const byState = Object.fromEntries(STATES.map(s => [s, rows.filter(r => !r.duplicate && r.state === s).length]))
   const sum2 = s => rows.reduce((a, r) => a + r.stages[s], 0)
+  const stageTable = stages => [
+    `| ${stages.join(' | ')} |`, `| ${stages.map(() => '---').join(' | ')} |`, `| ${stages.map(sum2).join(' | ')} |`, ''
+  ]
   const live = rows.filter(r => !r.duplicate), checks = t.checkOk + t.checkFail, reviews = t.reviewPass + t.reviewFail, repairs = sum2('repair')
   const cats = {}
   for (const r of rows) for (const c of r.failures) cats[c] = (cats[c] ?? 0) + 1
@@ -114,8 +121,10 @@ function render(rows, hash) {
     `| 运行 | ${t.runs} 次有日志；缺失 ${t.missing}，损坏行 ${t.damaged}，未知阶段 ${t.unknown} |`,
     `| 检查通过（check.json ok） | ${pct(t.checkOk, checks)} |`, `| 历史评审 PASS（review.json verdict） | ${pct(t.reviewPass, reviews)} |`,
     `| 修复轮检查通过（机器检查） | ${pct(t.fixed, repairs)} |`, `| 集成检查失败 | ${t.intFail} |`, '',
-    '## 2. 阶段统计', '', '按 events.jsonl 统计。approve 只表示历史机器人审批。integrate、integration-check 和可选的 fast-forward 合计为一次集成。pr-ready 和 pr-open 均未计为已合并。已拒绝包含人工拒绝和 PR 关闭未合并。', '',
-    `| ${STAGES.join(' | ')} |`, `| ${STAGES.map(() => '---').join(' | ')} |`, `| ${STAGES.map(sum2).join(' | ')} |`, '', '## 3. 工单明细', '']
+    '## 2. 阶段统计', '', '### 规格与 Issue', '',
+    '按 events.jsonl 统计。queued 记录答复后重新入队。规格修订 spec-fix 与代码修复 repair 分开计数。', '',
+    ...stageTable(PLANNING), '### 开发与交付', '', 'approve 只表示历史机器人审批。integrate、integration-check 和可选的 fast-forward 合计为一次集成。pr-ready 和 pr-open 均未计为已合并。已拒绝包含人工拒绝和 PR 关闭未合并。', '',
+    ...stageTable(DELIVERY), '## 3. 工单明细', '']
   if (!rows.length) L.push('暂无工单。')
   else {
     L.push('| 工单 | 状态 | 尝试 | 检查失败 | 历史评审 FAIL | 修复轮 | 修复轮检查通过 | 集成检查失败 | 失败类别 | 失败阶段 |', `|${' --- |'.repeat(10)}`)
