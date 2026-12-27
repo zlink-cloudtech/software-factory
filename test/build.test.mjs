@@ -290,6 +290,12 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     const agents = read(target + '/AGENTS.md');
     for (const stage of WORKFLOW) assert.ok(agents.includes(stage.next));
     assert.ok(agents.includes('项目负责人'));
+    for (const name of ['factory-docs', 'factory-skill-creator', 'factory-mcp-builder', 'factory-readme-creator']) {
+      assert.ok(agents.includes(name));
+      assert.ok(read(target + '/.agents/skills/sample-factory/SKILL.md').includes(name));
+      assert.ok(read(target + '/skills/' + name + '/SKILL.md').includes('name: ' + name + '\n'));
+    }
+    assert.ok(agents.includes('.factory/tools/' + target + '/skills/'));
   }
   assert.match(read('orca/orca.yaml'), /--runner orca.*已注册机器人/);
   for (const role of ['coordinator', ...ROLES]) {
@@ -301,6 +307,7 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     const artifacts = [toml.developer_instructions, read(`orca/bots/${role}/SOUL.md`),
       read(`orca/bots/${role}/SKILL.md`), read(`dsh/skills/sample-dsh-${role}/SKILL.md`)];
     for (const text of artifacts) {
+      assert.ok(text.includes('factory-docs') && text.includes('factory-mcp-builder'));
       assert.ok(text.includes(definition.prompt ?? definition));
       assert.ok(text.includes(permissionFor(role)));
       if (stage) assert.ok(text.includes(stage.output) && text.includes(stage.next));

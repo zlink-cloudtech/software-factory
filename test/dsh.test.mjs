@@ -105,7 +105,7 @@ test('real DSH profiles discover all packaged roles, including live web skill re
       module.exports = { name:'factory-skill-check', inject:['skills'], apply(ctx) {
         setTimeout(async () => {
           const rows = await ctx.skills.list({ cwd:process.cwd(), signal:AbortSignal.timeout(3000) })
-          const names = rows.map(row=>row.name).filter(name=>name.startsWith('standard-dsh-')).sort()
+          const names = rows.map(row=>row.name).filter(name=>name.startsWith('standard-dsh-') || name.startsWith('factory-')).sort()
           require('node:fs').writeFileSync('roles.json',JSON.stringify(names))
           process.exit(0)
         }, 1200)
@@ -116,5 +116,6 @@ test('real DSH profiles discover all packaged roles, including live web skill re
       { ...opts, stdio:'ignore', killSignal:'SIGKILL' })
     assert.equal(result.status, 0)
     assert.deepEqual(JSON.parse(read(join(home,'roles.json'))),
-      ['approve','build','coordinator','repair','review','spec'].map(role => 'standard-dsh-' + role))
+      ['factory-docs','factory-mcp-builder','factory-readme-creator','factory-skill-creator',
+        ...['approve','build','coordinator','repair','review','spec'].map(role => 'standard-dsh-' + role)])
   })

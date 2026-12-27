@@ -23,7 +23,7 @@ SELECT json_group_array(json_object(
 
 const valid = text => typeof text === 'string' && text.trim() && text.trim() === text
 
-function existing(db, name, ids) {
+function existing(db, name, ids, status = 'ready') {
   const result = spawnSync(sqlite, ['-readonly', '-batch', '-init', '/dev/null', db, query], {
     stdio:['ignore', 'pipe', 'ignore'], encoding:'utf8', timeout:3000, maxBuffer:4 * 1024 * 1024
   })
@@ -34,15 +34,27 @@ function existing(db, name, ids) {
   if (!Array.isArray(rows) || rows.some(g => !valid(g?.id) || !valid(g.name))) {
     throw Error('无法只读核实 Orca 群组，请检查本机 Orca 数据库和 sqlite3 版本。')
   }
-  const matches = rows.filter(group => orcaNameKey(group.name) === orcaNameKey(name))
-  if (!matches.length) return
-  const [group] = matches
-  if (matches.length !== 1 || group.name !== name) throw Error('Orca 群名冲突，已停止创建，请使用其他团队名。')
-  if (group.local !== 'array' || group.remote !== 0 || group.members.length !== ids.size ||
-      new Set(group.members).size !== ids.size || !group.members.every(id => ids.has(id))) {
-    throw Error('Orca 同名群成员与六岗 ID 不一致，已保留原群，请核对团队名和机器人前缀。')
+  const named = label => rows.filter(group => orcaNameKey(group.name) === orcaNameKey(label))
+  const matchesRoster = group => group.local === 'array' && group.remote === 0 &&
+    Array.isArray(group.members) && group.members.length === ids.size &&
+    new Set(group.members).size === ids.size && group.members.every(id => ids.has(id))
+  const matches = named(name)
+  if (matches.length) {
+    const [group] = matches
+    if (matches.length !== 1 || group.name !== name) throw Error('Orca 群名冲突，已停止创建，请使用其他团队名。')
+    if (!matchesRoster(group)) {
+      throw Error('Orca 同名群成员与六岗 ID 不一致，已保留原群，请核对团队名和机器人前缀。')
+    }
+    return { name, status, id:group.id }
   }
-  return group.id
+  // An owner may have created or renamed the group outside the factory.
+  // Reuse only an unambiguous local group. Never rename it or change its roster.
+  const alternatives = rows.filter(matchesRoster)
+  if (!alternatives.length) return
+  if (alternatives.length > 1) throw Error('多个 Orca 群组与六岗 ID 一致，已停止创建，请核对原生群聊。')
+  const [group] = alternatives
+  if (named(group.name).length !== 1) throw Error('Orca 群名冲突，无法唯一确认六岗群组，已停止创建。')
+  return { name:group.name, expectedName:name, status:'ready', id:group.id }
 }
 
 export function ensureGroup({ name, bots, create, dryRun = false }, {
@@ -52,28 +64,30 @@ export function ensureGroup({ name, bots, create, dryRun = false }, {
   if (!valid(name) || ids.size !== ROLES.length + 1 || ids.size !== bots.length || !bots.every(bot => valid(bot.id))) {
     throw Error('Orca 群名无效或缺少六个不同的机器人 ID。')
   }
-  const read = () => existing(db, name, ids)
-  let id = read()
-  if (id) return { name, status:'ready', id }
+  const read = status => existing(db, name, ids, status)
+  let group = read()
+  if (group) return group
   if (dryRun) return { name, status:'missing' }
   if (typeof create !== 'function') throw Error('未提供 Orca 原生群组创建驱动。')
 
   // All projects use one desktop. A concurrent installation must not click in
   // another project's dialog. Re-read after locking in case a peer finished.
-  try { mkdirSync(lockPath, {mode:0o700}) }
-  catch { throw Error('无法独占 Orca 建群窗口，请检查其他安装任务和锁目录 ' + lockPath) }
-  try {
-    id = read()
-    if (id) return { name, status:'ready', id }
+  return withDesktop(() => {
+    group = read()
+    if (group) return group
     create({ name, bots })
     const sleeper = new Int32Array(new SharedArrayBuffer(4))
     for (let i = 0; i < attempts; i++) {
       if (i) Atomics.wait(sleeper, 0, 0, intervalMs)
-      id = read()
-      if (id) return { name, status:'created', id }
+      group = read('created')
+      if (group) return group
     }
     throw Error('尚未确认 Orca 群组和六岗成员，已停止。请先检查原生群聊，勿重复提交。')
-  } finally {
-    rmdirSync(lockPath)
-  }
+  }, lockPath)
+}
+
+export function withDesktop(action, lockPath = uiLock) {
+  try { mkdirSync(lockPath, {mode:0o700}) }
+  catch { throw Error('无法独占 Orca 建群窗口，请检查其他安装任务和锁目录 ' + lockPath) }
+  try { return action() } finally { rmdirSync(lockPath) }
 }

@@ -133,7 +133,7 @@ test('one shared CLI installs and rebuilds alternate teams across native targets
   const source = tmp()
   const cwd = tmp()
   const project = dirname(dirname(bin))
-  for (const name of ['bin', 'teams', 'src', 'package.json']) {
+  for (const name of ['bin', 'teams', 'src', 'skills', 'package.json']) {
     cpSync(join(project, name), join(source, name), { recursive: true })
   }
   const team = JSON.parse(readFileSync(join(source, 'teams/standard.json')))
@@ -254,7 +254,7 @@ test('必需库缺口阻止领取与模型调用，context 保留诊断，每个
 
 const copySource = () => {
   const source = tmp()
-  for (const name of ['bin', 'teams', 'src', 'package.json']) {
+  for (const name of ['bin', 'teams', 'src', 'skills', 'package.json']) {
     cpSync(join(dirname(dirname(bin)), name), join(source, name), { recursive: true })
   }
   return source

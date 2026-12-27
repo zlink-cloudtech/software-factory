@@ -19,7 +19,7 @@ flowchart LR
 
 - `src/contract.mjs` 是唯一契约。`ROLES` 列出五个模型岗位 `spec`、`build`、`review`、`approve`，`WORKFLOW` 给出全部阶段 id、产出与下一步，`permissionFor` 决定只读或可写，`botMap` 给出各岗位默认机器人名，包含协调员 `coordinator`。渲染器和运行时都读这一份。
 - 默认机器人名为协调员 `coordinator` Factory Coordinator，以及 `spec` Factory Planner、`build` Factory Builder、`review` Factory Inspector、`repair` Factory Fixer、`approve` Factory Approver。
-- `src/engine.mjs` 是唯一流程引擎。它从队列取 `queued` 且依赖全部 `merged` 的工单，按 `concurrency` 并行处理，并对每张工单执行核验与合并。提交、检查、合并和快进都由引擎做，岗位只交证据。
+- `src/engine.mjs` 是唯一流程引擎。它从队列取 `queued` 且依赖全部 `merged` 的工单，按 `concurrency` 并行处理，并对每张工单执行核验与合并。提交、检查、合并和快进都由引擎做，岗位只交证据。工单类型由 `src/productivity.mjs` 校验并随引擎保存；对非 `software` 工单，引擎先用 `inspectDelivery` 检查交付工件是否满足静态证据要求，不满足则判定本次检查失败并交给 `repair`，满足后仍执行项目检查。静态证据不替代评审与审批。
 - 团队定义 `teams/standard.json` 只有协调员和岗位提示词等文字，不写模型名、CLI 参数或平台路径。换团队只改这个文件，不碰引擎。
 
 ## 平台适配面
@@ -33,6 +33,8 @@ flowchart LR
 | `src/adapters/runners.mjs` | 按 `runner` 与 `runners` 拼出各平台 CLI 调用参数 |
 | `src/build.mjs` | 原生插件构建。从 `teams/<团队>.json` 渲染 `dist/orca`、`dist/codex`、`dist/dsh` 每平台一个插件包，输出确定且不覆盖非本工具生成的文件 |
 | `src/install.mjs` | 安装前预检与哈希记录。把临时构建出的插件包写入 `.factory/tools/<平台>/`，拒绝覆盖本地改过或未托管文件，并把写入纳入 `.factory/installs/<平台>.json` |
+| `src/update.mjs` | 按安装记录更新项目平台与已绑定机器人：用当前 CLI 源码重建，或在 `--latest` 时从 npmjs 临时取得新版 CLI 后交由它继续更新；沿用安装器的预检与冲突拒绝，不创建新群 |
+| `src/productivity.mjs` | 工单类型契约 `acceptance` 与 `ticketKind`、按类型验证 `--kind`；`deliveryPrompt` 为岗位拼接对应只读手册；`inspectDelivery` 对技能、MCP、README 交付做静态证据检查 |
 | `src/invoke.mjs` | 为每个岗位起全新进程，按 `runner` 调用 CLI，写角色与权限提示，校验末行裁定 |
 | `src/orca.mjs` | 原生 Orca 运行时。发送带一次性标记的问题，按请求 id、标记与发送者匹配唯一最终回复，冲突即失败 |
 

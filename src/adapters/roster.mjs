@@ -44,7 +44,7 @@ export function inspectRoster(team, instance, expectedIds) {
   return { ready: bots.every(bot => bot.status === 'ready'), bots, orcaTeam: selected }
 }
 
-function purpose(team, role) {
+export function purpose(team, role) {
   const definition = role === 'coordinator' ? team?.coordinator : team?.roles?.[role]
   const fallback = WORKFLOW.find(stage => stage.role === role)?.output ?? '整理验收条件、协调工单队列并汇总复盘。'
   const summary = typeof definition?.description === 'string' && definition.description.trim()

@@ -327,7 +327,7 @@ function blankProject(t) {
   const project = join(dir, 'project')
   const source = join(dir, 'factory')
   for (const base of [home, project, source]) mkdirSync(base)
-  for (const part of ['src', 'teams', 'bin', 'package.json']) {
+  for (const part of ['src', 'teams', 'bin', 'skills', 'package.json']) {
     cpSync(fileURLToPath(new URL('../' + part, import.meta.url)), join(source, part), { recursive: true })
   }
   const runLocal = (...args) => spawnSync(process.execPath, [join(source, 'bin/factory.mjs'), ...args],

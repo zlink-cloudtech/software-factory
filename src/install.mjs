@@ -6,6 +6,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { botMap, orcaNameKey, orcaTeam as normalizeTeam } from './contract.mjs'
 import { TARGETS, adapters } from './adapters/targets.mjs'
+import { sharedSkillPath } from './shared-skills.mjs'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
@@ -117,7 +118,7 @@ function expectedIds(record, roster) {
   return new Map(Object.entries(ids).map(([role, id]) => [record.orcaBots[role], id]))
 }
 
-function addBotSkills(botsDir, root, record, get, plan, identity, roster) {
+function addBotSkills({ botsDir, root, record, get, plan, identity, roster, skills, retire }) {
   const { teamName, orcaBots: mapping, orcaTeam: instance } = record
   const rolesByName = new Map()
   for (const [role, name] of Object.entries(mapping)) {
@@ -144,6 +145,14 @@ function addBotSkills(botsDir, root, record, get, plan, identity, roster) {
     ].join('\n\n')
     plan('skills/' + skillName + '/SKILL.md', skill(skillName, duty + ' 的软件工厂协作流程。', body),
       { base: homes.get(name), key: 'bot/' + name + '/SKILL.md' })
+    const prefix = 'bot/' + name + '/'
+    const base = homes.get(name)
+    for (const [path, data] of skills) plan(path, data, { base, key: prefix + path })
+    for (const key of Object.keys(record.hashes)) {
+      if (!key.startsWith(prefix)) continue
+      const path = key.slice(prefix.length)
+      if (sharedSkillPath(path) && !skills.has(path)) retire(base, path, key, join(base, 'skills'))
+    }
   }
 }
 
@@ -263,8 +272,11 @@ function selectInstance(record, instance, bind) {
       record.orcaBots = recordedMapping(prior.orcaBots, instance)
       const names = new Set(Object.values(record.orcaBots))
       for (const [key, hash] of Object.entries(prior.hashes)) {
-        const match = /^bot\/([^/]+)\/(SOUL|SKILL)\.md$/.exec(key)
-        if (!match || !names.has(match[1])) throw new Error('安装记录中的机器人路径无效')
+        const match = /^bot\/([^/]+)\/(.+)$/.exec(key)
+        if (!match || !names.has(match[1]) ||
+            (!['SOUL.md', 'SKILL.md'].includes(match[2]) && !sharedSkillPath(match[2]))) {
+          throw new Error('安装记录中的机器人路径无效')
+        }
         record.hashes[key] = hash
       }
       record.skillsOnlyBots = prior.skillsOnlyBots
@@ -295,16 +307,27 @@ export function checkBots(root, botsDir) {
   }
   if (!hasNativeBindings(record)) {
     const mapping = recordedMapping(record.projectBots, record.orcaTeam)
+    const runtime = '.factory/tools/orca/'
+    const shared = Object.keys(record.hashes).every(key => !key.startsWith(runtime) ||
+      !sharedSkillPath(key.slice(runtime.length)) || matches(root, key))
     const bots = Object.entries(mapping).map(([role, name]) => {
       const base = '.factory/tools/orca/bots/' + role + '/'
       const identity = matches(root, base + 'SOUL.md')
-      const skill = matches(root, base + 'SKILL.md')
+      const skill = shared && matches(root, base + 'SKILL.md')
       return { role, name, status: identity && skill ? 'ok' : 'drift', identity, skill }
     })
     return { ok: bots.every(bot => bot.status === 'ok'), scope: 'project', ...instance, bots }
   }
   const names = recordedNames(record)
   const { homes, duplicates, mismatches } = botHomes(botsDir, names, expectedIds(record))
+  // Project-only refreshes can precede a native upgrade. Compare against
+  // assets owned by this binding, not the newer project's file inventory.
+  const skills = new Set()
+  for (const key of Object.keys(record.hashes)) {
+    const match = /^bot\/([^/]+)\/(.+)$/.exec(key)
+    if (match && names.has(match[1]) && sharedSkillPath(match[2])) skills.add(match[2])
+  }
+  const paths = [...skills]
   const bots = [...names].map(name => {
     const key = 'bot/' + name + '/SOUL.md'
     const skillsOnly = Array.isArray(record.skillsOnlyBots) && record.skillsOnlyBots.includes(name) &&
@@ -315,7 +338,9 @@ export function checkBots(root, botsDir) {
     }
     if (mismatches.has(name)) return { name, status: 'id-mismatch', identity: false, skill: false }
     const identity = skillsOnly ? null : matches(home, 'SOUL.md', key)
-    const skill = matches(home, 'skills/' + record.teamName + '-factory/SKILL.md', 'bot/' + name + '/SKILL.md')
+    const prefix = 'bot/' + name + '/'
+    const skill = matches(home, 'skills/' + record.teamName + '-factory/SKILL.md', prefix + 'SKILL.md') &&
+      paths.every(path => matches(home, path, prefix + path))
     return { name, status: identity !== false && skill ? 'ok' : 'drift', identity, skill }
   })
   return { ok: bots.every(bot => bot.status === 'ok'), scope: 'native', ...instance, bots }
@@ -417,21 +442,24 @@ export function install(root, source, target, { dryRun = false, botsDir, takeove
   plan('.agents/skills/' + skillName + '/SKILL.md', skill(skillName, teamName + ' 软件工厂（' + target + '）工单操作指南。', adapt(body)))
   plan('AGENTS.md', adapt(get('AGENTS.md')), { optional: true })
   adapter.project({ bundle, teamName, get, adapt, runtime, plan })
-  // Retire only previously managed, unchanged role files and legacy CLI
+  function retire(base, relative, key, pruneTo) {
+    const file = fileAt(base, relative)
+    const before = record.hashes[key]
+    if (stat(file)) {
+      if (digest(readFileSync(file)) !== before) throw new Error('拒绝覆盖本地文件 ' + file)
+      changes.push({ key, base, relative, before, pruneTo })
+    }
+    delete record.hashes[key]
+  }
+  // Retire only previously managed, unchanged roles, skills and legacy CLI
   // copies. Untracked siblings and files still in the new plan are untouched.
-  for (const [key, before] of Object.entries(record.hashes)) {
+  for (const key of Object.keys(record.hashes)) {
     if (planned.has(key)) continue
     const inside = key.startsWith(runtime)
     const relative = inside ? key.slice(runtime.length) : key
     const core = inside && /^(?:bin|src)\//.test(relative)
-    if (!core && !adapter.isRoleFile(relative, teamName, inside)) continue
-    const file = fileAt(root, key)
-    if (stat(file)) {
-      if (digest(readFileSync(file)) !== before) throw new Error('拒绝覆盖本地文件 ' + file)
-      const pruneTo = inside ? join(root, runtime.slice(0, -1)) : dirname(dirname(file))
-      changes.push({ key, base: root, relative: key, before, pruneTo })
-    }
-    delete record.hashes[key]
+    if (!core && !(inside && sharedSkillPath(relative)) && !adapter.isRoleFile(relative, teamName, inside)) continue
+    retire(root, key, key, inside ? join(root, runtime.slice(0, -1)) : dirname(dirname(join(root, key))))
   }
 
   // Native identities are an explicit opt-in. Project projections never read HOME.
@@ -444,7 +472,9 @@ export function install(root, source, target, { dryRun = false, botsDir, takeove
     record.skillsOnlyBots = takeover ? [] : [...new Set(Object.values(record.orcaBots))].filter(name =>
       !Object.hasOwn(record.hashes, 'bot/' + name + '/SOUL.md') &&
       (!prior.has(name) || (Array.isArray(record.skillsOnlyBots) && record.skillsOnlyBots.includes(name))))
-    addBotSkills(botsDir, root, record, name => adapt(get(name)), plan, takeover ? identity : undefined, nativeRoster)
+    const skills = new Map([...bundle].filter(([path]) => sharedSkillPath(path)))
+    addBotSkills({ botsDir, root, record, get: name => adapt(get(name)), plan, retire, skills,
+      identity: takeover ? identity : undefined, roster: nativeRoster })
   } else if (adapter.nativeBots && !hasNativeBindings(record)) {
     record.projectBots = botMap(team, orcaBots, instance)
   }

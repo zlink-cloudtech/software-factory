@@ -92,3 +92,42 @@ test('UI submission alone is insufficient when the group has a different roster'
   assert.throws(() => run(() => insert('bad',{members:[]})), /成员与六岗/)
   assert.equal(existsSync(lockPath), false)
 })
+
+test('a unique owner-named group with the same six local IDs is reused without opening the UI', t => {
+  const { run, insert, lockPath } = fixture(t)
+  const unexpected = () => assert.fail('must not create or rename a group')
+  insert('partial',{name:'Partial',members:members.slice(1)})
+  insert('duplicate',{name:'Duplicate',members:[...members.slice(1),members[1]]})
+  insert('remote',{name:'Remote',remoteMembers:[{botId:'remote'}]})
+  insert('malformed',{name:'Malformed',remoteMembers:{}})
+  assert.deepEqual(run(unexpected,{dryRun:true}), {name,status:'missing'})
+  insert('custom',{name:'Factory Dev Team',members:members.toReversed()})
+  const expected = {name:'Factory Dev Team',expectedName:name,status:'ready',id:'custom'}
+  assert.deepEqual(run(unexpected,{dryRun:true}),expected)
+  assert.deepEqual(run(unexpected),expected)
+  assert.equal(existsSync(lockPath),false)
+  insert('default')
+  assert.deepEqual(run(unexpected),{name,status:'ready',id:'default'})
+})
+
+test('exact-name conflicts still take precedence over otherwise matching custom groups', t => {
+  const {run,insert} = fixture(t)
+  insert('custom',{name:'Custom'})
+  insert('expected',{members:members.slice(1)})
+  assert.throws(() => run(() => assert.fail()), /成员与六岗/)
+  insert('variant',{name:name.toUpperCase()})
+  assert.throws(() => run(() => assert.fail()), /群名冲突/)
+})
+
+test('ambiguous custom groups fail closed in both preview and sync', t => {
+  for (const [other, reason] of [
+    [{name:'Another team'},/多个 Orca 群组/],
+    [{name:'custom',members:[]},/群名冲突/],
+    [{name:'Custom',members:[]},/群名冲突/]
+  ]) {
+    const {run,insert} = fixture(t)
+    insert('owner',{name:'Custom'})
+    insert('other',other)
+    for (const dryRun of [true,false]) assert.throws(() => run(() => assert.fail(),{dryRun}),reason)
+  }
+})

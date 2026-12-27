@@ -112,3 +112,61 @@ test('factory web CLI reports the assigned loopback URL and serves the local pag
   child.kill('SIGINT')
   assert.equal((await exit)[0], 0)
 })
+
+test('board exposes the four ticket kinds and defaults missing kind to software', async t => {
+  const root = workspace(t)
+  const api = await start(t, root) + '/api/board'
+  const queue = join(root, '.factory/state/queue')
+  enqueue(root, { id: 'LEGACY', title: '旧工单' })
+  const { kind: _drop, ...old } = JSON.parse(readFileSync(join(queue, 'LEGACY.json'), 'utf8'))
+  writeFileSync(join(queue, 'LEGACY.json'), JSON.stringify(old))
+  for (const kind of ['software', 'skill', 'mcp', 'readme']) {
+    enqueue(root, { id: 'K-' + kind, title: kind, kind })
+  }
+  const body = await (await fetch(api)).text()
+  const { tickets } = JSON.parse(body)
+  const byId = Object.fromEntries(tickets.map(t => [t.id, t.kind]))
+  assert.equal(byId.LEGACY, 'software')
+  assert.equal(byId['K-software'], 'software')
+  assert.equal(byId['K-skill'], 'skill')
+  assert.equal(byId['K-mcp'], 'mcp')
+  assert.equal(byId['K-readme'], 'readme')
+  assert.deepEqual(tickets.map(t => t.kind).sort(), ['mcp', 'readme', 'skill', 'software', 'software'])
+})
+
+test('invalid ticket kind rejects the board with 503 and leaks nothing', async t => {
+  const root = workspace(t)
+  const url = await start(t, root)
+  const queue = join(root, '.factory/state/queue')
+  enqueue(root, { id: 'OK-1', title: '正常工单' })
+  const legacy = () => ({ id: '', title: 't', body: 'b', dependsOn: [], createdAt: new Date().toISOString(),
+    state: 'queued', attempt: 0 })
+  const bad = [['__proto__', 'BAD-proto'], ['toString', 'BAD-tostring'], ['unknown', 'BAD-unknown'], [7, 'BAD-num']]
+  for (const [kind, id] of bad) {
+    writeFileSync(join(queue, id + '.json'), JSON.stringify({ ...legacy(), id, kind }))
+  }
+  const response = await fetch(url + '/api/board')
+  assert.equal(response.status, 503)
+  const text = await response.text()
+  assert.equal(text, 'Board unavailable')
+  for (const [kind, id] of bad) {
+    assert.ok(!text.includes(String(kind)), id)
+    assert.ok(!text.includes(id), id)
+  }
+})
+
+test('board page labels ticket kinds in Chinese without changing privacy boundaries', async t => {
+  const root = workspace(t)
+  const url = await start(t, root)
+  const html = await (await fetch(url)).text()
+  assert.match(html, /const kinds=\{software:'软件',skill:'技能',mcp:'MCP 服务',readme:'说明文档'\}/)
+  assert.match(html, /const kindOf=k=>Object\.hasOwn\(kinds,k\)\?k:'software'/)
+  assert.match(html, /const kindName=k=>kinds\[kindOf\(k\)\]/)
+  assert.match(html, /field\('类型',kindName\(t\.kind\)\)/)
+  assert.match(html, /t\.id\+' · '\+kindName\(t\.kind\)/)
+  assert.doesNotMatch(html, /innerHTML/)
+  enqueue(root, { id: 'D-1', title: 'SECRET title', kind: 'mcp' })
+  const body = await (await fetch(url + '/api/board')).text()
+  assert.ok(!body.includes(root))
+  assert.equal(JSON.parse(body).tickets[0].kind, 'mcp')
+})

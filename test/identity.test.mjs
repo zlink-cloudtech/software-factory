@@ -18,7 +18,7 @@ function fixture(t) {
   const source = join(home, 'source')
   mkdirSync(cwd)
   mkdirSync(source)
-  for (const name of ['src','bin','teams','package.json']) {
+  for (const name of ['src','bin','teams','skills','package.json']) {
     cpSync(fileURLToPath(new URL('../' + name, import.meta.url)), join(source, name), {recursive:true})
   }
   const bots = names.map((name, index) => {

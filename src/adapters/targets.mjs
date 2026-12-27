@@ -1,6 +1,7 @@
 // One entry per built-in distribution. Renderers and project projections are
 // pure plans. The builder and installer retain all filesystem ownership checks.
 import { WORKFLOW, permissionFor } from '../contract.mjs';
+import { skillGuide } from '../shared-skills.mjs';
 
 // JSON strings are valid YAML double-quoted scalars.
 export const yamlString = (value) => JSON.stringify(String(value));
@@ -49,7 +50,8 @@ export function cliUsage(ctx) {
     '```sh',
     `${cli} init --runner ${runner} --team ${ctx.team.id}        # or --runner ${adapter.alternative}`,
     ...(adapter.nativeInit?.(cli, ctx.team.id) ?? []),
-    `${cli} add <id> <title> <body>     # queue a work item`,
+    `${cli} add <id> <title> <body> [--kind software|skill|mcp|readme]  # queue a work item`,
+    `${cli} update [--dry-run]           # refresh installed targets`,
     `${cli} status                      # show work items and their stage`,
     `${cli} run [--watch]               # advance items through the roles`,
     `${cli} web [--port <port>]         # local read-only board (default 4317, 0 = auto)`,
@@ -85,7 +87,7 @@ export function renderCodexAgent(ctx, role) {
     `You are the ${role.name} agent of the ${ctx.team.name} software factory.`,
     ctx.team.description,
     '',
-    roleInstructions(role),
+    roleInstructions(ctx, role),
     '',
     'Work only inside the current project and only on the assigned work item.',
   ].join('\n');
@@ -98,13 +100,14 @@ export function renderCodexAgent(ctx, role) {
   ].join('\n');
 }
 
-function roleInstructions(role) {
+function roleInstructions(ctx, role) {
   const stage = WORKFLOW.find(s => s.role === role.name);
   const handoff = stage
     ? [stage.output, stage.next, '只执行当前岗位，不转派、不自行提交或合并。交接、提交及重试由工厂引擎控制。']
     : ['此岗位仅供手动使用。涉及项目写入的队列命令交由获授权的操作员执行。'];
   return [
     role.prompt,
+    skillGuide(ctx),
     '',
     `工作树权限 \`${permissionFor(role.name)}\`。`,
     ...handoff,
@@ -120,7 +123,7 @@ export function renderBotSoul(ctx, role) {
     '仅在本次分配到此岗位时执行下列职责。以当前工单、指定工作树和授权范围为准，不沿用其他会话的任务。',
     '收到带 FACTORY_RESULT_ 标记的原生派单时，按原消息要求向调度器回传一次最终结果。不要自行启动新流水线。',
     '',
-    roleInstructions(role),
+    roleInstructions(ctx, role),
     '',
   ].join('\n');
 }
@@ -139,7 +142,7 @@ export function renderBotSkill(ctx, role) {
     `# ${ctx.team.name} · ${role.name}`,
     '',
     ...(ctx.target === 'dsh' ? ['沿用当前用户的 DSH 默认模型。', ''] : []),
-    roleInstructions(role),
+    roleInstructions(ctx, role),
     '',
     ...(role.name === 'coordinator' ? [
       '## 操作员参考',

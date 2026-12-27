@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 
 // Orca desktop 1.4.321 exposes group creation to the owner in the Bots sidebar.
 // Never focus by coordinates, send Return, edit a group, or retry a click.
@@ -9,35 +10,62 @@ const title = /^(New group|新建群组|建立群組)$/
 const submit = /^(Create|创建|建立)$/
 const field = /^(Name|名称|名稱|Name your group|为你的群组命名|為群組命名)$/
 
-function computer(...args) {
+export function computer(...args) {
   const p = spawnSync('orca', ['computer', ...args, '--app', app, '--environment','local', '--no-screenshot', '--json'], {
     stdio: ['ignore','pipe','ignore'], encoding:'utf8', timeout:15000, maxBuffer:4 * 1024 * 1024
   })
   let response
   try { response = JSON.parse(p.stdout) } catch { /* never echo private UI text */ }
-  if (response?.error?.code === 'screen_locked') throw Error('Orca 屏幕已锁定，请解锁后重试建群。')
+  if (response?.error?.code === 'screen_locked') {
+    throw Object.assign(Error('Orca 屏幕已锁定，请解锁后核对原生群。'), {code:'screen_locked'})
+  }
   if (p.status !== 0 || !response?.ok) throw Error('Orca 界面操作未确认，请检查辅助功能权限及现有群组后重试。')
   return response.result?.snapshot
 }
 
+// Poll a read-only probe outside the desktop lock. Never catch (or retry)
+// creation failures, even if a click was interrupted by a second screen lock.
+export async function waitForGroup(sync, {
+  run = computer, wait = () => delay(10000), log = console.error
+} = {}) {
+  let notified = false
+  for (;;) {
+    const result = sync(true)
+    if (result.status === 'ready') return result
+    if (result.status !== 'missing') throw Error('无法确认原生群状态，已停止建群。')
+    if (run === computer && process.platform !== 'darwin') throw Error('自动建群目前需要 macOS Orca 桌面端。')
+    try {
+      run('get-app-state')
+      break
+    } catch (error) {
+      if (error.code !== 'screen_locked') throw error
+      if (!notified) log('Orca 屏幕已锁定，等待解锁后核验并创建 ' + result.name + '。Ctrl+C 可停止等待。')
+      notified = true
+      await wait()
+    }
+  }
+  return sync(false)
+}
+
 // macOS computer-use renders tab-indented "index role (traits) label, Value: …".
 // A new complete snapshot precedes each action. Indexes never cross snapshots.
-function controls(snapshot) {
+export function controls(snapshot) {
   if (!snapshot?.treeText || snapshot.treeDiff || snapshot.truncation?.truncated) return []
   const lines = snapshot.treeText.split('\n')
   if (!lines[0].startsWith('App=' + app + ' ')) return []
   const result = []
   for (const line of lines) {
-    const match = /^\t*(\d+) (button|pop up button|menu button|menu item|heading|text field|text entry area|check ?box) (?:\(([^)]*)\) )?(.+)$/.exec(line)
+    const match = /^\t*(\d+) (button|pop up button|menu button|menu item|heading|text field|text entry area|text area|combo box|check ?box)(?= |$) ?(?:\(([^)]*)\) ?)?(.*)$/.exec(line)
     if (!match) continue
     const [, index, role, traits, label] = match
-    const [text, value] = label.split(', Secondary Actions: ')[0].split(', Placeholder: ')[0].split(', Value: ')
+    const text = label.split(/, (?:Secondary Actions|Placeholder|Value): /,1)[0]
+    const value = label.match(/, Value: (.*?)(?=, (?:Secondary Actions|Placeholder): |$)/)?.[1]
     result.push({index,role,text,value,disabled:traits?.includes('disabled')})
   }
   return result
 }
 
-function only(rows, matches) {
+export function only(rows, matches) {
   const found = rows.filter(matches)
   return found.length === 1 && !found[0].disabled ? found[0] : null
 }
@@ -57,7 +85,7 @@ function dialog(rows, bots, name, count) {
   return choices[count] ?? only(rows, r => r.role === 'button' && submit.test(r.text))
 }
 
-export function createGroupUI({name,bots}, run = computer) {
+export function createGroupUI({name,bots,beforeSubmit}, run = computer) {
   if (run === computer && process.platform !== 'darwin') throw Error('自动建群目前需要 macOS Orca 桌面端。')
   if (!name?.trim() || name.length > 64 || bots.length !== 6 || !bots.every(b => b.name?.trim())) {
     throw Error('Orca 群名须在 64 个字符以内且需要六个岗位。')
@@ -80,7 +108,9 @@ export function createGroupUI({name,bots}, run = computer) {
   act('新建菜单', rows => only(rows, r => r.role.endsWith('button') && menu.test(r.text)))
   act('新建群组', rows => only(rows, r => r.role === 'menu item' && item.test(r.text)))
   act('群名', rows => dialog(rows,bots,undefined,0), name)
-  for (let i = 0; i <= bots.length; i++) {
-    act(i === bots.length ? '创建' : '成员 ' + (i+1), rows => dialog(rows,bots,name,i))
+  for (let i = 0; i < bots.length; i++) {
+    act('成员 ' + (i+1), rows => dialog(rows,bots,name,i))
   }
+  beforeSubmit?.()
+  act('创建', rows => dialog(rows,bots,name,bots.length))
 }

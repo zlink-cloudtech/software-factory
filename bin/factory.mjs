@@ -29,15 +29,20 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory install <codex|orca> --activate [--approve <指纹>]  调用原生插件管理器，指纹仅供 Orca 使用
   factory install dsh [--profile <名称> | --project-only]  默认通过 dsh plugin 注册至 web，--project-only 只生成项目包
   factory install orca --team-name <实例名> --bot-prefix <前缀>  选择独立实例，--team 仍指定模板
+  factory install orca --setup [--team-name <实例名>]   从普通终端引导机主新建六岗并同步群，无需已有机器人
   factory install orca --bots --wait                    等待六个原生岗位就绪，绑定 ID 并安装技能
-  factory group [--dry-run]                             同步或只读核对已绑定的六岗原生群聊
+  factory group [--dry-run | --wait]                    同步或只读核对六岗原生群聊；--wait 等待解锁后最多尝试一次建群
   factory install orca --project-only                    只安装项目文件，跳过原生群聊同步
+  factory update [orca|codex|dsh] [--dry-run] [--latest]  用当前 CLI 更新项目已安装平台及已绑定机器人，省略平台则全部预检后更新
+                                                        --latest 临时使用 npmjs 新版，不替换全局 CLI；配合 --dry-run 仅列计划，不联网
   factory bots --native                                  核对原生注册、ID 和暂停状态
   factory bots --offer [--agent dsh] [--dry-run]         从 Orca bot 聊天为新实例提议创建卡片
   factory workflow [--team <团队>]                      以 JSON 打印团队流程阶段与岗位机器人映射
   factory init [--runner <orca|codex|dsh>] [--team <团队>]   生成 .factory/config.json（不覆盖已有配置）
   factory context [查询词...]                           打印项目知识上下文
-  factory add <id> <标题> <正文> [--after <id,id>]       新增工单，--after 指定依赖工单
+  factory add <id> <标题> <正文> [--after <id,id>] [--kind software|skill|mcp|readme]
+                                                        默认 software。skill 交付 <name>/SKILL.md，readme 交付 README.md
+                                                        mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
   factory web [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
   factory retry <id>                                    重试 failed/held 工单
@@ -180,14 +185,22 @@ async function waitForBots(team, instance) {
   }
 }
 
-async function syncGroup(record, dryRun) {
+async function syncGroup(record, dryRun, wait = false) {
   if (!record?.orcaTeam || !record.orcaBotIds) throw Error('请先注册六个原生机器人，并执行 factory install orca --bots --wait')
   const { inspectRoster } = await load('adapters/roster.mjs')
-  const roster = inspectRoster(loadTeam(record.teamName), record.orcaTeam, record.orcaBotIds)
-  if (!roster.ready) throw Error('六岗原生身份不匹配，请核对 factory bots --native')
   const { ensureGroup } = await load('adapters/orca-groups.mjs')
-  const { createGroupUI } = await load('adapters/orca-group-ui.mjs')
-  return ensureGroup({ name:orcaGroupName(record.orcaTeam), bots:roster.bots, create:createGroupUI, dryRun })
+  const { createGroupUI, waitForGroup } = await load('adapters/orca-group-ui.mjs')
+  const verify = () => {
+    const roster = inspectRoster(loadTeam(record.teamName), record.orcaTeam, record.orcaBotIds)
+    if (!roster.ready) throw Error('六岗原生身份不匹配，请核对 factory bots --native')
+    if (JSON.stringify(installedOrca()) !== JSON.stringify(record)) throw Error('建群期间项目安装已变更，请核对团队及绑定 ID 后重试')
+    return roster.bots
+  }
+  const sync = preview => ensureGroup({
+    name:orcaGroupName(record.orcaTeam), bots:verify(), dryRun:preview,
+    create: request => createGroupUI({ ...request, beforeSubmit:verify })
+  })
+  return wait ? waitForGroup(sync) : sync(dryRun)
 }
 
 // target undefined builds every platform.
@@ -212,6 +225,7 @@ const commands = {
       'dry-run': { type: 'boolean', default: false },
       ...naming,
       wait: { type: 'boolean' },
+      setup: { type: 'boolean' },
       activate: { type: 'boolean', default: false },
       approve: { type: 'string' },
       profile: { type: 'string' },
@@ -229,14 +243,18 @@ const commands = {
     if (values.profile !== undefined && values['project-only']) fail('--profile 不能与 --project-only 同时使用')
     if (values.bots && target !== 'orca') fail('--bots 仅适用于 orca')
     if (values.takeover && target !== 'orca') fail('--takeover 仅适用于 orca')
+    if (values.setup && (target !== 'orca' || values.bots || values.wait || values.takeover || values['project-only'])) {
+      fail('--setup 仅用于 orca，不可与 --bots、--wait、--takeover 或 --project-only 同用')
+    }
     const named = explicitInstance(values, target)
     const installed = target === 'orca' ? installedOrca() : undefined
     const teamName = checkTeam(values.team ?? installed?.teamName)
-    const bots = values.bots || values.takeover
+    const bots = values.bots || values.takeover || (values.setup && !values['dry-run'])
     // Retain existing unscoped installations and explicitly supplied legacy mappings.
     const fresh = target === 'orca' && !installed && !named
-    const defaults = fresh && !loadTeam(teamName).bots && (!bots || values.wait || !loadConfig({required:false}).orcaBots)
+    const defaults = fresh && !loadTeam(teamName).bots && (!bots || values.wait || values.setup || !loadConfig({required:false}).orcaBots)
     const instance = named ?? (defaults ? orcaTeam() : target === 'orca' ? activeInstance(teamName) : undefined)
+    if (values.setup && !instance) fail('--setup 需要独立团队，请指定 --team-name')
     if (values.wait && (!bots || !instance || values['dry-run'] || values.takeover)) fail('--wait 仅用于已命名实例的 --bots，不可与 --dry-run 或 --takeover 共用')
     // Project bot bindings are read only for native bot installs; either file may be absent.
     const orcaBots = bots && !instance ? loadConfig({ required: false }).orcaBots : undefined
@@ -247,10 +265,17 @@ const commands = {
     try {
       await doBuild(teamName, out, target, instance)
       let nativeRoster
-      if (values.wait) {
+      if (values.wait || (values.setup && !dryRun)) {
         // Reject ownership and prefix conflicts before waiting on a human.
         install(root, join(out, target), target, { dryRun:true, teamName, orcaTeam:instance })
-        nativeRoster = await waitForBots(loadTeam(teamName), instance)
+        const team = loadTeam(teamName)
+        if (values.setup) {
+          const { guideSetup } = await load('adapters/orca-setup.mjs')
+          const { prepareBotUI } = await load('adapters/orca-bot-ui.mjs')
+          const prior = [installed, ...(installed?.previousBindings ?? [])].find(item =>
+            item?.orcaTeam?.name === instance.name && item.orcaTeam.prefix === instance.prefix)
+          nativeRoster = await guideSetup(team, instance, { prepare:prepareBotUI, expectedIds:prior?.orcaBotIds })
+        } else nativeRoster = await waitForBots(team, instance)
         if (JSON.stringify(installedOrca()) !== JSON.stringify(installed)) throw new Error('等待期间项目安装已变更，请核对后重试')
       }
       const plugin = target === 'dsh' && !values['project-only'] ? await load('adapters/dsh.mjs') : null
@@ -271,20 +296,29 @@ const commands = {
         result.activation = activate({root, target, teamName, approve: values.approve, dryRun})
       }
       if (instance) {
+        if (values.setup && dryRun) {
+          const { setupPlan } = await load('adapters/orca-setup.mjs')
+          result.setup = setupPlan(loadTeam(teamName), instance)
+        }
         const name = orcaGroupName(instance)
         if (dryRun || values['project-only']) result.group = { name, status:dryRun ? 'planned' : 'skipped' }
         else {
           const record = installedOrca()
-          if (!record.orcaBotIds) result.group = {name, status:'pending', next:'factory bots --native → factory install orca --bots --wait'}
+          if (!record.orcaBotIds) result.group = {
+            name, status:'pending', next:'factory install orca --setup',
+            existing:'已有创建卡片或机器人时，核实后使用 factory install orca --bots --wait'
+          }
           else {
             try { result.group = await syncGroup(record, false) }
             catch (error) {
-              result.group = { name, status:'pending', reason:error.message, next:'factory group' }
-              console.error('项目已安装，群聊未确认。' + error.message)
+              const next = error.code === 'screen_locked' ? 'factory group --wait' : 'factory group'
+              result.group = { name, status:'pending', reason:error.message, next }
+              console.error('项目已安装，群聊未确认。' + error.message + ' 核对原生群后可运行 ' + next)
             }
           }
         }
       }
+      if ((values.setup || values.wait) && result.group?.status === 'pending') process.exitCode = 1
       if (target === 'orca') result.panel = ['orca', 'plugin', 'install', directory]
       print(result)
     } finally {
@@ -292,9 +326,19 @@ const commands = {
     }
   },
 
+  async update(args) {
+    const { values, positionals } = parse(args, {
+      'dry-run': { type: 'boolean' }, latest: { type: 'boolean' }
+    }, { max: 1 })
+    const target = positionals.length ? checkTarget(positionals[0], '更新目标') : undefined
+    const { update } = await load('update.mjs')
+    print(update(root, source, { target, dryRun: !!values['dry-run'], latest: !!values.latest }))
+  },
+
   async group(args) {
-    const { values } = parse(args, { 'dry-run': { type:'boolean' } }, { max:0 })
-    print(await syncGroup(installedOrca(), !!values['dry-run']))
+    const { values } = parse(args, { 'dry-run': { type:'boolean' }, wait: { type:'boolean' } }, { max:0 })
+    if (values.wait && values['dry-run']) fail('group --wait 不可与 --dry-run 共用')
+    print(await syncGroup(installedOrca(), !!values['dry-run'], values.wait))
   },
 
   async workflow(args) {
@@ -352,7 +396,7 @@ const commands = {
   },
 
   async add(args) {
-    const { values, positionals } = parse(args, { after: { type: 'string' } }, { min: 3, max: 3 })
+    const { values, positionals } = parse(args, { after: { type: 'string' }, kind: { type: 'string' } }, { min: 3, max: 3 })
     const [id, title, body] = positionals
     if (!TICKET_RE.test(id)) fail(`工单 id 不合法：${id}`)
     if (!title.trim()) fail('标题不能为空')
@@ -360,7 +404,12 @@ const commands = {
     for (const d of dependsOn) if (!TICKET_RE.test(d)) fail(`依赖工单 id 不合法：${d}`)
     if (dependsOn.includes(id)) fail('工单不能依赖自身')
     const { enqueue } = await load('engine.mjs')
-    print(enqueue(root, { id, title, body, dependsOn }))
+    const { acceptance, ticketKind } = await load('productivity.mjs')
+    let kind
+    try { kind = ticketKind(values.kind) } catch (error) { fail(error.message) }
+    const ticket = enqueue(root, { id, title, body, dependsOn, kind })
+    if (ticket.kind !== 'software') console.error(acceptance[ticket.kind])
+    print(ticket)
   },
 
   async status(args) {

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
 import { workspaceProvider } from './adapters/workspace.mjs'
+import { ticketKind, inspectDelivery } from './productivity.mjs'
 
 const now = () => new Date().toISOString()
 const git = (cwd, ...args) => execFileSync('git', args, {
@@ -39,7 +40,7 @@ function save(root, item, create = false) {
   return item
 }
 
-export function enqueue(root, {id, title, body = '', dependsOn = []}) {
+export function enqueue(root, {id, title, body = '', dependsOn = [], kind}) {
   validId(id)
   if (typeof title !== 'string' || !title.trim() || typeof body !== 'string' ||
       !Array.isArray(dependsOn)) throw Error('Invalid ticket')
@@ -48,13 +49,14 @@ export function enqueue(root, {id, title, body = '', dependsOn = []}) {
     if (dep === id || !fs.existsSync(record(root, dep)) || read(record(root, dep)).id !== dep)
       throw Error('Unknown dependency: ' + dep)
   }
-  return save(root, {id,title,body,dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
+  return save(root, {id,title,body,kind:ticketKind(kind),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
 }
 export function status(root) {
   const q = queue(root)
   return fs.readdirSync(q).filter(f => f.endsWith('.json')).map(f => {
     const item = read(path.join(q, f))
     if (validId(item.id) + '.json' !== f) throw Error('Invalid queue record ' + f)
+    item.kind = ticketKind(item.kind)
     return item
   }).sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
 }
@@ -89,7 +91,7 @@ export function retry(root, id) {
     const item = read(record(root,id))
     if (item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
     const {title,body,dependsOn,createdAt,attempt} = item
-    return save(root, {id,title,body,dependsOn,createdAt,attempt,state:'queued'})
+    return save(root, {id,title,body,kind:ticketKind(item.kind),dependsOn,createdAt,attempt,state:'queued'})
   } finally { release() }
 }
 
@@ -120,15 +122,18 @@ function protectedPattern(pattern) {
 }
 function gate(cwd, paths, ...refs) {
   const rules = ['.factory','.gitmodules', ...paths].map(protectedPattern)
-  const rows = git(cwd,'diff','--raw','--no-renames','-z',...refs,'--').split('\0')
+  const rows = git(cwd,'diff','--raw','--no-abbrev','--no-renames','-z',...refs,'--').split('\0')
+  const changed = []
   if (!rows[0]) throw new Hold('No changes')
   for (let i=0; i < rows.length - 1; i+=2) {
-    const [,mode,,,code] = rows[i].split(' ')
+    const [,mode,previous,blob,code] = rows[i].split(' ')
     const file = rows[i+1]
     // No symlinks or gitlinks: inspecting a path must not follow a link outside the tree.
     if (!['A','M'].includes(code) || !['100644','100755'].includes(mode)) throw new Hold('Deletion or type change: ' + file)
     if (rules.some(re => re.test(file))) throw new Hold('Protected path: ' + file)
+    if (blob !== previous) changed.push({file,blob})
   }
+  return changed
 }
 
 // Limit ambient credentials in checks. This is NOT a sandbox: only run
@@ -244,7 +249,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     fs.appendFileSync(path.join(out,'events.jsonl'), JSON.stringify({at:now(),stage,...data}) + '\n')
     save(root,item)
   }
-  const {id,title,body,dependsOn,attempt} = item
+  const {id,title,body,kind,dependsOn,attempt} = item
   const request = (purpose,ref) => allocate({purpose,ref,id,attempt,out})
   let work
   let spec = '', feedback = '', checks = '', diff = '', round = 0
@@ -252,7 +257,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     signal?.throwIfAborted()
     event(role, {round})
     const before = head(cwd)
-    const result = await invoke({role,cwd,ticket:{id,title,body,dependsOn:[...dependsOn]},spec,
+    const result = await invoke({role,cwd,ticket:{id,title,body,kind,dependsOn:[...dependsOn]},spec,
       feedback: role === 'repair' || role === 'approve' ? feedback : '',
       base:item.base,head:before,diff,checks,round,signal})
     if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('Empty ' + role + ' result')
@@ -263,12 +268,16 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     if (role !== 'build' && role !== 'repair') clean(cwd,before)
     return result
   }
-  async function test({cwd,branch},phase) {
+  async function test({cwd,branch},phase,changed) {
     event(phase, {round})
     const before = head(cwd)
-    const result = await check(cwd,config.check,config.checkTimeoutMs ?? 300000,signal,
-      checkEnvironment(config.checkEnv ?? []))
-    checks = JSON.stringify({head:before,argv:config.check,...result})
+    // Read only regular Git blobs from the checked diff. Never follow a worktree path.
+    const delivery = kind === 'software' ? undefined : inspectDelivery(kind, changed, blob =>
+      Number(git(cwd,'cat-file','-s',blob)) <= 1024 * 1024 ? git(cwd,'cat-file','blob',blob) : '')
+    const result = delivery && !delivery.ok
+      ? {ok:false, skipped:true, output:delivery.requirement}
+      : await check(cwd,config.check,config.checkTimeoutMs ?? 300000,signal,checkEnvironment(config.checkEnv ?? []))
+    checks = JSON.stringify({head:before,argv:config.check,delivery,...result})
     fs.writeFileSync(path.join(out,round + '-' + phase + '.json'), checks)
     signal?.throwIfAborted()
     clean(cwd,before)
@@ -293,11 +302,11 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       git(work.cwd,'commit','--no-gpg-sign','-m', 'factory(' + id + '): ' + (round ? 'repair ' + round : 'build'))
       item.head = head(work.cwd)
       clean(work.cwd,item.head)
-      gate(work.cwd,protectedPaths,item.base,item.head)
+      const changed = gate(work.cwd,protectedPaths,item.base,item.head)
       diff = git(work.cwd,'diff','--stat',item.base,item.head)
       const inspection = await request('inspection-' + round,item.head)
       try {
-        if (await test(inspection,'check')) {
+        if (await test(inspection,'check',changed)) {
           const review = await stage('review',inspection)
           if (review.verdict === 'PASS') {
             feedback = review.text
@@ -327,8 +336,8 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
           throw err
         }
         target = head(staging.cwd)
-        gate(staging.cwd,protectedPaths,latest,target)
-        if (!await test(staging,'integration-check')) throw new Hold('Integration check failed')
+        const changed = gate(staging.cwd,protectedPaths,latest,target)
+        if (!await test(staging,'integration-check',changed)) throw new Hold('Integration check failed')
         if (preflight(root,baseBranch) !== latest) throw new Hold('Base moved during integration')
         signal?.throwIfAborted()
         item.target = target

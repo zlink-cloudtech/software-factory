@@ -60,7 +60,7 @@ function summarize(root, item) {
     if (events.some(e => e.stage === 'approve')) approval = verdict(directory, 'approve', round, ['MERGE', 'HOLD'])
   }
   return {
-    id, title: label(item.title), state, attempt, round, review, approval, events,
+    id, title: label(item.title), kind: item.kind, state, attempt, round, review, approval, events,
     stage: stages.has(item.stage) ? item.stage : events.at(-1)?.stage ?? state,
     dependsOn: item.dependsOn.filter(id =>
       typeof id === 'string' && /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)),

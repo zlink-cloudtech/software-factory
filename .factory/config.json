@@ -21,7 +21,12 @@
     "src/invoke.mjs",
     "src/contract.mjs",
     "src/adapters/",
-    "src/orca.mjs"
+    "src/orca.mjs",
+    "src/productivity.mjs",
+    "src/shared-skills.mjs",
+    "src/install.mjs",
+    "src/update.mjs",
+    "skills/"
   ],
   "knowledge": []
 }

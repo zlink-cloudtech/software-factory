@@ -11,6 +11,7 @@
 
 import { ROLES, WORKFLOW, botMap, orcaTeam, orcaGroupName } from './contract.mjs';
 import { nativeFiles, nativePackage } from './adapters/native.mjs';
+import { sharedSkillFiles, skillGuide } from './shared-skills.mjs';
 import { TARGETS, adapters, cliUsage, renderBotSkill, rolesTable, workflowTable, yamlString } from './adapters/targets.mjs';
 import { createHash } from 'node:crypto';
 import {
@@ -158,6 +159,8 @@ export function renderAgentsMd(ctx) {
     '',
     '## Rules',
     '',
+    skillGuide(ctx),
+    '',
     '- Work only inside the target project. Never read private user configuration or secrets.',
     '- Keep each change scoped to the current work item.',
     '- Record progress through the factory CLI instead of editing factory state by hand.',
@@ -188,6 +191,8 @@ export function renderSkill(ctx) {
     '',
     '## Workflow',
     '',
+    skillGuide(ctx),
+    '',
     `1. Queue work with \`add\`, then check \`status\`.`,
     '2. Use `run` to process tickets. The engine controls hand-offs and integration.',
     '3. Use `context <query>` before acting on unfamiliar code.',
@@ -208,6 +213,7 @@ function workflowFile({ team }) {
 
 export function commonFiles(ctx) {
   return [
+    ...sharedSkillFiles(),
     ...nativeFiles(ctx, renderBotSkill),
     workflowFile(ctx),
     { path: `teams/${ctx.team.id}.json`, content: ctx.team.fileContent },
