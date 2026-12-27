@@ -74,6 +74,9 @@ test('真实 CLI 端到端：临时 Git 仓库完成 init/add/run/status/retro -
   git(project, 'commit', '-m', 'chore: configure factory')
   const base = git(project, 'rev-parse', 'HEAD')
 
+  // 沿用文件存储，逐个检查旧项目的阶段证据。
+  mkdirSync(join(project, '.factory/state'), { recursive: true })
+
   // add + run（不 watch）+ status
   assert.equal(json(factory(project, 'add', 'GW.1', '标题', '正文')).state, 'queued')
   const tickets = json(factory(project, 'run'))

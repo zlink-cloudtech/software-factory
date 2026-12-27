@@ -1,5 +1,7 @@
 # Software Factory Operations Manual
 
+Run `factory storage status` to find the `dir` represented by `<state>` below. See [storage and migration](storage.en.md).
+
 Run the commands below from the Git root of the target project. The `standard` team is used by default; roles and default bot names follow `src/contract.mjs` and `teams/standard.json`. For first-time setup and commit steps, see the [README](../README.en.md).
 
 ## Build and install
@@ -130,7 +132,7 @@ Before starting, verify `factory bots --native` and `factory group --dry-run` at
 2. A native group message activates the role with a pointer to a local temporary assignment file. Parallel tickets may share the same role session, so verify ticket, round, role, permission, and assigned worktree each time. If the file is missing, stop and report. Execute only in that worktree; actual permissions are enforced by Orca, and this is only for trusted projects.
 3. Roles reply directly in the group with their final answer, without @-mentioning other members and without copying knowledge base text, temporary assignments, or sensitive material. The `review` reply is only evidence and does not decide flow; the factory reads the receipt of this group message.
 
-If scheduling fails, times out, or the receipt is unclear, first compare `.factory/state/runs/<id>/<attempt>/room.jsonl`, Orca native automation records, and native group messages. Confirm the old schedule will not run again, the bot is stopped, and the worktree state has been checked before deciding whether to retry, to avoid duplicate dispatch.
+If scheduling fails, times out, or the receipt is unclear, first compare `<state>/runs/<id>/<attempt>/room.jsonl`, Orca native automation records, and native group messages. Confirm the old schedule will not run again, the bot is stopped, and the worktree state has been checked before deciding whether to retry, to avoid duplicate dispatch.
 
 ## Configuration and permissions
 
@@ -180,7 +182,7 @@ The top-level `merge` object in `.factory/config.json` determines which candidat
 Tickets awaiting review do not occupy a development concurrency slot. Handle them from the project root as follows.
 
 1. Run `factory status` and find the ticket in the JSON whose `id` matches and whose `state` is `needs-human`. Record `attempt`, `base`, the full `head`, and `merge.reasons`. Use the ticket's candidate `head`, not the HEAD of the currently checked-out branch.
-2. Substitute the actual commits into `git diff <base> <head>` and personally verify scope and risk. Open `.factory/state/runs/<id>/<attempt>/policy.json`, read `<round>-check.json` and `<round>-review.json` in the same directory according to its `round`, and verify acceptance criteria, check results, and review concerns item by item. The CLI does not judge content correctness for you.
+2. Substitute the actual commits into `git diff <base> <head>` and personally verify scope and risk. Open `<state>/runs/<id>/<attempt>/policy.json`, read `<round>-check.json` and `<round>-review.json` in the same directory according to its `round`, and verify acceptance criteria, check results, and review concerns item by item. The CLI does not judge content correctness for you.
 3. In an interactive local terminal, choose `factory approve` or `factory reject` from the list above, specifying `--head` (full 40- or 64-character lowercase commit ID) and `--reason` (non-empty single-line reason, at most 2000 characters). Type back the action, ticket ID, and first 12 characters of the commit verbatim at the prompt, e.g. `approve T-1 0123456789ab`. Any other input cancels. Both stdin and stderr must be connected to a TTY. The web board is read-only; the `--approve` fingerprint used by Orca installation is unrelated to tickets.
 4. On approval, the engine verifies the attempt, candidate branch, check and review record digests, and configuration. On success the ticket enters `merge-queued` and is integrated serially by `factory run` or the resident process. On rejection it enters `rejected`. Each human decision is archived in `human.json` for that attempt, containing the local username, action, commit, reason, and time; never put secrets in the reason.
 
@@ -214,7 +216,7 @@ Choose a model that supports `noul`. Each provider has its own response format.
 - [Decisions API](https://decisions-api.dev/docs) requires a numeric `code` of `0`. The factory reads the model from `data.result.model` and the probability from `data.result.answers.escalate.noul`. See the [quickstart](https://decisions-api.dev/docs/quickstart?model=typesafe%2Fjev-1.13).
 - [System One](https://docs.system-one.dev/en/docs/api) returns `model` and `answers.escalate.noul` directly at the root.
 
-The read-only dashboard shows the advice. Each attempt stores a receipt in `.factory/state/runs/<id>/<attempt>/approval-advice.json`. The factory also reads legacy `system-one.json` receipts. It reuses a successful receipt when the candidate, policy digest, provider, and requested model match.
+The read-only dashboard shows the advice. Each attempt stores a receipt in `<state>/runs/<id>/<attempt>/approval-advice.json`. The factory also reads legacy `system-one.json` receipts. It reuses a successful receipt when the candidate, policy digest, provider, and requested model match.
 
 - **Success** — The receipt shows the requested model (`requestedModel`) and the model name returned by the service (`model`). If the names differ, `status` remains `ok`. The response does not confirm the requested version.
 - **Failure** — A missing key, timeout, service error, or invalid response sets `status` to `unavailable`. Human confirmation stays pending. You can retry manually.
@@ -350,12 +352,12 @@ A one-shot `factory run` handles currently executable tickets and exits. The exi
 | `pr-open` | The PR was created or reused and is waiting for GitHub review and merge. After merging, run `git pull --ff-only` locally and `factory pr sync <ID>`; dependents are not released while unmerged, and a PR closed without merging becomes `rejected` |
 | `rejected` | Terminal; not re-run automatically and cannot `retry`. For delivery still needed, create a new ticket with a new ID and check tasks depending on the old ticket |
 | `held` | Check protected paths, repair budget, candidate evidence, base changes, or integration conflicts; fix the cause before retrying |
-| `failed` | Check the runner, timeouts, or required material. Inspect stage evidence under `.factory/state/runs/<id>/<attempt>/` |
+| `failed` | Check the runner, timeouts, or required material. Inspect stage evidence under `<state>/runs/<id>/<attempt>/` |
 | `running` left after a crash | On coordinator restart, check recorded integration commits. If already merged, mark `merged`; otherwise mark `failed`. Nothing is replayed automatically |
 
 `NO_CHANGES` puts a ticket into `held`. If the implementation is empty, check the assigned directory, target files, and ignore rules. If a repair is empty or reverts all delivery, check the previous candidate and check feedback. The engine keeps the scene and existing candidates and does not create an empty commit.
 
-The queue is stored in `.factory/state/queue/`. Confirm the old process has exited before starting another; do not manually delete locks or rewrite state. When `--watch` exits, development worktrees awaiting review or already queued may remain. A restart recovers the queue but does not automatically take over or clean up old worktrees. Compare the attempt's `workspaces.jsonl` with `git worktree list` or the Orca worktree list; after confirming candidates are handled, no process uses the worktree, and the scene need not be kept, have the original provider clean it up.
+SQLite stores the queue. Legacy projects use `.factory/state/queue/` until migration. Confirm the old process has exited before starting another; do not manually delete locks or rewrite state. When `--watch` exits, development worktrees awaiting review or already queued may remain. A restart recovers the queue but does not automatically take over or clean up old worktrees. Compare the attempt's `workspaces.jsonl` with `git worktree list` or the Orca worktree list; after confirming candidates are handled, no process uses the worktree, and the scene need not be kept, have the original provider clean it up.
 
 `factory retry GW-1` applies only to `held` or `failed`. It starts a new attempt and re-develops in a new branch and worktree; old approvals cannot be reused.
 

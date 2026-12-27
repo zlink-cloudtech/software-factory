@@ -115,7 +115,7 @@ export function createInvoker(root, config, team, contextFn = () => '') {
     const prompt = makePrompt(team.name, instruction.trim(), config, root, task, permission, contextFn(task.ticket,task))
     const native = runner === 'dsh' || runner === 'codex'
     const text = runner === 'orca'
-      ? await (await import('./orca.mjs')).roomTask({config, team, task, prompt, permission, timeout})
+      ? await (await import('./orca.mjs')).roomTask({root, config, team, task, prompt, permission, timeout})
       : await execute(argvFor(root, config, team, role, permission), prompt, task, permission, timeout, native ? 8 : 1)
     if (!text) throw new Error(`${role} 未返回结果`)
     return native ? nativeResult(runner, text) : { text }

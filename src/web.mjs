@@ -4,8 +4,11 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { approvalAdapters } from './adapters/approval/registry.mjs'
-import { planningRole } from './spec-schema.mjs'
-import { status } from './engine.mjs'
+import { planningEntry, planningRole, requirementType } from './spec-schema.mjs'
+import { ticketKind } from './productivity.mjs'
+import { storage, projects, readTickets, readEvents } from './storage.mjs'
+import { metricsForProjects } from './metrics.mjs'
+import { roomActivity, summarizeActivity } from './activity.mjs'
 import { ROLES, TICKET_STATES as states } from './contract.mjs'
 
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
@@ -15,7 +18,8 @@ const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0
 const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
   ? new Date(value).toISOString() : null
 const label = s => typeof s === 'string' ? s
-  .replace(/(?:bearer\s+|(?:password|token|api[-_]?key|secret)\s*[:=]\s*)\S+|(?:sk[-_]|ghp_)\S{12,}/gi, '[redacted]')
+  .replace(/(?:bearer\s+|(?:password|token|api[-_]?key|secret)\s*[:=]\s*)\S+|\b(?:sk[-_]|ghp_|github_pat_)\S{12,}|SF_[a-f0-9]{32}/gi, '[redacted]')
+  .replace(/(?:https?:\/\/|(?:[A-Za-z]:|~)?[\\/])\S[^\r\n]*/gi, '[redacted]')
   .slice(0, 180) : ''
 
 // Refuse links at every level. Never accept a path from the HTTP client.
@@ -94,11 +98,21 @@ function adviceSummary(directory, item, head) {
   return null
 }
 
-function summarize(root, item) {
+function* eventHistory(store, directory, id, attempt) {
+  if (store.provider === 'sqlite') {
+    for (const event of readEvents(store, id)) if (event.attempt === attempt) yield event
+    return
+  }
+  for (const line of evidence(directory, 'events.jsonl').split('\n')) {
+    try { yield JSON.parse(line) } catch { /* An append may still be in flight. */ }
+  }
+}
+
+function summarize(store, item) {
   const { id, state } = item
-  if (!states.includes(state)) throw new Error('Invalid state')
+  if (!states.includes(state) || label(id) !== id) throw new Error('Invalid record')
   const attempt = count(item.attempt)
-  const directory = join(root, '.factory/state/runs', id, String(attempt))
+  const directory = join(store.dir, 'runs', id, String(attempt))
   const merge = mergeSummary(item)
   const events = []
   let round = 0
@@ -106,19 +120,16 @@ function summarize(root, item) {
   let approval = null
   if (attempt && state !== 'queued') {
     const progress = roomProgress(directory, id, attempt, item.entry)
-    for (const line of evidence(directory, 'events.jsonl').split('\n')) {
-      try {
-        const e = JSON.parse(line)
-        const at = date(e.at)
-        if (!at || !stages.has(e.stage)) continue
-        const explicitRound = Number.isSafeInteger(e.round) && e.round >= 0
-        // Planning turns have their own numbering, independent of code repairs.
-        if (explicitRound && !planningRole(e.stage,item.entry)) round = e.round
-        const event = { stage: e.stage, at, round: explicitRound ? e.round : round }
-        const room = explicitRound && progress.get(e.stage + ':' + e.round)
-        if (room) event.room = room
-        events.push(event)
-      } catch { /* An append may still be in flight. */ }
+    for (const e of eventHistory(store, directory, id, attempt)) {
+      const at = date(e?.at)
+      if (!at || !stages.has(e.stage)) continue
+      const explicitRound = Number.isSafeInteger(e.round) && e.round >= 0
+      // Planning turns have their own numbering, independent of code repairs.
+      if (explicitRound && !planningRole(e.stage,item.entry)) round = e.round
+      const event = { stage: e.stage, at, round: explicitRound ? e.round : round }
+      const room = explicitRound && progress.get(e.stage + ':' + e.round)
+      if (room) event.room = room
+      events.push(event)
     }
     const lastReview = events.findLast(e => e.stage === 'review')
     if (lastReview) review = verdict(directory, 'review', lastReview.round, ['PASS', 'FAIL'])
@@ -138,7 +149,7 @@ function summarize(root, item) {
       ? item.autoMerge : null,
     stage: stages.has(item.stage) ? item.stage : events.at(-1)?.stage ?? state,
     dependsOn: item.dependsOn.filter(id =>
-      typeof id === 'string' && /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)),
+      typeof id === 'string' && label(id) === id && /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)),
     updatedAt: date(item.updatedAt) ?? date(item.createdAt)
   }
 }
@@ -157,19 +168,23 @@ function knowledgeSummary(root, source) {
   return { kind, entry: label(basename(entry)), required: !!source.required, available }
 }
 
-function readQueue(root) {
-  // status() creates an absent queue, so skip it until the first enqueue.
-  const queue = join(root, '.factory/state/queue')
-  if (!lstatSync(queue, { throwIfNoEntry: false })) return []
-  if (realpathSync(queue) !== queue) throw new Error('Linked queue')
-  for (const file of readdirSync(queue)) {
-    if (file.endsWith('.json') && !regular(join(queue, file), 8 * 1024 * 1024)) throw new Error('Invalid record')
+function readQueue(store) {
+  if (store.provider === 'files') {
+    const queue = join(store.dir, 'queue')
+    if (!lstatSync(queue, { throwIfNoEntry: false })) return []
+    if (realpathSync(queue) !== queue) throw new Error('Linked queue')
+    for (const file of readdirSync(queue)) {
+      if (file.endsWith('.json') && !regular(join(queue, file), 8 * 1024 * 1024)) throw new Error('Invalid record')
+    }
   }
-  return status(root).map(item => summarize(root, item))
+  return readTickets(store).map(item => {
+    const kind = ticketKind(item.kind)
+    const entry = planningEntry(requirementType(item.type, kind), item.entry)
+    return summarize(store, { ...item, kind, entry })
+  })
 }
 
-function board(root, config) {
-  const tickets = readQueue(root)
+function statistics(tickets) {
   const stats = {
     total: tickets.length, ...Object.fromEntries(states.map(state => [state, 0])),
     reviews: 0, repairs: 0, firstPass: 0, approvalHolds: 0
@@ -182,17 +197,54 @@ function board(root, config) {
     if (item.state === 'merged' && repairs === 0) stats.firstPass++
     if (item.approval === 'HOLD') stats.approvalHolds++
   }
+  return stats
+}
+
+function configuration(root, config) {
   return {
     team: label(config.orcaTeam?.name ?? config.team ?? 'standard'), baseBranch: label(config.baseBranch), runner: label(config.runner ?? 'codex'),
     concurrency: count(config.concurrency ?? 2), maxRepairs: count(config.maxRepairs ?? 1),
     knowledge: (config.knowledge ?? []).map(source => knowledgeSummary(root, source)),
     deliveryMode: config.delivery?.mode === 'pull-request' ? 'pull-request' : 'local',
-    mergeMode: ['auto','manual'].includes(config.merge?.mode) ? config.merge.mode : 'risk-based',
-    updatedAt: new Date().toISOString(), stats, tickets
+    mergeMode: ['auto','manual'].includes(config.merge?.mode) ? config.merge.mode : 'risk-based'
   }
 }
 
-export async function serve(root, config, { port = 4317 } = {}) {
+// A selector is matched exclusively against the registry, never used as a path.
+// Extend colliding prefixes together so even identically named projects differ.
+function board(root, config, all, selected) {
+  const stores = all ? projects(root) : [storage(root)].filter(s => s.provider === 'files' || s.id)
+  let width = 8
+  while (all && new Set(stores.map(s => s.id.slice(0, width))).size < stores.length) {
+    if (++width > 32) throw Error('Duplicate project')
+  }
+  const catalog = stores.map(s => ({
+    id: s.id?.slice(0, width) ?? '',
+    name: /[\\/\p{Cc}\p{Cf}]/u.test(s.name) ? '未命名项目' : label(s.name)
+  }))
+  const sources = []
+  const room = []
+  for (const [index, store] of stores.entries()) {
+    const projectId = catalog[index].id
+    if (selected && selected !== projectId) continue
+    const tickets = readQueue(store)
+    if (all) for (const item of tickets) item.projectId = projectId
+    sources.push({ store, tickets })
+    for (const row of roomActivity(store)) room.push(all ? { ...row, projectId } : row)
+  }
+  if (selected && !sources.length) return null
+  const tickets = sources.flatMap(source => source.tickets)
+  const now = Date.now()
+  return {
+    ...(all ? { projects: catalog, projectId: selected, knowledge: [] } : configuration(root, config)),
+    updatedAt: new Date(now).toISOString(), stats: statistics(tickets), tickets,
+    metrics: metricsForProjects(sources, { now }),
+    roomActivity: room.sort((a, b) => b.at.localeCompare(a.at)),
+    roomStats: summarizeActivity(room, { now })
+  }
+}
+
+export async function serve(root, config, { port = 4317, all = false } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid board port')
   root = realpathSync(root)
   const server = createServer((req, res) => {
@@ -218,7 +270,13 @@ export async function serve(root, config, { port = 4317 } = {}) {
     const route = req.url.split('?')[0]
     try {
       if (route === '/' && regular(page)) return send(200, readFileSync(page), 'text/html')
-      if (route === '/api/board') return send(200, JSON.stringify(board(root, config)), 'application/json')
+      if (route === '/api/board') {
+        const query = new URLSearchParams(req.url.slice(route.length))
+        const selected = query.get('project') || ''
+        if (query.getAll('project').length > 1 || (!all && selected)) return send(404, 'Not found')
+        const data = board(root, config, all, selected)
+        return data ? send(200, JSON.stringify(data), 'application/json') : send(404, 'Not found')
+      }
       return send(404, 'Not found')
     } catch { return send(503, 'Board unavailable') }
   })

@@ -10,7 +10,7 @@
 
 ## 首次接入
 
-准备 Node.js 22 及以上版本和 Git。按运行器另需已登录并能在终端运行的 Codex、DSH 或 Orca。核心 CLI `factory` 只在工厂源码和 `npm pack` 生成的发行包里；`dist/<平台>` 是原生插件产物，不含 `src/` 与 `bin/`，不能自举运行，所有平台都调用 PATH 中的共享 `factory` CLI。
+准备 Node.js 22.13 及以上版本和 Git。按运行器另需已登录并能在终端运行的 Codex、DSH 或 Orca。核心 CLI `factory` 只在工厂源码和 `npm pack` 生成的发行包里；`dist/<平台>` 是原生插件产物，不含 `src/` 与 `bin/`，不能自举运行，所有平台都调用 PATH 中的共享 `factory` CLI。
 
 从 npm 安装命令：
 

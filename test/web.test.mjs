@@ -7,18 +7,37 @@ import { fileURLToPath } from 'node:url'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { get } from 'node:http'
-import { enqueue } from '../src/engine.mjs'
+import { enqueue as add } from '../src/engine.mjs'
 import { serve } from '../src/web.mjs'
+import { saveTicket, storage } from '../src/storage.mjs'
+import { importActivity } from '../src/activity.mjs'
 
 const cli = fileURLToPath(new URL('../bin/factory.mjs', import.meta.url))
 function workspace(t) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'factory-web-')))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'factory-web-')))
+  const root = join(home, 'project')
+  const original = { HOME: process.env.HOME, FACTORY_HOME: process.env.FACTORY_HOME }
+  process.env.HOME = home
+  process.env.FACTORY_HOME = join(home, 'factory')
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(home, { recursive: true, force: true })
+  })
+  mkdirSync(root)
   return root
 }
 
-async function start(t, root, config = {}) {
-  const server = await serve(root, config, { port: 0 })
+// Hand-edited queue records exercise the legacy file backend.
+function enqueue(root, ticket) {
+  mkdirSync(join(root, '.factory/state'), { recursive: true })
+  return add(root, ticket)
+}
+
+async function start(t, root, config = {}, all = false) {
+  const server = await serve(root, config, { port: 0, all })
   t.after(() => server.close())
   const { address, port } = server.address()
   assert.equal(address, '127.0.0.1')
@@ -159,19 +178,25 @@ test('factory web CLI reports the assigned loopback URL and serves the local pag
   assert.equal(command('web', '--port', '65536').status, 2)
   assert.equal(command('web', '--host', '0.0.0.0').status, 2)
   assert.equal(command('init').status, 0)
-  const child = spawn(process.execPath, [cli, 'web', '--port', '0'], { cwd })
-  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL') })
-  const [output] = await once(child.stdout, 'data')
-  const url = output.toString().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
-  assert.ok(url)
-  assert.equal((await fetch(url + 'api/board')).status, 200)
-  const page = await fetch(url)
-  assert.equal(page.status, 200)
-  assert.match(page.headers.get('content-type'), /text\/html/)
-  assert.match(await page.text(), /api\/board/)
-  const exit = once(child, 'exit')
-  child.kill('SIGINT')
-  assert.equal((await exit)[0], 0)
+  const outside = join(process.env.HOME, 'outside')
+  mkdirSync(outside)
+  for (const all of [false, true]) {
+    const args = all ? ['--all'] : []
+    const child = spawn(process.execPath, [cli, 'web', '--port', '0', ...args], { cwd: all ? outside : cwd })
+    t.after(() => { if (child.exitCode === null) child.kill('SIGKILL') })
+    const [output] = await Promise.race([once(child.stdout, 'data'), once(child, 'exit')])
+    const url = output?.toString().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
+    assert.ok(url)
+    const board = await (await fetch(url + 'api/board')).json()
+    assert.equal(Array.isArray(board.projects), all)
+    const page = await fetch(url)
+    assert.equal(page.status, 200)
+    assert.match(page.headers.get('content-type'), /text\/html/)
+    assert.match(await page.text(), /api\/board/)
+    const exit = once(child, 'exit')
+    child.kill('SIGINT')
+    assert.equal((await exit)[0], 0)
+  }
 })
 
 test('board exposes the four ticket kinds and defaults missing kind to software', async t => {
@@ -435,4 +460,98 @@ test('waiting tickets point to the terminal before merge and keep all clarificat
   const detail = html.slice(html.indexOf('function detail(t)'), html.indexOf('if(t.merge)'))
   assert.ok(detail.includes('factory spec answer '))
   assert.match(detail,/t\.state==='needs-clarification'[\s\S]*'factory spec show '\+t\.id/)
+})
+
+test('all-project board isolates duplicate ids, includes detached projects and aggregates both windows', async t => {
+  const root = workspace(t)
+  const url = await start(t, root, { team: 'SECRET' }, true)
+  const api = url + '/api/board'
+  enqueue(root, { id: 'LEGACY', title: 'SECRET' })
+  const empty = await (await fetch(api)).json()
+  assert.deepEqual(empty.projects, [])
+  assert.equal(empty.stats.total, 0)
+  assert.equal(existsSync(process.env.FACTORY_HOME), false)
+
+  const ago = hours => new Date(Date.now() - hours * 3600000).toISOString()
+  const records = []
+  for (const [index, name] of ['alpha', 'beta'].entries()) {
+    const path = join(root, name, 'demo')
+    mkdirSync(path, { recursive: true })
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: path }).status, 0)
+    const ticket = add(path, { id: 'T-1', title: name + ' SF_' + 'a'.repeat(32) + ' ' + path + ' SECRET', body: 'SECRET' })
+    const store = storage(path)
+    assert.equal(store.provider, 'sqlite')
+    records.push({ store, path })
+    const event = { stage: 'repair', at: ago(2), text: 'SECRET' }
+    saveTicket(store, { ...ticket, attempt: 1, state: 'failed' }, false, event)
+    saveTicket(store, { ...ticket, attempt: 2, state: index ? 'merged' : 'held' }, false,
+      { ...event, stage: 'review', round: 0 })
+    const run = join(store.dir, 'runs/T-1/1')
+    mkdirSync(run, { recursive: true })
+    const mirror = join(store.dir, 'runs/T-1/2')
+    mkdirSync(mirror)
+    writeFileSync(join(mirror, 'events.jsonl'), JSON.stringify(event))
+    const metric = { stage: 'build', ok: index === 0, durationMs: index ? 999 : 10,
+      at: ago(1), usage: { inputTokens: index, raw: 'SECRET' } }
+    const rows = index ? [metric] : [...Array(19).fill(metric), { ...metric, at: ago(55) }]
+    writeFileSync(join(run, 'metrics.jsonl'), rows.map(row => JSON.stringify(row)).join('\n'))
+    const receipt = { ticket: 'ROOM-1', role: 'review', attempt: 1, round: 0,
+      state: index ? 'answered' : 'posted', at: ago(index ? 1 : 55),
+      token: 'SF_' + 'a'.repeat(32), sessionId: 'SECRET', text: 'SECRET' }
+    writeFileSync(join(run, 'room.jsonl'), JSON.stringify(receipt))
+    importActivity(store, run)
+  }
+  const [a,b] = records
+  rmSync(b.path, { recursive: true, force: true })
+  const response = await fetch(api)
+  const raw = await response.text()
+  assert.equal(response.status, 200, raw)
+  assert.doesNotMatch(raw, /SECRET|SF_aaaa|sessionId|activity.jsonl|\.factory/)
+  for (const value of [root, process.env.HOME, a.store.id, b.store.id]) assert.ok(!raw.includes(value))
+  const { projects, tickets, stats, metrics, roomActivity, roomStats } = JSON.parse(raw)
+  assert.equal(projects.length, 2)
+  assert.ok(projects.every(p => p.name === 'demo' && p.id.length >= 8 && p.id.length < a.store.id.length))
+  assert.equal(new Set(projects.map(p => p.id)).size, 2)
+  assert.deepEqual(tickets.map(t => t.id), ['T-1','T-1'])
+  assert.equal(new Set(tickets.map(t => t.projectId)).size, 2)
+  assert.equal(stats.total, 2)
+  assert.equal(stats.merged, 1)
+  assert.equal(stats.held, 1)
+  assert.equal(stats.reviews, 2)
+  assert.equal(stats.repairs, 0)
+  assert.equal(stats.firstPass, 1)
+  assert.equal(metrics.current.stages.build.samples, 20)
+  assert.equal(metrics.current.stages.build.p95Ms, 10)
+  assert.equal(metrics.current.stages.build.failures, 1)
+  assert.equal(metrics.previous.stages.build.samples, 1)
+  assert.equal(metrics.previous.to, roomStats.current.from)
+  assert.deepEqual(roomActivity.map(r => r.state), ['answered', 'unknown'])
+  assert.equal(roomStats.current.answered, 1)
+  assert.equal(roomStats.previous.unknown, 1)
+
+  const id = tickets.find(t => t.state === 'merged').projectId
+  const filtered = await (await fetch(api + '?project=' + id)).json()
+  assert.equal(filtered.stats.total, 1)
+  assert.deepEqual(filtered.projects, projects)
+  assert.ok(filtered.tickets[0].title.startsWith('beta'))
+  assert.equal(filtered.metrics.current.stages.build.p95Ms, 999)
+  assert.deepEqual(filtered.metrics.previous.stages, {})
+  assert.equal(filtered.roomActivity.length, 1)
+  assert.equal(filtered.roomActivity[0].projectId, id)
+  assert.equal(existsSync(b.path), false)
+  for (const bad of ['..%2Falpha', a.store.id, id + '&project=' + id]) {
+    assert.equal((await fetch(api + '?project=' + bad)).status, 404)
+  }
+  const single = await start(t, a.path)
+  assert.equal((await fetch(single + '/api/board?project=' + id)).status, 404)
+  const local = await (await fetch(single + '/api/board')).json()
+  assert.equal(local.projects, undefined)
+  assert.equal(local.stats.total, 1)
+  assert.equal(local.metrics.current.stages.build.samples, 19)
+  assert.equal(local.roomStats.previous.unknown, 1)
+  const page = await (await fetch(url)).text()
+  assert.match(page, /选择项目/)
+  assert.match(page, /原生群派单/)
+  assert.match(page, /近 48 小时与上 48 小时/)
+  assert.doesNotThrow(() => new Function(page.split('<script>')[1].split('</script>')[0]))
 })

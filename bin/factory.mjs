@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 软件工厂 CLI：process.cwd() 为目标项目根目录，source 为本可执行文件所在项目目录。
 import { constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep, isAbsolute } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -67,7 +67,7 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
                                                         默认 software。skill 交付 <name>/SKILL.md，readme 交付 README.md
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
-  factory web [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
+  factory [--state-dir <绝对路径>] storage status|migrate|backup\n  factory storage migrate [--include-worktrees]       核验后合并旧工作树状态\n  factory storage import-room <目录>                  导入历史派单摘要\n  factory web [--all] [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
   factory advise <id>                                   估计待审候选需额外专家复核的概率，仅提供建议，不改变工单状态
                                                         requestedModel 为请求模型，model 为服务返回的模型标识
   factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
@@ -77,8 +77,8 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory retry <id>                                    重试 failed/held 工单
   factory bots                                          只读离线检查本机 Orca 机器人的身份与技能是否与安装记录一致
   factory run [--watch]                                 执行工单队列；存在 held/failed/needs-human 时退出码非零
-  factory metrics [--hours 48]                          比较相邻两个窗口的阶段用量、耗时与失败次数
-  factory retro [--write]                               生成复盘；--write 写入文件
+  factory metrics [--all] [--hours 48 | --days 30]                          比较相邻两个窗口的阶段用量、耗时与失败次数
+  factory retro [--write | --all]                               生成复盘；--write 写入文件
   factory help | -h | --help                            显示本帮助
 
 默认使用 standard。团队定义位于 ${join(source, 'teams')}。
@@ -561,10 +561,10 @@ const commands = {
   },
 
   async web(args) {
-    const { values } = parse(args, { port: { type: 'string', default: '4317' } }, { max: 0 })
+    const { values } = parse(args, { all:{type:'boolean'}, port: { type: 'string', default: '4317' } }, { max: 0 })
     if (!/^\d+$/.test(values.port) || Number(values.port) > 65535) fail('端口必须为 0 到 65535 之间的整数')
     const { serve } = await load('web.mjs')
-    const server = await serve(root, loadConfig(), { port: Number(values.port) })
+    const server = await serve(root, values.all ? {} : loadConfig(), { port: Number(values.port), all:values.all })
     onInterrupt = () => server.close()
     print(`只读看板 http://127.0.0.1:${server.address().port}/  按 Ctrl+C 关闭`)
   },
@@ -668,18 +668,49 @@ const commands = {
     if (!report.ok) process.exitCode = 1
   },
 
+  async storage(args) {
+    const {values,positionals:[action,input]} = parse(args,{'include-worktrees':{type:'boolean'}},{min:1,max:2})
+    if (values['include-worktrees'] && action !== 'migrate') fail('--include-worktrees 仅用于迁移')
+    if (!['status','backup','migrate','import-room'].includes(action) || (action === 'import-room') !== !!input)
+      fail('用法 factory storage status|migrate|backup 或 factory storage import-room <目录>')
+    const {administer} = await load('storage-admin.mjs')
+    print(administer(root,action,input,values['include-worktrees']))
+  },
+
   async metrics(args) {
-    const {values} = parse(args,{hours:{type:'string',default:'48'}},{max:0})
-    if (!/^[1-9]\d{0,3}$/.test(values.hours)) fail('--hours 需要 1 至 9999 的整数')
-    const {metrics} = await load('metrics.mjs')
-    const {status} = await load('engine.mjs')
-    const tickets = existsSync(join(root,'.factory/state/queue')) ? status(root) : []
-    print(metrics(root,tickets,{hours:Number(values.hours)}))
+    const {values} = parse(args,{hours:{type:'string'},days:{type:'string'},all:{type:'boolean'}},{max:0})
+    if (values.hours !== undefined && values.days !== undefined) fail('--hours 和 --days 不能同时指定')
+    const units = values.days !== undefined ? 'days' : 'hours'
+    const amount = values[units] ?? '48'
+    if (!/^[1-9]\d{0,3}$/.test(amount)) fail('--'+units+' 需要 1 至 9999 的整数')
+    const options = {hours:Number(amount)*(units === 'days' ? 24 : 1),now:Date.now()}
+    const {metricsForProjects} = await load('metrics.mjs')
+    const {roomActivity,summarizeActivity} = await load('activity.mjs')
+    const {storage,projects,readTickets} = await load('storage.mjs')
+    const stores = values.all ? projects(root) : [storage(root)].filter(s=>s.id || s.provider === 'files')
+    const data = stores.map(store=>({store,tickets:readTickets(store)}))
+    print({...metricsForProjects(data,options),projects:data.length,
+      roomStats:summarizeActivity(stores.flatMap(roomActivity),options)})
   },
 
   async retro(args) {
-    const { values } = parse(args, { write: { type: 'boolean', default: false } }, { max: 0 })
-    const [{ status }, { retro }] = await Promise.all([load('engine.mjs'), load('retro.mjs')])
+    const { values } = parse(args, { all:{type:'boolean'}, write: { type: 'boolean', default: false } }, { max: 0 })
+    const {retro,retroProject} = await load('retro.mjs')
+    if (values.all) {
+      if (values.write) fail('跨项目复盘不允许写入当前仓库')
+      const {projects,readTickets} = await load('storage.mjs')
+      const {activityStats} = await load('activity.mjs')
+      const stores = projects(root)
+      print('# 跨项目复盘 · '+stores.length+' 个项目')
+      for (const store of stores) {
+        const room = activityStats(store).current
+        print('\n## '+store.name.replace(/[^\p{Letter}\p{Number}_.-]/gu,'_')+' · '+store.id.slice(0,8))
+        print('近 48 小时群派单 '+room.samples+'，已答复 '+room.answered+'，失败 '+room.failures+'，未知 '+room.unknown)
+        print(retroProject(store,readTickets(store)))
+      }
+      return
+    }
+    const {status} = await load('engine.mjs')
     print(retro(root, status(root), { write: values.write }))
   },
 }
@@ -688,6 +719,16 @@ let onInterrupt = signal => { console.error('\n已中断。'); process.exit(sign
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => onInterrupt(signal))
 
 async function main(argv) {
+  const end = argv.indexOf('--')
+  const flags = argv.slice(0,end < 0 ? argv.length : end)
+  const index = flags.findIndex(arg=>arg === '--state-dir' || arg.startsWith('--state-dir='))
+  if (index >= 0) {
+    const separate = flags[index] === '--state-dir'
+    const value = separate ? flags[index+1] : flags[index].slice('--state-dir='.length)
+    if (!value || !isAbsolute(value)) fail('--state-dir 需要绝对路径')
+    process.env.FACTORY_HOME = value
+    argv.splice(index,separate ? 2 : 1)
+  }
   const [cmd, ...rest] = argv
   if (!cmd || ['help', '-h', '--help'].includes(cmd)) { console.log(HELP); return }
   if (!Object.hasOwn(commands, cmd)) fail(`未知命令：${cmd}`)

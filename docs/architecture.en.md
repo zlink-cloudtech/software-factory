@@ -1,5 +1,7 @@
 # Software Factory Architecture (Extender Guide)
 
+Run `factory storage status` to find the `dir` represented by `<state>` below. See [storage and migration](storage.en.md).
+
 A current-state description for platform extenders. There is a single workflow engine; platforms only decide how native plugins render, who creates worktrees and how roles are invoked. All platform plugins share the core CLI `factory` on PATH.
 
 ```mermaid
@@ -73,7 +75,7 @@ The core CLI exists only in the factory source and the package produced by `npm 
 
 ## Evidence
 
-Evidence for each attempt is written to `.factory/state/runs/<id>/<attempt>/` as execution progresses.
+Evidence for each attempt is written to `<state>/runs/<id>/<attempt>/` as execution progresses.
 
 - `events.jsonl` records stages; `workspaces.jsonl` records worktrees; check `error.json` on exceptions.
 - `<round>-<role>.json` saves the role's raw output and commit. `<round>-check.json` and `<round>-integration-check.json` save check commands, commits, results and truncated output.

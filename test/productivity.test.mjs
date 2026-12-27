@@ -1,3 +1,4 @@
+import './isolated-home.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -11,7 +12,7 @@ import { deliveryPrompt, inspectDelivery } from '../src/productivity.mjs'
 
 const cli = fileURLToPath(new URL('../bin/factory.mjs', import.meta.url))
 const config = {issues:{provider:'none'},baseBranch:'main',check:[process.execPath,'-e','console.log("project checks")']}
-function project(t) {
+function project(t,{legacy=false}={}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'factory-kind-')))
   t.after(() => rmSync(root, {recursive:true,force:true}))
   const git = (...args) => execFileSync('git',args,{cwd:root,stdio:'pipe'})
@@ -20,6 +21,7 @@ function project(t) {
   git('config','user.email','test@example.invalid')
   git('config','commit.gpgsign','false')
   git('config','core.hooksPath','/dev/null')
+  if (legacy) mkdirSync(join(root,'.factory/state'),{recursive:true})
   writeFileSync(join(root,'.gitignore'),'.factory/state/\n')
   git('add','.')
   git('commit','-m','seed')
@@ -27,7 +29,7 @@ function project(t) {
 }
 
 test('add preserves JSON, validates kind and supports old queues, dependencies and retry', t => {
-  const cwd = project(t)
+  const cwd = project(t,{legacy:true})
   const add = (...args) => spawnSync(process.execPath,[cli,'add',...args],{cwd,encoding:'utf8'})
   assert.equal(JSON.parse(add('base','title','body').stdout).kind,'software')
   const next = add('api','title','body','--after','base','--kind','mcp')
@@ -117,7 +119,7 @@ test('MCP registration and assertions ignore comments and quoted examples', () =
 })
 
 test('failed evidence triggers repair before review, and is rechecked on the merged tree', async t => {
-  const root = project(t)
+  const root = project(t,{legacy:true})
   enqueue(root,{id:'demo',title:'Produce a skill',kind:'skill'})
   const roles = []
   const [result] = await run(root,config,async task => {

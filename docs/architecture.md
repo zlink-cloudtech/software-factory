@@ -1,5 +1,7 @@
 # 软件工厂架构（扩展者指南）
 
+运行 `factory storage status` 查看 `dir`，下文以 `<state>` 表示该目录。详见[存储与迁移](storage.md)。
+
 给平台扩展者看的现状说明。流程只有一个引擎，平台只决定原生插件如何渲染、工作树由谁创建、岗位如何被调用。各平台插件共用 PATH 中的核心 CLI `factory`。
 
 ```mermaid
@@ -73,7 +75,7 @@ flowchart LR
 
 ## 证据
 
-每次尝试的证据写入 `.factory/state/runs/<id>/<attempt>/`，按执行进度生成。
+每次尝试的证据写入 `<state>/runs/<id>/<attempt>/`，按执行进度生成。
 
 - `events.jsonl` 记录阶段，`workspaces.jsonl` 记录工作树，异常时查看 `error.json`。
 - `<round>-<role>.json` 保存岗位原文和提交。`<round>-check.json` 与 `<round>-integration-check.json` 保存检查命令、提交、结果和截断输出。

@@ -3,14 +3,14 @@
   "version": "0.6.0",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "bin": {
     "factory": "./bin/factory.mjs"
   },
   "scripts": {
     "build": "node bin/factory.mjs build",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --import ./test/isolated-home.mjs --test test/*.test.mjs",
     "check": "npm run build && npm test",
     "lint": "node scripts/lint.mjs"
   },
