@@ -183,21 +183,40 @@ Tickets awaiting review do not occupy a development concurrency slot. Handle the
 
 The engine merges in an independent worktree on the latest base, then re-checks risk and protection rules, runs the integration check, and re-verifies the base and the basis for queueing. On success, the destination depends on `delivery.mode`: `local` fast-forwards the local branch only; `pull-request` does not fast-forward locally and instead enters `pr-ready`, see [Delivery methods](#delivery-methods).
 
-### System One approval advice
+### Approval advice
 
-Add the following top-level setting to `.factory/local.json` or the project configuration. Choose a model that supports `noul` from the [System One API catalog](https://docs.system-one.dev/en/docs/api).
+Advice estimates the probability (0 to 1) that a change needs expert review. It cannot approve or reject a ticket, change queue order, trigger a merge, or replace human confirmation.
+
+This repository uses the following configuration for manual requests. Set the top-level `approval` object in `.factory/config.json` or `.factory/local.json`. Without it, the factory makes no advice requests.
 
 ```json
 {
-  "approval": { "provider": "systemOne", "model": "jev", "auto": false }
+  "approval": { "provider": "decisionsApi", "model": "typesafe/jev-1.13", "auto": false }
 }
 ```
 
-This repository uses the example above and sends requests only when an operator asks for advice. Use a secret manager to set `SYSTEM_ONE_API_KEY` in the environment before launching the factory. Keep the key out of project files, shell history and bot prompts. Without this configuration, the factory makes no requests. An operator can run `factory advise T-1` for a ticket awaiting human confirmation. With `"auto": true`, the engine also requests advice once before the candidate enters `needs-human`. Requests may incur charges.
+Run `factory advise T-1` only for tickets in `needs-human`. With `"auto": true`, the engine also requests advice once before the candidate enters `needs-human`. **Requests may incur charges.**
 
-The factory sends only the model name, a fixed question, line and file counts, binary and risk flags, check success and the human review mode to `https://system-one.dev/v1/systemone`. Source code, paths, ticket content and review text stay local. The result is a probability from 0 to 1 that additional expert review is warranted. It cannot approve, reject, reorder tickets or trigger a merge.
+| Provider | Model | Key variable | Endpoint |
+| --- | --- | --- | --- |
+| `decisionsApi` | `typesafe/jev-1.13` | `DECISIONS_API_KEY` | `POST https://decisions-api.dev/v1/systemone` |
+| `systemOne` (legacy) | `jev` | `SYSTEM_ONE_API_KEY` | `POST https://system-one.dev/v1/systemone` |
 
-Each attempt stores a `system-one.json` receipt bound to the candidate and policy digest. The same candidate and model reuse a successful receipt. The read-only dashboard shows the advice. Missing credentials, timeouts and invalid responses produce `unavailable` and leave human review pending. An operator can retry. Bots never receive the model key from the factory.
+Before startup, use a secret manager to set the selected provider’s key. Keep it out of project files, shell history, and bot prompts. The factory never shares keys with bots, swaps keys between providers, or falls back to another provider.
+
+Only the model name, a fixed question, line and file counts, binary and risk flags, check success, and the human review mode leave the factory. Source code, paths, ticket content, and review text stay local.
+
+Choose a model that supports `noul`. Each provider has its own response format.
+
+- [Decisions API](https://decisions-api.dev/docs) requires a numeric `code` of `0`. The factory reads the model from `data.result.model` and the probability from `data.result.answers.escalate.noul`. See the [quickstart](https://decisions-api.dev/docs/quickstart?model=typesafe%2Fjev-1.13).
+- [System One](https://docs.system-one.dev/en/docs/api) returns `model` and `answers.escalate.noul` directly at the root.
+
+The read-only dashboard shows the advice. Each attempt stores a receipt in `.factory/state/runs/<id>/<attempt>/approval-advice.json`. The factory also reads legacy `system-one.json` receipts. It reuses a successful receipt when the candidate, policy digest, provider, and requested model match.
+
+- **Success** — The receipt shows the requested model (`requestedModel`) and the model name returned by the service (`model`). If the names differ, `status` remains `ok`. The response does not confirm the requested version.
+- **Failure** — A missing key, timeout, service error, or invalid response sets `status` to `unavailable`. Human confirmation stays pending. You can retry manually.
+
+For example, the acceptance test requested `typesafe/jev-1.13` and the service reported `typesafe/jev-1.13-20260917`. The version suffix may change on later calls.
 
 ### Delivery methods
 

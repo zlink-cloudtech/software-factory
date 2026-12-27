@@ -1,3 +1,4 @@
+import { withoutApprovalKeys } from '../approval.mjs'
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { botMap, orcaGroupName } from '../contract.mjs'
@@ -14,6 +15,7 @@ function snapshot(db, groupId, messages = 'NULL') {
   const query = "SELECT json_object('room',json(g.record),'messages'," + messages +
     ') FROM bot_groups g WHERE g.id=' + key
   const result = spawnSync(sqlite, ['-readonly', '-batch', '-init', '/dev/null', resolve(db)], {
+    env: withoutApprovalKeys(process.env),
     input:query, encoding:'utf8', timeout:3000, maxBuffer:4 * 1024 * 1024, stdio:['pipe','pipe','ignore']
   })
   if (result.status === 0) {

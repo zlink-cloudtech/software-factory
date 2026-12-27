@@ -1,3 +1,4 @@
+import { withoutApprovalKeys } from '../approval.mjs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
@@ -26,6 +27,7 @@ export function remaining({ deadline = Infinity, signal }) {
 // material, even on failure. Never retry a send with an uncertain receipt.
 function native(args, timeout) {
   const result = spawnSync('orca', args, {
+    env: withoutApprovalKeys(process.env),
     encoding: 'utf8', timeout: Math.min(timeout, 30_000), maxBuffer: 8 * 1024 * 1024, stdio: ['ignore','pipe','ignore']
   })
   if (result.status !== 0) return null

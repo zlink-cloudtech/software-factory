@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { approvalAdapters } from './adapters/approval/registry.mjs'
 import { status } from './engine.mjs'
 import { ROLES, TICKET_STATES as states } from './contract.mjs'
 
@@ -13,7 +14,7 @@ const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0
 const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
   ? new Date(value).toISOString() : null
 const label = s => typeof s === 'string' ? s
-  .replace(/(?:bearer\s+|(?:password|token|api[-_]?key|secret)\s*[:=]\s*)\S+|(?:sk-|ghp_)\S{12,}/gi, '[redacted]')
+  .replace(/(?:bearer\s+|(?:password|token|api[-_]?key|secret)\s*[:=]\s*)\S+|(?:sk[-_]|ghp_)\S{12,}/gi, '[redacted]')
   .slice(0, 180) : ''
 
 // Refuse links at every level. Never accept a path from the HTTP client.
@@ -75,13 +76,16 @@ function adviceSummary(directory, item, head) {
   const snapshot = item.merge?.snapshot
   if (!head || typeof snapshot !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot)) return null
   try {
-    const data = JSON.parse(evidence(directory, 'system-one.json'))
-    if (data.provider !== 'systemOne' || data.id !== item.id || data.attempt !== item.attempt ||
+    const legacy = !lstatSync(join(directory,'approval-advice.json'), {throwIfNoEntry:false})
+    const data = JSON.parse(evidence(directory, legacy ? 'system-one.json' : 'approval-advice.json'))
+    const provider = data.provider
+    if (typeof provider !== 'string' || !Object.hasOwn(approvalAdapters,provider) ||
+        (legacy && provider !== 'systemOne') || data.id !== item.id || data.attempt !== item.attempt ||
         data.head !== head || data.snapshot !== snapshot) return null
-    if (data.status === 'unavailable') return { status:'unavailable' }
+    if (data.status === 'unavailable') return { provider, status:'unavailable' }
     const p = data.probability
     if (data.status === 'ok' && Number.isFinite(p) && p >= 0 && p <= 1)
-      return { status:'ok', probability:p }
+      return { provider, status:'ok', probability:p }
   } catch { /* A missing or unreadable receipt gives no advice. */ }
   return null
 }
@@ -115,13 +119,16 @@ function summarize(root, item) {
     if (lastReview) review = verdict(directory, 'review', lastReview.round, ['PASS', 'FAIL'])
     if (events.some(e => e.stage === 'approve')) approval = verdict(directory, 'approve', round, ['MERGE', 'HOLD'])
   }
+  const advice = attempt && state !== 'queued' ? adviceSummary(directory, item, merge?.head) : null
   return {
     id, title: label(item.title), kind: item.kind, state, attempt, round, review, approval, events,
     // Never expose URLs or other remote metadata from a queue record.
     prNumber: ['pr-open', 'merged', 'rejected'].includes(state) && Number.isSafeInteger(item.pr?.number) && item.pr.number > 0
       ? item.pr.number : null,
     merge, needsHuman: item.needsHuman === true,
-    systemOne: attempt && state !== 'queued' ? adviceSummary(directory, item, merge?.head) : null,
+    approvalAdvice: advice,
+    // Preserve the old dashboard field for consumers of System One receipts.
+    systemOne: advice?.provider === 'systemOne' ? {status:advice.status,probability:advice.probability} : null,
     autoMerge: state === 'pr-open' && ['merged','waiting','blocked','unavailable'].includes(item.autoMerge)
       ? item.autoMerge : null,
     stage: stages.has(item.stage) ? item.stage : events.at(-1)?.stage ?? state,

@@ -20,9 +20,19 @@ flowchart LR
 ## 流程核心
 
 - `src/contract.mjs` 定义流程契约。`ROLES` 保留 `spec`、`build`、`review`、`repair`、`approve` 五个岗位，`WORKFLOW` 列出阶段和流向，`permissionFor` 约束岗位权限，`botMap` 提供包含协调员在内的[默认名称](operations.md#原生群派单)。
-- `src/system-one.mjs` 只发送固定风险指标，建议记录与审批凭证分开。`src/auto-merge.mjs` 对符合条件的 PR 核对 GitHub 规则集、检查结果和候选身份。只有同步合并结果才能释放依赖。
+- `src/auto-merge.mjs` 对符合条件的 PR 核对 GitHub 规则集、检查结果和候选身份。只有同步合并结果才能释放依赖。
 - `src/engine.mjs` 按 `concurrency` 并行处理依赖已全部合入的工单，负责提交、检查和串行集成。`src/merge-policy.mjs` 只根据项目策略、工单标记和实际差异计算是否需人工确认。任何模型回复都不参与判定。集成检查通过后的去向由 `delivery.mode` 决定：`local` 只快进本地分支，`pull-request` 进入 `pr-ready`，由操作员用 `factory pr open`/`factory pr sync` 经 GitHub PR 交付。
 - 团队定义 `teams/standard.json` 只有协调员和岗位提示词等文字，不写模型名、CLI 参数或平台路径。换团队只改这个文件，不碰引擎。
+
+## 审批建议提供商
+
+`src/approval.mjs` 统一管理审批建议策略，将建议回执与审批凭证分开。审批建议提供商与平台原生提供商相互独立。工厂读取密钥后将其从环境中移除，按白名单筛选并脱敏风险指标。每次 `POST` 使用 Bearer 认证，不跟随重定向，超时为 10 秒，响应大小上限为 64 KiB。`src/system-one.mjs` 保留旧接口。
+
+按以下步骤为[审批建议](operations.md#审批建议)接入新提供商。
+
+1. 在 `src/adapters/approval/` 新建适配器，固定接口地址 `endpoint`，用 `keyEnv` 指定专用密钥环境变量名。
+2. 实现 `build(model, state)` 构造请求体，用 `parse(json)` 校验该提供商的响应并返回 `{ model, probability }`。格式兼容时可复用 `noul.mjs`。
+3. 在 `src/adapters/approval/registry.mjs` 静态注册可信适配器。项目配置只能选择已注册的提供商，不能指定外部 URL 或加载脚本。
 
 ## 平台适配面
 

@@ -183,21 +183,40 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 
 引擎在最新基线的独立工作树合并，再核对风险和保护规则、执行集成检查、复核基线与入队依据。通过后按 `delivery.mode` 决定去向：`local` 只快进本地分支；`pull-request` 不直接快进本地分支，而是进入 `pr-ready`，见[交付方式](#交付方式)。
 
-### System One 审批建议
+### 审批建议
 
-在 `.factory/local.json` 或项目配置中添加顶层配置，模型名从 [System One 的 API 目录](https://docs.system-one.dev/en/docs/api) 选择，须支持 `noul`。
+审批建议给出变更需要专家复核的概率（0 到 1）。它不能批准或否决工单、改变排队顺序、触发合并或替代人工确认。
+
+本仓库按下例手动请求建议。顶层 `approval` 对象可在 `.factory/config.json` 或 `.factory/local.json` 中设置。未配置时，工厂不会请求建议。
 
 ```json
 {
-  "approval": { "provider": "systemOne", "model": "jev", "auto": false }
+  "approval": { "provider": "decisionsApi", "model": "typesafe/jev-1.13", "auto": false }
 }
 ```
 
-本仓库已按上例配置，只在操作员主动请求时调用模型。在启动工厂前，用密钥管理器将 `SYSTEM_ONE_API_KEY` 注入环境。不要将密钥写进项目、命令历史或机器人提示词。配置缺省时不会调用模型。操作员可对待人工确认的工单执行 `factory advise T-1`。设为 `"auto": true` 后，引擎还会在候选转入 `needs-human` 前请求一次建议。请求可能计费。
+操作员只能对处于 `needs-human` 的工单执行 `factory advise T-1`。设为 `"auto": true` 后，引擎还会在候选进入 `needs-human` 前请求一次建议。**请求可能计费。**
 
-工厂只向 `https://system-one.dev/v1/systemone` 发送模型名、固定问题、变更行数和文件数、二进制和风险标记、检查通过标记与人工确认方式。源码、路径、工单内容和评审原文均留在本地。返回值为需要额外专家复核的概率，范围从 0 到 1。它不能批准、否决、改变排队顺序或触发合并。
+| 提供商 | 模型 | 密钥环境变量 | 接口 |
+| --- | --- | --- | --- |
+| `decisionsApi` | `typesafe/jev-1.13` | `DECISIONS_API_KEY` | `POST https://decisions-api.dev/v1/systemone` |
+| `systemOne`（兼容旧配置） | `jev` | `SYSTEM_ONE_API_KEY` | `POST https://system-one.dev/v1/systemone` |
 
-本次尝试的 `system-one.json` 绑定具体候选和策略摘要。相同候选及模型复用成功记录。只读看板显示建议。缺失密钥、超时或响应无效时记录 `unavailable`，保留人工确认，可手动重试。工厂不会向机器人提供模型密钥。
+启动前用密钥管理器注入所选提供商的密钥。不要把密钥写入项目文件、命令历史或机器人提示词。工厂不会把密钥交给机器人，不混用密钥，也不回退到其他提供商。
+
+工厂只发送模型名、固定问题、变更行数和文件数、二进制与风险标记、检查是否通过及人工确认方式。源码、路径、工单内容与评审原文均留在本地。
+
+模型须支持 `noul`。各提供商的响应格式不同。
+
+- [Decisions API](https://decisions-api.dev/docs) 要求 `code` 为数值 `0`。工厂从 `data.result.model` 读取模型名，从 `data.result.answers.escalate.noul` 读取概率，详见[快速入门](https://decisions-api.dev/docs/quickstart?model=typesafe%2Fjev-1.13)。
+- [System One](https://docs.system-one.dev/en/docs/api) 直接在根对象返回 `model` 和 `answers.escalate.noul`。
+
+只读看板显示建议。每次尝试的回执写入 `.factory/state/runs/<id>/<attempt>/approval-advice.json`，仍可读取旧的 `system-one.json`。候选、策略摘要、提供商和请求模型均相同时，工厂复用成功回执。
+
+- **成功** — 回执分别显示请求模型（`requestedModel`）和服务实际返回的模型名（`model`）。两者不同时，`status` 仍为 `ok`，但不能据此确认服务使用了请求的版本。
+- **失败** — 缺少密钥、超时、服务报错或响应无效时，`status` 为 `unavailable`。工单仍待人工确认，可手动重试。
+
+例如，本次验收请求 `typesafe/jev-1.13`，服务返回 `typesafe/jev-1.13-20260917`。版本后缀以每次响应为准。
 
 ### 交付方式
 

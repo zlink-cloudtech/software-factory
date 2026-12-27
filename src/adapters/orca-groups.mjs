@@ -1,3 +1,4 @@
+import { withoutApprovalKeys } from '../approval.mjs'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -25,6 +26,7 @@ const valid = text => typeof text === 'string' && text.trim() && text.trim() ===
 
 function existing(db, name, ids, status = 'ready') {
   const result = spawnSync(sqlite, ['-readonly', '-batch', '-init', '/dev/null', db, query], {
+    env: withoutApprovalKeys(process.env),
     stdio:['ignore', 'pipe', 'ignore'], encoding:'utf8', timeout:3000, maxBuffer:4 * 1024 * 1024
   })
   let rows
