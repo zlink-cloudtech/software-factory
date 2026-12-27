@@ -99,11 +99,12 @@ function locate(root) {
   const path = process.env.FACTORY_HOME ?? options?.path ?? existing?.home ?? join(homedir(),'.factory')
   if (typeof path !== 'string' || !(isAbsolute(path) || path.startsWith('~/'))) throw Error('Storage home must be an absolute path')
   const home = canonical(path.startsWith('~/') ? join(homedir(),path.slice(2)) : path)
-  for (const base of [primary,checkout,common].filter(Boolean)) {
+  for (const base of common ? [primary,checkout,common] : []) {
     for (const target of [home,join(home,'projects'),join(home,'backups')]) {
       if (target === base || target.startsWith(base+sep)) throw Error('Storage must be outside the checkout')
     }
   }
+  if (!common && (home === join(primary,'.factory','state') || home.startsWith(join(primary,'.factory','state')+sep))) throw Error('Storage must be outside the state directory')
   if (existing && existing.home !== home) throw Error('Storage home differs from the registered location. Use the original home.')
   return {root:checkout,common,primary,pointer,existing,home,name:basename(primary)}
 }
