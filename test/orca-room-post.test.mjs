@@ -125,6 +125,44 @@ test('lost or mismatched send receipts never retry', () => {
   }
 })
 
+test('owner lookup consumes the deadline and cannot authorize a late or aborted send', t => {
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  for (const action of ['timeout','abort','short','ready']) {
+    const deadline = now + 20000
+    const controller = new AbortController()
+    const timeouts = []
+    const schedule = () => scheduleTurn(seat,{...turn,deadline,signal:controller.signal}, (args, ms) => {
+      timeouts.push(ms)
+      if (args[0] === 'agent') return {receipt}
+      if (action === 'abort') controller.abort()
+      now += action === 'timeout' ? 20000 : action === 'short' ? 11000 : 5000
+      return chats
+    })
+    if (action === 'ready') {
+      assert.equal(schedule().requestId,receipt.requestId)
+      assert.deepEqual(timeouts,[20000,15000])
+    } else {
+      assert.throws(schedule,action === 'abort' ? {name:'AbortError'} : /超时|时间不足/)
+      assert.deepEqual(timeouts,[20000])
+    }
+  }
+})
+
+test('an instruction that reaches Home too late cannot create the automation', t => {
+  const { execute } = sandbox(t)
+  t.mock.method(Date, 'now', () => 1000)
+  let message
+  scheduleTurn(seat,{...turn,deadline:21000},args => {
+    if (args[0] === 'bot') return chats
+    message = args[3]
+    return {receipt}
+  })
+  const child = execute(message)
+  assert.notEqual(child.status,0)
+  assert.equal(child.stdout,'')
+})
+
 test('one matching local chat automation is distinguishable from absence or conflict', () => {
   const bot = { botId:seat.botId, runsIn:'chat', chat:{ sessionId:seat.sessionId, title:seat.groupName }, resultsTo:'chat' }
   const row = { id:id(6), name:'Factory '+token, bot, once:{by:Date.now()+25000}, rrule:null, executionTargetType:'local' }

@@ -11,11 +11,22 @@ const label = value => typeof value === 'string' && value.length > 0 && value.le
 const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
 const local = ['--environment', 'local', '--json']
 
+// One deadline includes discovery, scheduling and the final seat check.
+export function remaining({ deadline = Infinity, signal }) {
+  signal?.throwIfAborted()
+  if (deadline === Infinity) return 30_000
+  const ms = deadline - Date.now()
+  if (!Number.isSafeInteger(deadline) || ms <= 0) {
+    throw Error('Orca 群回执超时，请核对原生群与一次性排程，勿直接重发')
+  }
+  return ms
+}
+
 // Return only the result. Both stdout and stderr can contain unrelated private
 // material, even on failure. Never retry a send with an uncertain receipt.
-function native(args) {
+function native(args, timeout) {
   const result = spawnSync('orca', args, {
-    encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore','pipe','ignore']
+    encoding: 'utf8', timeout: Math.min(timeout, 30_000), maxBuffer: 8 * 1024 * 1024, stdio: ['ignore','pipe','ignore']
   })
   if (result.status !== 0) return null
   try {
@@ -66,7 +77,7 @@ function privateFile(path, prompt) {
   } catch { throw Error('Orca 派单说明文件不在私有临时目录、权限异常或内容不一致') }
 }
 
-function instruction(seat, token, prompt, promptFile) {
+function instruction(seat, token, prompt, promptFile, expires) {
   // Compute the deadline when Home executes the command. Append a sentinel
   // because shell command substitution otherwise strips trailing newlines.
   const decode = 'process.stdout.write(Buffer.from(process.argv[1],"base64").toString("utf8") + "_")'
@@ -76,7 +87,8 @@ function instruction(seat, token, prompt, promptFile) {
   // Home must fail closed if the file changes or the encoded text is mistyped.
   const hash = createHash('sha256').update(prompt).digest('hex')
   const deadline = 'if(require("node:crypto").hash("sha256",process.argv[1])!=="' + hash + '")process.exit(1);' +
-    'console.log(new Date(Date.now()+10000).toISOString().slice(0,19)+"Z")'
+    'const by=Date.now()+10000;if(by>=' + expires + ')process.exit(1);' +
+    'console.log(new Date(by).toISOString().slice(0,19)+"Z")'
   const value = fromFile ? '"$factory_prompt"' : '"$' + '{factory_prompt%_}"'
   const command = [
     'factory_prompt=$(' + read + ')',
@@ -95,23 +107,27 @@ function instruction(seat, token, prompt, promptFile) {
 
 // Never forward the ticket subject or body to Home. The caller supplies a
 // short, group-visible prompt containing only the public handoff and token.
-export function scheduleTurn(seat, { token, prompt, promptFile }, run = native) {
+export function scheduleTurn(seat, { token, prompt, promptFile, deadline = Infinity, signal }, run = native) {
   validate(seat, token)
+  const budget = { deadline, signal }
+  remaining(budget)
   if (typeof prompt !== 'string' || Buffer.byteLength(prompt) > 4096 ||
       !new RegExp('(?:^|[^a-zA-Z0-9_])' + token + '(?![a-zA-Z0-9_])').test(prompt) ||
       /[\0\p{Cs}]/u.test(prompt)) throw Error('无效的 Orca 群派单说明')
-  const message = instruction(seat, token, prompt, promptFile)
-  const homeId = ownerHome(seat, run)
-  const receipt = run(['agent', 'send', homeId, message, ...local])?.receipt
+  const message = instruction(seat, token, prompt, promptFile, deadline)
+  const homeId = ownerHome(seat, args => run(args, remaining(budget)))
+  const timeout = remaining(budget)
+  if (timeout <= 10_000) throw Error('Orca 群排程剩余时间不足，未发起请求')
+  const receipt = run(['agent', 'send', homeId, message, ...local], timeout)?.receipt
   if (receipt?.orcaSessionId !== homeId || !uuid(receipt.requestId)) {
     throw Error('Orca 排程请求回执无法确认，请核实原排程，禁止重发')
   }
   return { requestId: receipt.requestId, homeId }
 }
 
-export function inspectSchedule(seat, token, run = native) {
+export function inspectSchedule(seat, token, run = native, budget = {}) {
   validate(seat, token)
-  const list = run(['automations', 'list', ...local])?.automations
+  const list = run(['automations', 'list', ...local], remaining(budget))?.automations
   if (!Array.isArray(list)) throw Error('无法读取 Orca 排程')
   const matches = list.filter(item => item?.name === 'Factory ' + token)
   if (!matches.length) return null

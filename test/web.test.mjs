@@ -67,6 +67,65 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   assert.equal(readFileSync(queue, 'utf8').includes('SECRET'), true)
 })
 
+test('room dispatch progress joins only existing roles in the current attempt and round', async t => {
+  const root = workspace(t)
+  const api = await start(t, root) + '/api/board'
+  const ticket = enqueue(root, { id: 'JOB', title: '开发' })
+  const queue = join(root, '.factory/state/queue/JOB.json')
+  const save = state => writeFileSync(queue, JSON.stringify({ ...ticket, state, stage:'review', attempt:2 }))
+  save('running')
+  const dir = join(root, '.factory/state/runs/JOB/2')
+  mkdirSync(dir, { recursive: true })
+  const at = ticket.createdAt
+  const events = [
+    { stage:'spec', round:0 }, { stage:'build', round:0 }, { stage:'check', round:0 },
+    { stage:'review', round:0 }, { stage:'repair', round:1 }, { stage:'review', round:1 }
+  ].map(event => ({ ...event, at }))
+  const lines = entries => entries.map(entry => JSON.stringify(entry)).join('\n')
+  writeFileSync(join(dir, 'events.jsonl'), lines(events))
+  const receipt = { ticket:'JOB', attempt:2, round:1, role:'review', state:'answered',
+    botName:'SECRET NAME', groupName:'SECRET GROUP', token:'SECRET TOKEN', botId:'SECRET BOT',
+    requestId:'SECRET REQUEST', sessionId:'SECRET SESSION', messageId:'SECRET MESSAGE', path:root }
+  const history = [
+    { ...receipt, role:'build', round:0, state:'posted' },
+    { ...receipt, round:0 }, { ...receipt, role:'repair' }
+  ]
+  const file = join(dir, 'room.jsonl')
+  for (const state of ['requesting', 'requested', 'scheduled', 'posted', 'answered']) {
+    history.push({ ...receipt, state })
+    writeFileSync(file, lines([
+      ...history,
+      { ...receipt, state:'SECRET' }, { ...receipt, state:'constructor' }, { ...receipt, state:['answered'] },
+      { ...receipt, attempt:1 }, { ...receipt, attempt:'2' }, { ...receipt, ticket:'OTHER' },
+      { ...receipt, round:'1' }, { ...receipt, role:['review'] }, { ...receipt, role:'check', round:0 },
+      { ...receipt, role:'spec', round:null }, { ...receipt, role:'spec', round:-1 },
+      { ...receipt, role:'approve' }, { ...receipt, role:'SECRET' }, null
+    ]) + '\n{"partial":')
+    const body = await (await fetch(api)).text()
+    assert.ok(!body.includes('SECRET') && !body.includes(root))
+    const { tickets:[job], stats } = JSON.parse(body)
+    assert.deepEqual(job.events, events.map((event, i) => {
+      const room = [null,'posted',null,'answered','answered',state][i]
+      return room ? { ...event, room } : event
+    }))
+    assert.equal(stats.running, 1)
+    assert.equal(job.state, 'running')
+    assert.equal(job.review, null)
+    assert.equal(job.approval, null)
+  }
+  save('queued')
+  assert.deepEqual((await (await fetch(api)).json()).tickets[0].events, [])
+  save('failed')
+  rmSync(file)
+  const old = join(dir, '../1')
+  mkdirSync(old)
+  writeFileSync(join(old, 'room.jsonl'), lines(history))
+  const readEvents = async () => (await (await fetch(api)).json()).tickets[0].events
+  assert.deepEqual(await readEvents(), events)
+  symlinkSync(join(old, 'room.jsonl'), file)
+  assert.deepEqual(await readEvents(), events)
+})
+
 test('foreign hosts, frames, writes, arbitrary paths and linked records are rejected', async t => {
   const root = workspace(t)
   const url = await start(t, root)
@@ -164,6 +223,10 @@ test('board page labels ticket kinds in Chinese without changing privacy boundar
   assert.match(html, /const kindName=k=>kinds\[kindOf\(k\)\]/)
   assert.match(html, /field\('类型',kindName\(t\.kind\)\)/)
   assert.match(html, /t\.id\+' · '\+kindName\(t\.kind\)/)
+  assert.match(html, /requesting:'派单请求中',requested:'已请求',scheduled:'已排程',posted:'已进群',answered:'已回执'/)
+  assert.match(html, /t\.state==='running'&&last\?\.stage===t\.stage&&roomName\(last\)/)
+  assert.match(html, /群派单 · /)
+  assert.match(html, /工单结果以当前状态为准/)
   assert.doesNotMatch(html, /innerHTML/)
   enqueue(root, { id: 'D-1', title: 'SECRET title', kind: 'mcp' })
   const body = await (await fetch(url + '/api/board')).text()

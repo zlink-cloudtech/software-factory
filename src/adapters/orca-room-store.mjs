@@ -52,8 +52,9 @@ export function resolveSeat({team,bots,role}, db = database) {
 
 // Orca updates turns[] in the original owner automation message. Never read
 // a Home conversation, a later chat message, or a reply selected by time.
-export function readTurn(seat, token, db = database) {
+export function readTurn(seat, token, db = database, expectedPrompt) {
   if (typeof token !== 'string' || !/^SF_[0-9a-f]{32}$/.test(token)) throw Error('无效的 Orca 群派单令牌。')
+  if (typeof expectedPrompt !== 'string' || !expectedPrompt.includes(token)) throw Error('缺少 Orca 群派单原文。')
   if (!valid(seat?.botId) || !valid(seat.botName) || !session(seat.sessionId) || !valid(seat.groupName)) {
     throw Error('无效的 Orca 群派单席位。')
   }
@@ -69,12 +70,26 @@ export function readTurn(seat, token, db = database) {
   if (!data.messages.length) return null
   if (data.messages.length !== 1) throw Error('Orca 群派单令牌重复，无法确认唯一回执。')
   const [{id,record}] = data.messages
-  const {automation,runId} = record.automationRun
+  const {automation,runId,trigger,scheduledFor,instructionsLength} = record.automationRun
   const turns = record.turns
   if (!valid(id) || record.id !== id || record.groupId !== seat.groupId ||
       !valid(runId) || !valid(automation?.id) || automation.name !== 'Factory ' + token ||
       automation.bot?.botId !== seat.botId || !Array.isArray(turns) || turns.length !== 1) {
     throw Error('Orca 群派单或自动化身份不匹配。')
+  }
+  // A fast reply can arrive before the scheduler is polled. Verify the
+  // one-shot run on the message itself, even when the automation is gone.
+  const by = automation.once?.by
+  if (trigger !== 'scheduled' || !Number.isSafeInteger(by) || by <= 0 ||
+      by !== scheduledFor || !Number.isFinite(new Date(by).getTime())) {
+    throw Error('Orca 群派单一次性排程不匹配。')
+  }
+  // Orca may append a scheduling notice. Do not strip arbitrary trailing
+  // instructions, whitespace, or other text that merely looks like a notice.
+  const notice = '\n\n[Orca: it is ' + new Date(by).toISOString() + ', the time you were asked to act at. This is the only run.]'
+  if ((instructionsLength !== undefined && instructionsLength !== expectedPrompt.length) ||
+      (record.text !== expectedPrompt && record.text !== expectedPrompt + notice)) {
+    throw Error('Orca 群派单正文不匹配。')
   }
   const [turn] = turns
   if (!valid(turn?.operationId) || turn.botId !== seat.botId || turn.botName !== seat.botName ||

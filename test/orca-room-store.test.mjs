@@ -13,11 +13,14 @@ const members = bots.map(bot => ({botId:bot.id, sessionId:'bot-group-member-'+bo
 const seat = {groupId:"room'1",groupName:'Manual Team',botName:'Dev Planner', ...members[1]}
 const token = 'SF_'+'a1'.repeat(16)
 const receipt = {messageId:'dispatch',operationId:'operation',automationId:'automation',runId:'run'}
-const automation = {id:receipt.automationId,name:'Factory '+token,bot:{botId:seat.botId}}
+const prompt = 'Job [' + token + ']'
+const by = Date.parse('2026-01-02T12:00:00.000Z')
+const notice = '\n\n[Orca: it is 2026-01-02T12:00:00.000Z, the time you were asked to act at. This is the only run.]'
+const automation = {id:receipt.automationId,name:'Factory '+token,bot:{botId:seat.botId},once:{by}}
 const turn = {operationId:receipt.operationId,botName:seat.botName,...members[1]}
 const message = {
-  id:receipt.messageId, groupId:seat.groupId, author:{kind:'owner'},text:'Job [' + token + ']',
-  automationRun:{runId:receipt.runId,automation}, turns:[turn]
+  id:receipt.messageId, groupId:seat.groupId, author:{kind:'owner'},text:prompt,
+  automationRun:{runId:receipt.runId,automation,trigger:'scheduled',scheduledFor:by,instructionsLength:prompt.length}, turns:[turn]
 }
 const literal = text => "'" + text.replaceAll("'","''") + "'"
 const json = obj => literal(JSON.stringify(obj))
@@ -36,7 +39,7 @@ function fixture(t) {
   room()
   return {
     db, room, insert, resolve: extra => resolveSeat({team,bots,role:'spec',...extra},db),
-    read: () => readTurn(seat,token,db)
+    read: () => readTurn(seat,token,db,prompt)
   }
 }
 
@@ -105,4 +108,30 @@ test('incomplete, handed-off and unsuccessful replies never leak text as a verdi
     assert.match(failure,/Orca/)
     assert.deepEqual(result,receipt)
   }
+})
+
+test('a fast final reply still requires the original prompt and a matching one-shot schedule', t => {
+  const {db,insert,read} = fixture(t)
+  const final = {turns:[{...turn,outcome:'success',reply:'evidence\nPASS'}]}
+  insert({...final,text:prompt + notice})
+  assert.deepEqual(read(),{...receipt,text:'evidence\nPASS'})
+  assert.throws(() => readTurn(seat,token,db),/原文/)
+  for (const changed of [
+    {trigger:'manual'}, {trigger:undefined}, {scheduledFor:by+1}, {scheduledFor:String(by)},
+    {automation:{...automation,once:undefined}},
+    ...[undefined,0,-1,1.5,Number.MAX_SAFE_INTEGER+1,String(by)].map(value =>
+      ({scheduledFor:value,automation:{...automation,once:{by:value}}}))
+  ]) {
+    insert({...final,automationRun:{...message.automationRun,...changed}})
+    assert.throws(read,/一次性排程/)
+  }
+  for (const text of [
+    'changed '+prompt, prompt+' ', prompt + notice + '\nextra', prompt + '\n\n[Orca: extra]',
+    prompt + notice.replace('12:00','13:00'), prompt + notice + notice
+  ]) {
+    insert({...final,text})
+    assert.throws(read,/正文/)
+  }
+  insert({...final,automationRun:{...message.automationRun,instructionsLength:prompt.length+1}})
+  assert.throws(read,/正文/)
 })

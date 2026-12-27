@@ -26,8 +26,9 @@ function fixture() {
       assert.match(token, /^SF_[0-9a-f]{32}$/)
       assert.ok(prompt.includes(token))
       assert.match(prompt,/T-1 · 独立评审 · readme/)
-      assert.doesNotMatch(prompt,/PRIVATE_|@name/)
-      assert.match(prompt,/Test ＠name/)
+      assert.doesNotMatch(prompt,/PRIVATE_|@name|Test|＠name|工单标题/)
+      assert.match(prompt,/独立核对候选变更/)
+      assert.match(prompt,/第 1 次执行，第 1 轮。只读。/)
       const file = JSON.parse(prompt.match(/"[^"\n]+assignment.txt"/)[0])
       sends.push({ file, promptFile })
       assert.equal(statSync(file).mode & 0o777,0o600)
@@ -54,6 +55,53 @@ test('an owner scheduling request alone never completes a group task', async () 
   assert.deepEqual(evidence.map(e => e.state),['requesting','requested','scheduled','posted','answered'])
   assert.deepEqual(evidence.at(-1),{ ...evidence.at(-1), ...seat, ...ids, ticket:'T-1', role:'review', state:'answered' })
   clean()
+})
+
+test('a fast turn must match the exact public handoff even if scheduling already disappeared', async () => {
+  const {run,evidence,clean} = fixture()
+  const answer = await run({
+    inspect: () => assert.fail('already delivered'),
+    read: (target, token, database, summary) => {
+      assert.deepEqual(target,seat)
+      assert.equal(database,undefined)
+      assert.ok(summary.endsWith(token))
+      assert.match(summary,/T-1 · 独立评审 · readme/)
+      assert.doesNotMatch(summary,/sensitive|PRIVATE_/)
+      return {...ids,text:'fast reply\nPASS'}
+    }
+  },{ticket:{...task.ticket,title:'sensitive client incident'}})
+  assert.equal(answer,'fast reply\nPASS')
+  assert.deepEqual(evidence.map(e=>e.state),['requesting','requested','posted','answered'])
+  clean()
+})
+
+test('discovery and journal writes consume the same timeout before posting', async t => {
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  for (const phase of ['locate','requesting']) {
+    const {run} = fixture()
+    await assert.rejects(run({
+      locate: () => { if (phase === 'locate') now += entry.timeout; return seat },
+      post: () => assert.fail('expired handoff cannot be sent')
+    },{recordDispatch: () => { if (phase === 'requesting') now += entry.timeout }}), /超时/)
+  }
+})
+
+test('a late or cancelled turn cannot be accepted after polling or final seat discovery', async t => {
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  for (const phase of ['read','locate']) for (const abort of [false,true]) {
+    const {run,evidence,clean} = fixture()
+    const controller = new AbortController()
+    const expire = () => { if (abort) controller.abort(); else now += entry.timeout }
+    let calls = 0
+    await assert.rejects(run({
+      locate: () => { if (++calls === 2 && phase === 'locate') expire(); return seat },
+      read: () => { if (phase === 'read') expire(); return {...ids,text:'late\nPASS'} }
+    },{signal:controller.signal}), abort ? {name:'AbortError'} : /超时/)
+    assert.ok(!evidence.some(e=>e.state==='answered'))
+    clean()
+  }
 })
 
 test('a changed room, mismatched automation, lost post or failed turn cannot approve or trigger a resend', async () => {

@@ -4,6 +4,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { status } from './engine.mjs'
+import { ROLES } from './contract.mjs'
 
 const states = ['queued', 'running', 'merged', 'failed', 'held']
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
@@ -36,6 +37,24 @@ function verdict(directory, role, round, allowed) {
   } catch { return null }
 }
 
+const roomStates = new Set(['requesting', 'requested', 'scheduled', 'posted', 'answered'])
+
+// Keep only the last valid progress code per role and round. Never expose
+// the private receipt or infer a stage result from a dispatch update.
+function roomProgress(directory, id, attempt) {
+  const progress = new Map()
+  for (const line of evidence(directory, 'room.jsonl').split('\n')) {
+    if (!line) continue
+    try {
+      const { ticket, attempt: run, role, round, state } = JSON.parse(line)
+      if (ticket !== id || run !== attempt || !ROLES.includes(role) ||
+          !Number.isSafeInteger(round) || round < 0 || !roomStates.has(state)) continue
+      progress.set(role + ':' + round, state)
+    } catch { /* Skip incomplete JSONL appends. */ }
+  }
+  return progress
+}
+
 function summarize(root, item) {
   const { id, state } = item
   if (!states.includes(state)) throw new Error('Invalid state')
@@ -46,13 +65,18 @@ function summarize(root, item) {
   let review = null
   let approval = null
   if (attempt && state !== 'queued') {
+    const progress = roomProgress(directory, id, attempt)
     for (const line of evidence(directory, 'events.jsonl').split('\n')) {
       try {
         const e = JSON.parse(line)
         const at = date(e.at)
         if (!at || !stages.has(e.stage)) continue
-        round = count(e.round) || round
-        events.push({ stage: e.stage, at, round })
+        const explicitRound = Number.isSafeInteger(e.round) && e.round >= 0
+        if (explicitRound) round = e.round
+        const event = { stage: e.stage, at, round }
+        const room = explicitRound && progress.get(e.stage + ':' + round)
+        if (room) event.room = room
+        events.push(event)
       } catch { /* An append may still be in flight. */ }
     }
     const lastReview = events.findLast(e => e.stage === 'review')
