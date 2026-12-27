@@ -14,10 +14,10 @@ import { tryAutoMerge } from '../src/auto-merge.mjs'
 import { deliveryPolicy } from '../src/engine.mjs'
 import { mergePolicy } from '../src/merge-policy.mjs'
 import { TARGETS } from '../src/adapters/targets.mjs'
-import { captureSystemOneKey } from '../src/system-one.mjs'
+import { approvalKeyName, captureApprovalKeys } from '../src/approval.mjs'
 
-// Keep the advisory credential out of all subprocesses, including Git hooks.
-captureSystemOneKey()
+// Keep advisory credentials out of all subprocesses, including Git hooks.
+captureApprovalKeys()
 
 const source = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
 const root = process.cwd()
@@ -61,7 +61,8 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
   factory web [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
-  factory advise <id>                                   获取待审候选需额外专家复核的 System One 概率，仅提供建议，不改变工单状态
+  factory advise <id>                                   估计待审候选需额外专家复核的概率，仅提供建议，不改变工单状态
+                                                        requestedModel 为请求模型，model 为服务返回的模型标识
   factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
   factory reject <id> --head <完整提交> --reason <理由>     本机终端拒绝待审候选，保留记录
   factory pr open <id>                                  将 pr-ready 候选推送到 origin 的独立分支并新建或复用 GitHub PR
@@ -286,7 +287,7 @@ const commands = {
     const result = await advise(root, loadConfig(), id)
     print(result)
     if (result.status === 'unavailable') {
-      console.error('System One 建议不可用，请核对 SYSTEM_ONE_API_KEY、模型及网络。工单仍需人工确认。')
+      console.error(`${result.provider} 建议不可用，请核对 ${approvalKeyName(result.provider)}、模型及网络。工单仍需人工确认。`)
       process.exitCode = 1
     }
   },

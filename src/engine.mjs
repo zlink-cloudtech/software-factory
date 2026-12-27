@@ -2,7 +2,7 @@
 import { spawn, execFileSync } from 'node:child_process'
 import {userInfo} from 'node:os'
 import {mergePolicy, assessMerge} from './merge-policy.mjs'
-import {approvalPolicy, systemOneAdvice} from './system-one.mjs'
+import {approvalAdvice, approvalPolicy, isSafeApprovalModel, withoutApprovalKeys} from './approval.mjs'
 import {createHash, randomUUID} from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
@@ -15,7 +15,7 @@ import { ticketKind, inspectDelivery } from './productivity.mjs'
 const now = () => new Date().toISOString()
 const git = (cwd, ...args) => execFileSync('git', args, {
   cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore','pipe','pipe'],
-  env: { ...process.env, SYSTEM_ONE_API_KEY: undefined, GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' },
+  env: { ...withoutApprovalKeys(process.env), GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' },
 })
 const head = cwd => git(cwd, 'rev-parse', 'HEAD').trim()
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -215,19 +215,42 @@ function assess(root, config, item, base, head) {
     highRiskPath:indicators.includes('human-path'),largeChange:indicators.includes('diff-limit')}
 }
 
+function cachedAdvice(file,identity) {
+  const stat = fs.lstatSync(file,{throwIfNoEntry:false})
+  if (!stat?.isFile() || stat.size > 128 * 1024) return
+  let cached
+  try { cached = read(file) } catch { return }
+  if (cached?.status === 'ok' && Object.entries(identity).every(([key,value]) => cached[key] === value) &&
+      isSafeApprovalModel(cached.model) && typeof cached.at === 'string' &&
+      Number.isFinite(Date.parse(cached.at)) && new Date(cached.at).toISOString() === cached.at &&
+      Number.isFinite(cached.probability) && cached.probability >= 0 && cached.probability <= 1)
+    return {...identity,status:'ok',at:cached.at,model:cached.model,probability:cached.probability}
+}
+
+function saveAdvice(file,result) {
+  const tmp = file + '.' + randomUUID()
+  fs.writeFileSync(tmp,JSON.stringify(result,null,2),{flag:'wx',mode:0o600,flush:true})
+  try { fs.renameSync(tmp,file) } finally { fs.rmSync(tmp,{force:true}) }
+}
+
 // Advice is an independent receipt, never an input to admission or a human
 // decision. Only derived counts and fixed risk flags may leave this machine.
 async function collectAdvice(root, item, policy, risk, verify) {
-  const file = path.join(evidenceDir(root,item),'system-one.json')
+  const out = evidenceDir(root,item)
+  const file = path.join(out,'approval-advice.json')
   const identity = {id:item.id,attempt:item.attempt,head:item.head,snapshot:item.merge.snapshot,
     provider:policy.provider,requestedModel:policy.model}
-  if (fs.lstatSync(file,{throwIfNoEntry:false})?.isFile()) {
-    let cached
-    try { cached = read(file) } catch { /* An unreadable receipt has no authority. */ }
-    if (cached?.status === 'ok' && Object.entries(identity).every(([key,value]) => cached[key] === value) &&
-        typeof cached.model === 'string' && typeof cached.at === 'string' &&
-        Number.isFinite(cached.probability) && cached.probability >= 0 && cached.probability <= 1)
-      return {...identity,status:'ok',at:cached.at,model:cached.model,probability:cached.probability}
+  const current = cachedAdvice(file,identity)
+  if (current) return current
+  // Keep successful results across provider/model switches. The dashboard
+  // always reads the active receipt, never a different provider's cache.
+  const cache = path.join(out,'approval-cache-' + digest(JSON.stringify(identity)) + '.json')
+  const previous = cachedAdvice(cache,identity) ??
+    (policy.provider === 'systemOne' && cachedAdvice(path.join(out,'system-one.json'),identity))
+  if (previous) {
+    verify()
+    saveAdvice(file,previous)
+    return previous
   }
   const summary = {
     lines:risk.lines,files:risk.files,binary:risk.lines === null,
@@ -236,31 +259,30 @@ async function collectAdvice(root, item, policy, risk, verify) {
   }
   let result
   try {
-    const {model,probability} = await systemOneAdvice(policy,summary)
+    const {model,probability} = await approvalAdvice(policy,summary)
     result = {...identity,at:now(),status:'ok',model,probability}
   } catch {
     // Provider errors may contain credentials, payloads or untrusted text.
     result = {...identity,at:now(),status:'unavailable'}
   }
   verify()
-  const tmp = file + '.' + randomUUID()
-  fs.writeFileSync(tmp,JSON.stringify(result,null,2),{flag:'wx',mode:0o600,flush:true})
-  try { fs.renameSync(tmp,file) } finally { fs.rmSync(tmp,{force:true}) }
+  saveAdvice(file,result)
+  if (result.status === 'ok') saveAdvice(cache,result)
   return result
 }
 
 export async function advise(root,config,id) {
   if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env)
-    throw Error('Factory workers cannot request System One advice')
+    throw Error('Factory workers cannot request approval advice')
   const policy = approvalPolicy(config)
-  if (!policy) throw Error('请先配置 approval.provider 为 systemOne，并指定 approval.model')
+  if (!policy) throw Error('请先配置 approval.provider 和 approval.model')
   // Never hold the human decision lock during a network operation.
   const release = acquire(root,'advice-'+validId(id))
   try {
     const current = () => read(record(root,id))
     const item = current()
     if (item.id !== id || item.state !== 'needs-human' || item.merge?.decision)
-      throw Error('System One advice requires a needs-human ticket')
+      throw Error('Approval advice requires a needs-human ticket')
     const candidate = validateSnapshot(root,item)
     if (!candidate.needsHuman || candidate.config !== signature(config))
       throw Error('Merge policy or checks changed')
@@ -344,7 +366,8 @@ function checkDocuments(cwd, revision, policy, changed, kind) {
 function checkEnvironment(names) {
   const keys = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'SystemRoot', 'USERPROFILE', 'PATHEXT', ...names]
-  return {...Object.fromEntries(keys.filter(key => key !== 'SYSTEM_ONE_API_KEY' && Object.hasOwn(process.env, key)).map(key => [key, process.env[key]])),FACTORY_WORKER:'1'}
+  const env = withoutApprovalKeys(process.env)
+  return {...Object.fromEntries(keys.filter(key => Object.hasOwn(env, key)).map(key => [key, env[key]])),FACTORY_WORKER:'1'}
 }
 
 // No shell interpolation. Cap captured output and kill the process group on timeout.
@@ -647,7 +670,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       // A stale watch session must not transmit after the operator opts out.
       try {
         const live = readConfig ? approvalPolicy(readConfig()) : config.approval
-        if (live?.auto && live.model === config.approval.model)
+        if (live?.auto && live.provider === config.approval.provider && live.model === config.approval.model)
           await collectAdvice(root,item,live,result,()=>validateSnapshot(root,item))
       } catch { /* Even an unwritable advisory receipt cannot block manual review. */ }
       verifyConfig()

@@ -6,7 +6,7 @@ export const TICKET_STATES = Object.freeze([
 ])
 
 export const WORKER_BOUNDARY = '所有机器人只提供证据或建议，无权裁定门禁。禁止执行 factory approve 或 factory reject，禁止代替操作员执行 factory pr open、factory pr sync 或自行推送和合并，禁止读写审批凭证、修改工单状态或自身规则。'
-export const EVIDENCE_ROLE = '仅供人工按需调用，整理候选提交、检查记录、评审意见、可选的 System One 复核建议及证据缺口，不参与自动流程，无审批权。'
+export const EVIDENCE_ROLE = '仅供人工按需调用，整理候选提交、检查记录、评审意见、可选的模型复核建议及证据缺口，不参与自动流程，无审批权。'
 
 export function permissionFor(role) {
   return role === 'build' || role === 'repair' ? 'workspace-write' : 'read-only'

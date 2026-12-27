@@ -110,7 +110,7 @@ factory reject T-1 --head "完整候选SHA" --reason "改动范围超出需求"
 
 Approval only puts the candidate into the persistent `merge-queued` queue. `factory run` or a running `factory run --watch` re-verifies on the latest base; the default `delivery.mode` is `local`, which fast-forwards only the local branch and never pushes automatically. Rejection moves the ticket to the terminal `rejected` state.
 
-For a ticket awaiting human confirmation, optionally run `factory advise T-1` to get [System One advice](docs/operations.en.md#system-one-approval-advice) on whether additional expert review is warranted. The result has no authority to approve or merge.
+For a ticket in `needs-human`, run `factory advise T-1` to get [advice on whether to request expert review](docs/operations.en.md#approval-advice). Advice cannot replace human approval or trigger a merge.
 
 ## Delivering through pull requests
 

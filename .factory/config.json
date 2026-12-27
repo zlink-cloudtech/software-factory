@@ -41,6 +41,7 @@
     "src/merge-policy.mjs",
     "bin/factory.mjs",
     "src/pull-request.mjs",
+    "src/approval.mjs",
     "src/system-one.mjs",
     "src/auto-merge.mjs"
   ],
@@ -67,8 +68,8 @@
     "autoMerge": true
   },
   "approval": {
-    "provider": "systemOne",
-    "model": "jev",
+    "provider": "decisionsApi",
+    "model": "typesafe/jev-1.13",
     "auto": false
   }
 }

@@ -110,7 +110,7 @@ factory reject T-1 --head "完整候选SHA" --reason "改动范围超出需求"
 
 批准仅让候选进入持久化队列 `merge-queued`。`factory run` 或正在运行的 `factory run --watch` 会在最新基线上复验；默认 `delivery.mode` 为 `local`，只快进本地分支、永不自动推送。拒绝后进入终态 `rejected`。
 
-对等待人工确认的工单，可选用 `factory advise T-1` 获取 [System One 审批建议](docs/operations.md#system-one-审批建议)，评估是否还需专家复核。模型无权批准或合并。
+工单进入 `needs-human` 后，可运行 `factory advise T-1` 获取[审批建议](docs/operations.md#审批建议)，判断是否需要专家复核。建议不能代替人工批准或触发合并。
 
 ## 以拉取请求交付
 

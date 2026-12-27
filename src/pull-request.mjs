@@ -1,3 +1,4 @@
+import { withoutApprovalKeys } from './approval.mjs'
 // Explicit operator command only. Git may create one new branch, never update
 // an existing ref. GitHub (not this driver) is responsible for merging the PR.
 import {execFileSync} from 'node:child_process'
@@ -6,7 +7,7 @@ function run(command, args, cwd) {
   try {
     return execFileSync(command, args, {
       cwd, encoding:'utf8', timeout:90000, stdio:['ignore','pipe','pipe'],
-      env:{...process.env, GH_PROMPT_DISABLED:'1', GIT_TERMINAL_PROMPT:'0'}
+      env:{...withoutApprovalKeys(process.env), GH_PROMPT_DISABLED:'1', GIT_TERMINAL_PROMPT:'0'}
     })
   } catch (error) {
     // Avoid echoing remote configuration or credential helper output.

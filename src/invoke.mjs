@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { withoutApprovalKeys } from './approval.mjs'
 import { ROLES, WORKFLOW, WORKER_BOUNDARY, EVIDENCE_ROLE, permissionFor } from './contract.mjs'
 import { argvFor } from './adapters/runners.mjs'
 import { docPrompt } from './doc-policy.mjs'
@@ -32,8 +33,7 @@ function execute([file, ...args], prompt, { cwd, role, signal }, permission, tim
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== 'win32'
-    const env = { ...process.env, FACTORY_WORKER: '1', FACTORY_ROLE: role, FACTORY_PERMISSION: permission }
-    delete env.SYSTEM_ONE_API_KEY
+    const env = { ...withoutApprovalKeys(process.env), FACTORY_WORKER: '1', FACTORY_ROLE: role, FACTORY_PERMISSION: permission }
     const child = spawn(file, args, {
       cwd, detached: grouped, stdio: ['pipe', 'pipe', 'ignore'],
       env
