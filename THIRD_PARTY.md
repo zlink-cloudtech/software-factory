@@ -9,3 +9,5 @@
 | [readme-creator](skills/factory-readme-creator/SKILL.md) | 1.1.4 | [MIT](skills/factory-readme-creator/LICENSE.txt) |
 
 工厂自有代码和 [factory-docs](skills/factory-docs/SKILL.md) 使用 [MIT](LICENSE)。
+
+[factory-spec](skills/factory-spec/SKILL.md) 参考了 agent-plugins（d24c3a4，MIT，Copyright (c) 2026 zlink-cloudtech）的规格起草、澄清与检查思路。工厂独立编写了适配各需求类型、UI 与 UX 以及机器门禁的说明，使用 [MIT](LICENSE)。

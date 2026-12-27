@@ -8,7 +8,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { orcaTeam, botMap, orcaGroupName } from '../src/contract.mjs'
+import { orcaTeam, botMap, orcaGroupName, withTechRole } from '../src/contract.mjs'
+import { issuePolicy } from '../src/issues.mjs'
+import { specTemplate } from '../src/spec-schema.mjs'
 import { docPolicy } from '../src/doc-policy.mjs'
 import { tryAutoMerge } from '../src/auto-merge.mjs'
 import { deliveryPolicy } from '../src/engine.mjs'
@@ -21,6 +23,8 @@ captureApprovalKeys()
 
 const source = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
 const root = process.cwd()
+// Keep draft text, answers and quoted findings in explicit spec inspection.
+const summary = ({planning,...ticket}) => ticket
 const RUNNERS = TARGETS
 const TEAM_RE = /^[a-z][a-z0-9-]{0,62}$/
 const TICKET_RE = /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i
@@ -38,9 +42,9 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory install <codex|orca> --activate [--approve <指纹>]  调用原生插件管理器，指纹仅供 Orca 使用
   factory install dsh [--profile <名称> | --project-only]  默认通过 dsh plugin 注册至 web，--project-only 只生成项目包
   factory install orca --team-name <实例名> --bot-prefix <前缀>  选择独立实例，--team 仍指定模板
-  factory install orca --setup [--team-name <实例名>]   从普通终端引导机主新建六岗并同步群，无需已有机器人
-  factory install orca --bots --wait                    等待六个原生岗位就绪，绑定 ID 并安装技能
-  factory group [--dry-run | --wait]                    同步或只读核对六岗原生群聊；--wait 等待解锁后最多尝试一次建群
+  factory install orca --setup [--team-name <实例名>]   从普通终端引导机主新建七岗并同步群，无需已有机器人
+  factory install orca --bots --wait                    等待七个原生岗位就绪，绑定 ID 并安装技能
+  factory group [--dry-run | --wait]                    同步或只读核对七岗原生群聊；--wait 等待解锁后最多尝试一次建群
   factory install orca --project-only                    只安装项目文件，跳过原生群聊同步
   factory update agents [orca|codex|dsh] [--dry-run] [--latest]  原地刷新已安装平台，省略目标时先全部预检再更新
                                                         可省略 agents，兼容 factory update [目标]
@@ -55,7 +59,10 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory docs check [--base <SHA>]                     检查笔记、归档、引用与译本
   factory docs archive <主文路径> [--dry-run]           冻结整组已实现笔记
   factory context [查询词...]                           打印项目知识上下文
-  factory add <id> <标题> <正文> [--after <id,id>] [--kind software|skill|mcp|readme] [--require-human]
+  factory add <id> <标题> <正文> [--after <id,id>] [--type feat|bug|doc|refactor] [--entry product|technical] [--kind software|skill|mcp|readme] [--require-human]
+  factory spec template <type>                          查看需求模板
+  factory spec show <id>                                查看当前规格、待答问题和 Issue
+  factory spec answer <id> <questionId> <答案>          顺序答复，本轮全部答完后重新扫描
                                                         --require-human 强制人工确认本工单，不接受模型裁定
                                                         默认 software。skill 交付 <name>/SKILL.md，readme 交付 README.md
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
@@ -70,6 +77,7 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory retry <id>                                    重试 failed/held 工单
   factory bots                                          只读离线检查本机 Orca 机器人的身份与技能是否与安装记录一致
   factory run [--watch]                                 执行工单队列；存在 held/failed/needs-human 时退出码非零
+  factory metrics [--hours 48]                          比较相邻两个窗口的阶段用量、耗时与失败次数
   factory retro [--write]                               生成复盘；--write 写入文件
   factory help | -h | --help                            显示本帮助
 
@@ -136,6 +144,7 @@ function loadConfig({ required = true } = {}) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label}必须是 JSON 对象`)
   const result = { ...config, ...local }
   result.docs = docPolicy(result)
+  result.issues = issuePolicy(result)
   result.merge = mergePolicy(result)
   result.delivery = deliveryPolicy(result)
   if (result.delivery.autoMerge && (!deliveryPolicy(config).autoMerge ||
@@ -163,7 +172,7 @@ function loadTeam(name) {
   const file = resolve(dir, `${name}.json`)
   if (!file.startsWith(dir + sep)) fail(`团队名不合法：${name}`)
   if (!existsSync(file)) throw new Error(`团队 ${name} 不存在（${file}）`)
-  return readJson(file, '团队定义')
+  return withTechRole(readJson(file, '团队定义'))
 }
 
 function currentBranch() {
@@ -220,13 +229,13 @@ async function waitForBots(team, instance) {
 }
 
 async function syncGroup(record, dryRun, wait = false) {
-  if (!record?.orcaTeam || !record.orcaBotIds) throw Error('请先注册六个原生机器人，并执行 factory install orca --bots --wait')
+  if (!record?.orcaTeam || !record.orcaBotIds) throw Error('请先注册七个原生机器人，并执行 factory install orca --bots --wait')
   const { inspectRoster } = await load('adapters/roster.mjs')
   const { ensureGroup } = await load('adapters/orca-groups.mjs')
   const { createGroupUI, waitForGroup } = await load('adapters/orca-group-ui.mjs')
   const verify = () => {
     const roster = inspectRoster(loadTeam(record.teamName), record.orcaTeam, record.orcaBotIds)
-    if (!roster.ready) throw Error('六岗原生身份不匹配，请核对 factory bots --native')
+    if (!roster.ready) throw Error('七岗原生身份不匹配，请核对 factory bots --native')
     if (JSON.stringify(installedOrca()) !== JSON.stringify(record)) throw Error('建群期间项目安装已变更，请核对团队及绑定 ID 后重试')
     return roster.bots
   }
@@ -462,12 +471,12 @@ const commands = {
       loadTeam(team)
       const config = {
         team, runner: values.runner, baseBranch: currentBranch(), concurrency: 2, maxRepairs: 1,
-        check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [], docs: docPolicy(), merge: mergePolicy(),
+        check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [], docs: docPolicy(), merge: mergePolicy(), issues: issuePolicy(),
       }
       if (!hasDir) mkdirSync(dir)
       regularPath(dir, true)
       writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { flag: 'wx' })
-      console.log('已生成 .factory/config.json')
+      console.log('已生成 .factory/config.json。工单通过规格检查后将用 gh 在 origin 创建 Issue，离线项目请先设置 issues.provider 为 none。')
     }
     const lines = new Set(text.split(/\r?\n/).map(s => s.trim()))
     const missing = ['.factory/state/', '.factory/local.json'].filter(e => !lines.has(e) && !lines.has('/' + e))
@@ -510,8 +519,26 @@ const commands = {
     print(knowledge(root, config, positionals.join(' ')))
   },
 
+  async spec(args) {
+    const {positionals} = parse(args,{}, {min:2,max:4})
+    const [action,id,questionId,value] = positionals
+    if (action === 'template' && positionals.length === 2) return print(specTemplate(id))
+    const {status,answerSpec} = await load('engine.mjs')
+    if (action === 'show' && positionals.length === 2) {
+      const item = status(root).find(row=>row.id === id)
+      if (!item) fail('找不到工单')
+      const {type,entry,state,planning,issue} = item
+      return print({id,type,entry,state,...planning,issue})
+    }
+    if (action === 'answer' && positionals.length === 4) {
+      const {state} = answerSpec(root,id,questionId,value)
+      return print({id,state})
+    }
+    fail('用法：factory spec template <type> | show <id> | answer <id> <questionId> <答案>')
+  },
+
   async add(args) {
-    const { values, positionals } = parse(args, { after: { type: 'string' }, kind: { type: 'string' }, 'require-human': { type: 'boolean' } }, { min: 3, max: 3 })
+    const { values, positionals } = parse(args, { after: { type: 'string' }, type: { type:'string' }, entry: {type:'string'}, kind: { type: 'string' }, 'require-human': { type: 'boolean' } }, { min: 3, max: 3 })
     const [id, title, body] = positionals
     if (!TICKET_RE.test(id)) fail(`工单 id 不合法：${id}`)
     if (!title.trim()) fail('标题不能为空')
@@ -522,7 +549,7 @@ const commands = {
     const { acceptance, ticketKind } = await load('productivity.mjs')
     let kind
     try { kind = ticketKind(values.kind) } catch (error) { fail(error.message) }
-    const ticket = enqueue(root, { id, title, body, dependsOn, kind, needsHuman: !!values['require-human'] })
+    const ticket = enqueue(root, { id, title, body, dependsOn, kind, type:values.type, entry:values.entry, needsHuman: !!values['require-human'] })
     if (ticket.kind !== 'software') console.error(acceptance[ticket.kind])
     print(ticket)
   },
@@ -530,7 +557,7 @@ const commands = {
   async status(args) {
     parse(args, {}, { max: 0 })
     const { status } = await load('engine.mjs')
-    print(status(root))
+    print(status(root).map(summary))
   },
 
   async web(args) {
@@ -562,7 +589,7 @@ const commands = {
     const { positionals } = parse(args, {}, { min: 1, max: 1 })
     if (!TICKET_RE.test(positionals[0])) fail(`工单 id 不合法：${positionals[0]}`)
     const { retry } = await load('engine.mjs')
-    print(retry(root, positionals[0]))
+    print(summary(retry(root, positionals[0])))
   },
 
   async run(args) {
@@ -581,7 +608,16 @@ const commands = {
       if (!ids) throw new Error('团队尚未绑定原生 ID，工单未领取。请执行 factory install orca --bots --wait')
       try { roomSeat(config, team, 'coordinator') } catch (error) { throw Error('工单未领取。' + error.message) }
     }
-    const invoke = createInvoker(root, config, team, ticket => context(`${ticket.title} ${ticket.body}`))
+    const invoke = createInvoker(root, config, team, (ticket, task) => {
+      const query = ticket.title + ' ' + ticket.body
+      if (!task.phase) return context(query)
+      const preferred = task.role === 'tech' ? 'architecture' : 'product'
+      const knowledgeSources = Array.isArray(config.knowledge) ? [...config.knowledge].sort((a,b) =>
+        Number(b?.kind === preferred) - Number(a?.kind === preferred)) : config.knowledge
+      const details = task.phase === 'tech' ? JSON.parse(task.spec).goal : task.answers.at(-1)?.answer
+      const search = [ticket.title.slice(0,24),String(details ?? '').slice(0,80),ticket.body].join(' ')
+      return knowledge(root,{...config,knowledge:knowledgeSources},search,{strict:true})
+    })
     const ctrl = new AbortController()
     onInterrupt = signal => {
       if (ctrl.signal.aborted) {
@@ -593,13 +629,14 @@ const commands = {
       ctrl.abort()
     }
     const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig, autoMerge: tryAutoMerge })
-    print(tickets)
+    print(tickets.map(summary))
     if (ctrl.signal.aborted) return
     for (const {id,state} of tickets) {
+      if (state === 'needs-clarification') console.error('待澄清，请执行 factory spec show ' + id)
       if (state === 'pr-ready') console.error('待交付，请执行 factory pr open ' + id)
       if (state === 'pr-open') console.error('PR 处理后请同步本地基线并执行 factory pr sync ' + id)
     }
-    for (const state of ['held', 'failed', 'needs-human', 'rejected']) {
+    for (const state of ['held', 'failed', 'needs-human', 'needs-clarification', 'rejected']) {
       const ids = tickets.filter(item => item.state === state).map(item => item.id)
       if (!ids.length) continue
       console.error(`${state} 工单（${ids.length}）：${ids.join(', ')}`)
@@ -629,6 +666,15 @@ const commands = {
     const report = checkBots(root, join(homedir(), '.orca', 'bots'))
     print(report)
     if (!report.ok) process.exitCode = 1
+  },
+
+  async metrics(args) {
+    const {values} = parse(args,{hours:{type:'string',default:'48'}},{max:0})
+    if (!/^[1-9]\d{0,3}$/.test(values.hours)) fail('--hours 需要 1 至 9999 的整数')
+    const {metrics} = await load('metrics.mjs')
+    const {status} = await load('engine.mjs')
+    const tickets = existsSync(join(root,'.factory/state/queue')) ? status(root) : []
+    print(metrics(root,tickets,{hours:Number(values.hours)}))
   },
 
   async retro(args) {

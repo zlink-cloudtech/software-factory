@@ -184,7 +184,7 @@ test('saved native IDs protect offline checks, ordinary rebinding and restored i
   assert.ok(checkBots(root, botsDir).ok)
   assert.deepEqual(record().orcaBotIds, Object.fromEntries(bots.map(bot => [bot.role, bot.id])))
   assert.deepEqual(apply({ botsDir }).changed, [])
-  const replacement = bots[2]
+  const replacement = bots.find(bot => bot.role === 'build')
   writeBot(replacement, 'changed-id')
   const report = checkBots(root, botsDir)
   assert.equal(report.ok, false)

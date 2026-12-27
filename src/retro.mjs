@@ -1,13 +1,18 @@
-// 工厂复盘：只聚合 events.jsonl 的 stage、<round>-check.json 的 ok 与 <round>-review.json 的 verdict；
+// 仅使用阶段计数、机器检查、历史评审判词与白名单数值指标。
 // 错误详情、检查输出、评审正文、工单标题等原始内容一律不进入报告。
+import { metrics } from './metrics.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
 import { TICKET_STATES as STATES } from './contract.mjs'
 
-const LABELS = { queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', 'pr-ready': '待创建 PR', 'pr-open': '已创建 PR', rejected: '已拒绝' }
-const STAGES = ['spec', 'build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate', 'pr-ready', 'pr-open']
-const STAGE_OF = { ...Object.fromEntries(STAGES.map(s => [s, s])), 'integration-check': 'integrate', 'fast-forward': 'integrate' }
+const LABELS = { 'needs-clarification':'待澄清', queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', 'pr-ready': '待创建 PR', 'pr-open': '已创建 PR', rejected: '已拒绝' }
+const PLANNING = ['spec', 'spec-drafted', 'clarify', 'clarification-required', 'needs-clarification', 'queued', 'clarified', 'tech', 'tech-planned', 'spec-check', 'spec-gate', 'spec-fix', 'spec-revised', 'issue', 'issue-ready']
+const DELIVERY = ['build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate', 'pr-ready', 'pr-open']
+const STAGES = [...PLANNING, ...DELIVERY]
+const STAGE_OF = new Map(STAGES.map(s => [s, s]))
+STAGE_OF.set('integration-check', 'integrate')
+STAGE_OF.set('fast-forward', 'integrate')
 // [类别, src/engine.mjs 与 src/invoke.mjs 的错误前缀, 改进动作]
 const CATEGORIES = [
   ['受保护路径', /^Protected path:/, '在 spec/build 提示词中列出 protectedPaths，要求改动只落在非保护路径'],
@@ -20,7 +25,7 @@ const CATEGORIES = [
   ['集成冲突', /^Integration conflict:/, '修改范围重叠的工单用 dependsOn 串行'],
   ['集成检查失败', /^Integration check failed/, '评审前在最新基线上复跑检查命令'],
   ['基线移动', /^Base moved during integration/, '集成期间暂停对基线分支的直接提交'],
-  ['角色执行失败', /^(?:Empty \w+ result|未知 runner|岗位不存在|(?:spec|build|repair|review|approve) (?:超时|已取消|执行失败|输出超过|未返回结果|缺少证据))/, '核对 runner 命令、agentTimeoutMs 与角色输出格式'],
+  ['角色执行失败', /^(?:Empty \w+ result|未知 runner|岗位不存在|(?:spec|tech|build|repair|review|approve) (?:超时|已取消|执行失败|输出超过|未返回结果|缺少证据))/, '核对 runner 命令、agentTimeoutMs 与角色输出格式'],
   ['协调器中断', /^Coordinator interrupted/, '检查运行主机是否中途退出；确认未合并后再 retry']
 ]
 const ACTIONS = { ...Object.fromEntries(CATEGORIES.map(([n, , a]) => [n, a])), 其他失败: '按失败阶段人工排查原始日志（不入报告），为高频原因补充固定分类', 未记录原因: '确认终态事件写入了 error 字段', 无效工单标识: '入队前按 src/engine.mjs 的 validId 规则校验 id' }
@@ -52,7 +57,7 @@ function readRun(dir, row) {
     let e
     try { e = JSON.parse(line) } catch { row.damaged++; continue }
     if (!e || typeof e !== 'object' || typeof e.stage !== 'string') { row.damaged++; continue }
-    const stage = STAGE_OF[e.stage]
+    const stage = STAGE_OF.get(e.stage)
     if (stage) {
       if (stage !== 'integrate' || last !== 'integrate') row.stages[stage]++ // 一次集成的三个事件只计一次
       last = stage
@@ -100,11 +105,31 @@ function summarize(root, ticket, seen) {
   return row
 }
 
-function render(rows, hash) {
+function usageTable({current,previous}) {
+  const table = ['### 最近 48 小时与此前 48 小时', '']
+  const stages = [...new Set([...Object.keys(current.stages),...Object.keys(previous.stages)])].sort()
+  if (!stages.length) return [...table,'无阶段指标样本。旧运行不追填用量。','']
+  table.push('用量按「总量（已上报样本数）」展示。— 表示未知。输入已含缓存命中。', '',
+    '| 阶段 | 样本 | 失败 | 前期样本 | 前期失败 | P95 ms | 输入 token | 输出 token | 缓存命中 | 步骤 |',
+    '|'+' --- |'.repeat(10))
+  for (const name of stages) {
+    const now = current.stages[name], before = previous.stages[name]
+    const value = k => now?.usage[k].coverage ? now.usage[k].total+'（'+now.usage[k].coverage+'）' : '—'
+    const cells = [name,now?.samples,now?.failures,before?.samples,before?.failures,now?.p95Ms,
+      ...['inputTokens','outputTokens','cachedInputTokens','steps'].map(value)]
+    table.push('| '+cells.map(v => v ?? '—').join(' | ')+' |')
+  }
+  return [...table,'']
+}
+
+function render(rows, hash, windows) {
   const sum = key => rows.reduce((a, r) => a + r[key], 0)
   const t = Object.fromEntries(['runs', 'missing', 'damaged', 'unknown', 'checkOk', 'checkFail', 'reviewPass', 'reviewFail', 'fixed', 'intFail'].map(k => [k, sum(k)]))
   const byState = Object.fromEntries(STATES.map(s => [s, rows.filter(r => !r.duplicate && r.state === s).length]))
   const sum2 = s => rows.reduce((a, r) => a + r.stages[s], 0)
+  const stageTable = stages => [
+    `| ${stages.join(' | ')} |`, `| ${stages.map(() => '---').join(' | ')} |`, `| ${stages.map(sum2).join(' | ')} |`, ''
+  ]
   const live = rows.filter(r => !r.duplicate), checks = t.checkOk + t.checkFail, reviews = t.reviewPass + t.reviewFail, repairs = sum2('repair')
   const cats = {}
   for (const r of rows) for (const c of r.failures) cats[c] = (cats[c] ?? 0) + 1
@@ -114,8 +139,10 @@ function render(rows, hash) {
     `| 运行 | ${t.runs} 次有日志；缺失 ${t.missing}，损坏行 ${t.damaged}，未知阶段 ${t.unknown} |`,
     `| 检查通过（check.json ok） | ${pct(t.checkOk, checks)} |`, `| 历史评审 PASS（review.json verdict） | ${pct(t.reviewPass, reviews)} |`,
     `| 修复轮检查通过（机器检查） | ${pct(t.fixed, repairs)} |`, `| 集成检查失败 | ${t.intFail} |`, '',
-    '## 2. 阶段统计', '', '按 events.jsonl 统计。approve 只表示历史机器人审批。integrate、integration-check 和可选的 fast-forward 合计为一次集成。pr-ready 和 pr-open 均未计为已合并。已拒绝包含人工拒绝和 PR 关闭未合并。', '',
-    `| ${STAGES.join(' | ')} |`, `| ${STAGES.map(() => '---').join(' | ')} |`, `| ${STAGES.map(sum2).join(' | ')} |`, '', '## 3. 工单明细', '']
+    '## 2. 阶段统计', '', '### 规格与 Issue', '',
+    '按 events.jsonl 统计。queued 记录答复后重新入队。规格修订 spec-fix 与代码修复 repair 分开计数。', '',
+    ...stageTable(PLANNING), '### 开发与交付', '', 'approve 只表示历史机器人审批。integrate、integration-check 和可选的 fast-forward 合计为一次集成。pr-ready 和 pr-open 均未计为已合并。已拒绝包含人工拒绝和 PR 关闭未合并。', '',
+    ...stageTable(DELIVERY), ...usageTable(windows), '## 3. 工单明细', '']
   if (!rows.length) L.push('暂无工单。')
   else {
     L.push('| 工单 | 状态 | 尝试 | 检查失败 | 历史评审 FAIL | 修复轮 | 修复轮检查通过 | 集成检查失败 | 失败类别 | 失败阶段 |', `|${' --- |'.repeat(10)}`)
@@ -160,7 +187,7 @@ export function retro(root, tickets, { write = false } = {}) {
   if (typeof write !== 'boolean') throw TypeError('write 必须是布尔值')
   const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root)
   const seen = new Set()
-  const body = render(tickets.map(t => summarize(realRoot, t, seen)), '{{hash}}')
+  const body = render(tickets.map(t => summarize(realRoot, t, seen)), '{{hash}}', metrics(realRoot,tickets))
   const hash = sha(body)
   const report = body.replace('{{hash}}', hash)
   if (!write) return report

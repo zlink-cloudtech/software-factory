@@ -1,7 +1,16 @@
 import { spawnSync } from 'node:child_process'
-import { botMap, orcaNameKey, orcaTeam, ROLES, WORKFLOW, EVIDENCE_ROLE } from '../contract.mjs'
+import { botMap, orcaNameKey, orcaTeam, ORCA_ROLES as roles, WORKFLOW, EVIDENCE_ROLE } from '../contract.mjs'
 
-const roles = ['coordinator', ...ROLES]
+// A saved pre-tech binding cannot identify an additional bot by name alone.
+// Switching to a fresh instance archives the old IDs and file ownership.
+export function assertCurrentBinding({ orcaBots, orcaBotIds }) {
+  for (const mapping of [orcaBots, orcaBotIds]) {
+    if (mapping && !Object.hasOwn(mapping, 'tech') && roles.every(role => role === 'tech' || Object.hasOwn(mapping, role))) {
+      throw Error('Orca 安装记录为旧六岗绑定，缺少技术规划岗 tech 的独立身份。' +
+        '请使用 factory install orca --setup --team-name <新团队名> --bot-prefix <新前缀> 创建新实例，保留原绑定。')
+    }
+  }
+}
 
 // Always address this computer. Offers are one-shot even when the receipt is
 // lost. Never print CLI diagnostics or unrelated entries from the owner's list.
@@ -17,6 +26,7 @@ function nativeBot(...args) {
 }
 
 export function inspectRoster(team, instance, expectedIds) {
+  assertCurrentBinding({ orcaBotIds: expectedIds })
   const selected = orcaTeam(instance)
   const names = botMap(team, undefined, selected)
   const entries = nativeBot('list')?.bots
@@ -59,9 +69,9 @@ export function offerRoster(team, instance, { agent = 'dsh', dryRun = false, exp
   if (typeof agent !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(agent)) throw Error('无效的 Orca agent')
   const roster = inspectRoster(team, instance, expectedIds)
   const result = { ...roster, agent, dryRun, offered: [] }
-  if (roster.ready) return { ...result, message: '六个岗位均已就绪，没有发送创建卡片。' }
+  if (roster.ready) return { ...result, message: '所有岗位均已就绪，没有发送创建卡片。' }
   if (expectedIds !== undefined || roster.bots.some(bot => bot.status !== 'missing')) {
-    const message = '发现已绑定、同名（含仅大小写不同）、重复或暂停的机器人，六岗未全部就绪。已停止发卡，请核对现有身份或选择新的团队实例。'
+    const message = '发现已绑定、同名（含仅大小写不同）、重复或暂停的机器人，岗位未全部就绪。已停止发卡，请核对现有身份或选择新的团队实例。'
     if (dryRun) return { ...result, message }
     throw Error(message)
   }
@@ -72,5 +82,5 @@ export function offerRoster(team, instance, { agent = 'dsh', dryRun = false, exp
       ' 张，' + role + ' 的发卡结果未确认。已停止且未重试，请先核对聊天中的卡片。')
     result.offered.push(role)
   }
-  return { ...result, message: '已请求创建六个岗位。请在 Orca 聊天中核实并接受各张卡片，再预检实际身份。请勿重复发卡。' }
+  return { ...result, message: '已请求创建所有岗位。请在 Orca 聊天中核实并接受各张卡片，再预检实际身份。请勿重复发卡。' }
 }

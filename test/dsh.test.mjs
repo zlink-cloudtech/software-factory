@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ROLES } from '../src/contract.mjs'
 import { build } from '../src/build.mjs'
 import { dshPackageName, dshPatch, installDsh } from '../src/adapters/dsh.mjs'
 
@@ -116,6 +117,6 @@ test('real DSH profiles discover all packaged roles, including live web skill re
       { ...opts, stdio:'ignore', killSignal:'SIGKILL' })
     assert.equal(result.status, 0)
     assert.deepEqual(JSON.parse(read(join(home,'roles.json'))),
-      ['factory-docs','factory-mcp-builder','factory-readme-creator','factory-skill-creator',
-        ...['approve','build','coordinator','repair','review','spec'].map(role => 'standard-dsh-' + role)])
+      ['factory-docs','factory-mcp-builder','factory-readme-creator','factory-skill-creator','factory-spec',
+        ...['coordinator', ...ROLES].sort().map(role => 'standard-dsh-' + role)])
   })

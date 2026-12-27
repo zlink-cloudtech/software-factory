@@ -10,6 +10,9 @@ import { workspaceProvider } from './adapters/workspace.mjs'
 import { docPolicy } from './doc-policy.mjs'
 import { checkGovernance } from './docs-governance.mjs'
 import { checkDocChanges } from './doc-check.mjs'
+import { ensureIssue, issuePolicy } from './issues.mjs'
+import { requirementType, planningEntry, planningRole } from './spec-schema.mjs'
+import { answer, planSpec, SpecBlocked } from './planning.mjs'
 import { ticketKind, inspectDelivery } from './productivity.mjs'
 
 const now = () => new Date().toISOString()
@@ -46,7 +49,7 @@ function save(root, item, create = false) {
   return item
 }
 
-export function enqueue(root, {id, title, body = '', dependsOn = [], kind, needsHuman = false}) {
+export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type, entry, needsHuman = false}) {
   validId(id)
   if (typeof title !== 'string' || !title.trim() || typeof body !== 'string' ||
       typeof needsHuman !== 'boolean' || !Array.isArray(dependsOn)) throw Error('Invalid ticket')
@@ -55,7 +58,8 @@ export function enqueue(root, {id, title, body = '', dependsOn = [], kind, needs
     if (dep === id || !fs.existsSync(record(root, dep)) || read(record(root, dep)).id !== dep)
       throw Error('Unknown dependency: ' + dep)
   }
-  return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
+  type = requirementType(type,kind)
+  return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),type,entry:planningEntry(type,entry),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
 }
 export function status(root) {
   const q = queue(root)
@@ -63,6 +67,8 @@ export function status(root) {
     const item = read(path.join(q, f))
     if (validId(item.id) + '.json' !== f) throw Error('Invalid queue record ' + f)
     item.kind = ticketKind(item.kind)
+    item.type = requirementType(item.type,item.kind)
+    item.entry = planningEntry(item.type,item.entry)
     return item
   }).sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
 }
@@ -97,7 +103,21 @@ export function retry(root, id) {
     const item = read(record(root,id))
     if (item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
     const {title,body,dependsOn,createdAt,attempt,needsHuman} = item
-    return save(root, {id,title,body,needsHuman,kind:ticketKind(item.kind),dependsOn,createdAt,attempt,state:'queued'})
+    return save(root, {id,title,body,needsHuman,kind:ticketKind(item.kind),type:requirementType(item.type,item.kind),
+      entry:item.entry,planning:item.planning,issue:item.issue,dependsOn,createdAt,attempt,state:'queued'})
+  } finally { release() }
+}
+
+export function answerSpec(root,id,questionId,value) {
+  if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) throw Error('工人不能代答澄清问题')
+  const release = acquire(root,'retry-' + validId(id))
+  try {
+    const item = read(record(root,id))
+    if (item.id !== id || item.state !== 'needs-clarification') throw Error('工单未等待澄清')
+    answer(item.planning,questionId,value)
+    if (item.planning.pending) return transition(root,item,item.state,{questionId:item.planning.pending.questionId})
+    item.state = 'queued'
+    return transition(root,item,'queued',{questionId})
   } finally { release() }
 }
 
@@ -119,6 +139,8 @@ const signature = config => digest(JSON.stringify([
   config.baseBranch, mergePolicy(config), deliveryPolicy(config), docPolicy(config), config.protectedPaths ?? [],
   config.check, config.checkEnv ?? [], config.checkTimeoutMs ?? 300000
 ]))
+// Keep existing PR and human-approval evidence valid across upgrades.
+const runSignature = config => JSON.stringify([signature(config), issuePolicy(config), config.maxSpecRepairs ?? 2])
 
 function evidenceDir(root, item) {
   if (!Number.isSafeInteger(item.attempt) || item.attempt < 1) throw new Hold('Invalid attempt')
@@ -562,35 +584,67 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
   }
   const out = evidenceDir(root,item)
   const event = (stage, data) => transition(root,item,stage,data)
-  const {id,title,body,kind,dependsOn,attempt} = item
+  const {id,title,body,kind,type,dependsOn,attempt} = item
   const request = (purpose,ref) => allocate({purpose,ref,id,attempt,out})
   let work
   let spec = '', feedback = '', checks = '', diff = '', round = 0, review
   const policyKey = signature(config)
+  const liveKey = runSignature(config)
   function verifyConfig() {
-    if (readConfig && signature(readConfig()) !== policyKey)
+    if (readConfig && runSignature(readConfig()) !== liveKey)
       throw new Hold('Merge policy or checks changed. Restart the coordinator.')
   }
-  async function stage(role,{cwd,branch}) {
+  // Only coordinator-observed timings and known numeric counters can enter
+  // metrics. A telemetry error must never replay a successful side effect.
+  function recordMetric(stage,ok,durationMs,result) {
+    try {
+      let raw
+      try { raw = result?.usage } catch { raw = undefined }
+      const usage = {}
+      for (const name of ['inputTokens','outputTokens','cachedInputTokens','steps']) {
+        const n = raw?.[name]
+        if (Number.isSafeInteger(n) && n >= 0) usage[name] = n
+      }
+      const row = {at:now(),stage,ok,durationMs:Math.max(0,Math.round(durationMs)),usage}
+      const { O_APPEND,O_CREAT,O_WRONLY,O_NOFOLLOW } = fs.constants
+      fs.appendFileSync(path.join(out,'metrics.jsonl'),JSON.stringify(row)+'\n',
+        {flag:O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW,mode:0o600})
+    } catch { /* Best effort. Never surface worker data in diagnostics. */ }
+  }
+  async function measure(stage,action) {
+    const start = performance.now()
+    let ok = false, result
+    try {
+      result = await action()
+      ok = result !== false
+      return result
+    } finally { recordMetric(stage,ok,performance.now()-start,result) }
+  }
+  const stage = (role,work,planning) => measure(planning?.phase ?? role,
+    () => perform(role,work,planning))
+  async function perform(role,{cwd,branch},planning) {
+    const phase = planning?.phase ?? role
+    const turn = planning?.round ?? round
     signal?.throwIfAborted()
-    event(role, {round})
+    event(phase, {round:turn})
     const before = head(cwd)
     const recordDispatch = receipt => fs.appendFileSync(path.join(out,'room.jsonl'),
       JSON.stringify({ at:now(), ...receipt }) + '\n', {mode:0o600})
-    const result = await invoke({role,cwd,attempt,recordDispatch,ticket:{id,title,body,kind,dependsOn:[...dependsOn]},spec,
+    const result = await invoke({role,cwd,attempt,recordDispatch,ticket:{id,title,body,kind,type,entry:item.entry,dependsOn:[...dependsOn]},spec,
       feedback: role === 'repair' ? feedback : '',
-      base:item.base,head:before,diff,checks,round,signal})
+      base:item.base,head:before,diff,checks,round,signal,...planning})
     if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('Empty ' + role + ' result')
     const evidence = JSON.stringify({head:before,text:result.text},null,2)
-    fs.writeFileSync(path.join(out, round + '-' + role + '.json'), evidence)
-    if (role === 'review') review = evidence
+    fs.writeFileSync(path.join(out, turn + '-' + phase + '.json'), evidence)
+    if (phase === 'review') review = evidence
     signal?.throwIfAborted()
     if (head(cwd) !== before || git(cwd,'branch','--show-current').trim() !== branch)
       throw new Hold('Worker changed Git history')
-    if (role !== 'build' && role !== 'repair') clean(cwd,before)
+    if (planning || (role !== 'build' && role !== 'repair')) clean(cwd,before)
     return result
   }
-  async function test({cwd,branch},phase,changed,base) {
+  const test = (tree,phase,changed,base) => measure(phase,() => verifyTree(tree,phase,changed,base))
+  async function verifyTree({cwd,branch},phase,changed,base) {
     event(phase, {round})
     const before = head(cwd)
     // Read only regular Git blobs from the checked diff. Never follow a worktree path.
@@ -623,7 +677,50 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     signal?.throwIfAborted()
     work = await request('work',item.base)
     item.branch = work.branch
-    spec = (await stage('spec',work)).text
+    // A nonempty reply may still violate the stage protocol. Delay accounting
+    // until the parser accepts it, or attribute a rejection to its own phase.
+    let pending
+    function finish(ok) {
+      if (pending) recordMetric(pending.phase,ok,pending.duration,pending.result)
+      pending = undefined
+    }
+    const checked = await planSpec({
+      item, checkpoint:(stage,data) => {
+        finish(stage !== 'spec-gate' || data.ok !== false || pending?.phase !== 'spec-check')
+        if (stage === 'spec-gate') recordMetric(stage,data.ok,data.durationMs)
+        event(stage,data)
+      }, repairs:config.maxSpecRepairs ?? 2,
+      run:async (phase,current,reason,answers,step) => {
+        const role = planningRole(phase,item.entry)
+        finish(true)
+        const start = performance.now()
+        pending = {phase}
+        try {
+          pending.result = await perform(role,work,{phase,answers,round:step,spec:current,feedback:reason})
+          return pending.result.text
+        } finally { pending.duration = performance.now() - start }
+      }
+    }).catch(error => { finish(false); throw error })
+    finish(true)
+    if (!checked) {
+      await work.release(item.base)
+      work = undefined
+      delete item.branch
+      item.state = 'needs-clarification'
+      return event(item.state,{questionId:item.planning.pending.questionId})
+    }
+    verifyConfig()
+    signal?.throwIfAborted()
+    spec = JSON.stringify(checked.spec)
+    event('issue',{provider:config.issues.provider,digest:checked.digest})
+    try {
+      const register = () => ensureIssue(root,config.issues,{id,title,type,...checked,previous:item.issue,signal,beforeCreate:verifyConfig})
+      item.issue = config.issues.provider === 'none' ? await register() : await measure('issue',register)
+    } catch (error) {
+      throw new Hold('Issue: ' + error.message)
+    }
+    event('issue-ready',{provider:item.issue.provider,number:item.issue.number})
+    verifyConfig()
     for (;;) {
       await stage(round ? 'repair':'build', work)
       git(work.cwd,'add','-A')
@@ -746,7 +843,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     leases.delete(id)
     await serialize(async () => {
       signal?.throwIfAborted()
-      await integrate()
+      await measure('integrate',integrate)
     })
     await work?.release(item.head,item.state === 'pr-ready' ? prRef(item)+'head' : undefined)
   } catch (err) {
@@ -754,7 +851,16 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     // in 'running'. The next coordinator reconciles it against Git before retry.
     if (item.state === 'merged') throw err
     if (signal?.aborted && item.state === 'merge-queued') return
+    if (work && !item.head && ['issue','spec-gate','clarify'].includes(item.stage)) {
+      try {
+        clean(work.cwd,item.base)
+        await work.release(item.base)
+        work = undefined
+        delete item.branch
+      } catch { /* keep unexpected changes for operator inspection */ }
+    }
     work?.retain()
+    if (err instanceof SpecBlocked) err = new Hold(err.message)
     item.state = err instanceof Hold ? 'held' : 'failed'
     if (err instanceof Hold) {
       item.error = err.message
@@ -772,11 +878,12 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
 export async function run(root, config, invoke, {watch=false,signal,readConfig,autoMerge,workspaces=workspaceProvider(root,config)}={}) {
   root = fs.realpathSync(root)
   const approval = approvalPolicy(config)
-  config = {...config, docs:docPolicy(config), merge:mergePolicy(config), delivery:deliveryPolicy(config)}
+  config = {...config, issues:issuePolicy(config), docs:docPolicy(config), merge:mergePolicy(config), delivery:deliveryPolicy(config)}
   if (approval) config.approval = approval
   const {baseBranch,concurrency=2,maxRepairs=1,check:argv,pollMs=1000,checkTimeoutMs=300000} = config
   if (fs.realpathSync(git(root,'rev-parse','--show-toplevel').trim()) !== root) throw Error('Expected repository root')
-  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64 ||
+  if (!Number.isInteger(config.maxSpecRepairs ?? 2) || (config.maxSpecRepairs ?? 2) < 0 || (config.maxSpecRepairs ?? 2) > 8 ||
+      !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64 ||
       !Number.isInteger(maxRepairs) || maxRepairs < 0 || maxRepairs > 50 ||
       [pollMs,checkTimeoutMs].some(ms=>!Number.isInteger(ms) || ms < 1 || ms > 2_147_483_647) ||
       !Array.isArray(config.checkEnv ?? []) || (config.checkEnv ?? []).some(name =>

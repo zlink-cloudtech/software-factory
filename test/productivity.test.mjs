@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { enqueue, retry, run, status } from '../src/engine.mjs'
+import { specReply } from './worker-fixture.mjs'
 import { deliveryPrompt, inspectDelivery } from '../src/productivity.mjs'
 
 const cli = fileURLToPath(new URL('../bin/factory.mjs', import.meta.url))
-const config = {baseBranch:'main',check:[process.execPath,'-e','console.log("project checks")']}
+const config = {issues:{provider:'none'},baseBranch:'main',check:[process.execPath,'-e','console.log("project checks")']}
 function project(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'factory-kind-')))
   t.after(() => rmSync(root, {recursive:true,force:true}))
@@ -39,12 +40,17 @@ test('add preserves JSON, validates kind and supports old queues, dependencies a
   }
   const [base, api] = status(cwd)
   assert.equal(api.kind,'mcp')
+  assert.equal(api.entry,'product')
   delete base.kind
+  delete base.entry
   const queue = join(cwd,'.factory/state/queue')
   writeFileSync(join(queue,'base.json'),JSON.stringify(base))
   writeFileSync(join(queue,'api.json'),JSON.stringify({...api,state:'held'}))
   assert.equal(status(cwd)[0].kind,'software')
-  assert.equal(retry(cwd,'api').kind,'mcp')
+  assert.equal(status(cwd)[0].entry,'product')
+  const retried = retry(cwd,'api')
+  assert.equal(retried.kind,'mcp')
+  assert.equal(retried.entry,'product')
 })
 
 test('all roles get docs and only the requested specialist guide, including without installation', t => {
@@ -114,20 +120,22 @@ test('failed evidence triggers repair before review, and is rechecked on the mer
   const root = project(t)
   enqueue(root,{id:'demo',title:'Produce a skill',kind:'skill'})
   const roles = []
-  const [result] = await run(root,config,async ({ticket,role,cwd,feedback,checks}) => {
+  const [result] = await run(root,config,async task => {
+    const {ticket,role,cwd,feedback,checks} = task
     assert.equal(ticket.kind,'skill')
+    assert.equal(ticket.type,'doc')
     roles.push(role)
     if (role === 'build') writeFileSync(join(cwd,'unrelated.txt'),'not a skill')
-    if (role === 'repair') {
+    if ((task.phase ?? role) === 'repair') {
       assert.match(feedback,/SKILL.md/)
       assert.equal(JSON.parse(checks).skipped,true)
       mkdirSync(join(cwd,'demo'))
       writeFileSync(join(cwd,'demo/SKILL.md'),'---\nname: demo\ndescription: Run a demo\n---\nRun the command.')
     }
-    return {text:'evidence',verdict:{review:'PASS',approve:'MERGE'}[role]}
+    return specReply(task) ?? {text:'evidence',verdict:{review:'PASS',approve:'MERGE'}[role]}
   })
   assert.equal(result.state,'merged',result.error)
-  assert.deepEqual(roles,['spec','build','repair','review'])
+  assert.deepEqual(roles,['spec','spec','tech','review','build','repair','review'])
   for (const phase of ['check','integration-check']) {
     const evidence = JSON.parse(readFileSync(join(root,'.factory/state/runs/demo/1/1-' + phase + '.json')))
     assert.equal(evidence.delivery.evidence.skill,'demo/SKILL.md')
@@ -138,9 +146,10 @@ test('failed evidence triggers repair before review, and is rechecked on the mer
 test('a symlink cannot supply README evidence', async t => {
   const root = project(t)
   enqueue(root,{id:'guide',title:'Write docs',kind:'readme'})
-  const [result] = await run(root,config,async ({role,cwd}) => {
+  const [result] = await run(root,config,async task => {
+    const {role,cwd} = task
     if (role === 'build') symlinkSync(cli,join(cwd,'README.md'))
-    return {text:'done'}
+    return specReply(task) ?? {text:'done'}
   })
   assert.equal(result.state,'held')
   assert.match(result.error,/type change/)

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { docPolicy, docPrompt } from '../src/doc-policy.mjs'
 import { enqueue, run } from '../src/engine.mjs'
+import { specReply } from './worker-fixture.mjs'
 import { createInvoker } from '../src/invoke.mjs'
 
 const cli = fileURLToPath(new URL('../bin/factory.mjs', import.meta.url))
@@ -55,7 +56,7 @@ test('factory docs check respects the project and local override without rewriti
 
 test('all native roles share the same runtime policy and translation prompt',async t => {
   const cwd = temp(t)
-  const roles = ['spec','build','review','repair','approve']
+  const roles = ['spec','tech','build','review','repair','approve']
   const team = {name:'test',roles:Object.fromEntries(roles.map(role=>[role,role]))}
   const invoke = createInvoker(cwd,{
     docs:bilingual,runner:'command',
@@ -96,10 +97,11 @@ function repo(t, withReadme = true) {
 test('a legacy single-language project does not silently publish an unrequested translation', async t => {
   const root = repo(t)
   enqueue(root,{id:'single',title:'doc',body:'guide',dependsOn:[]})
-  const [ticket] = await run(root,{baseBranch:'main',maxRepairs:0,check:[process.execPath,'-v']},
-    async ({role,cwd}) => {
+  const [ticket] = await run(root,{issues:{provider:'none'},baseBranch:'main',maxRepairs:0,check:[process.execPath,'-v']},
+    async task => {
+      const {role,cwd} = task
       if (role === 'build') writeFileSync(join(cwd,'README.zh.md'),'# 额外译文')
-      return {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
+      return specReply(task) ?? {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
     })
   assert.equal(ticket.state,'held')
   const evidence = JSON.parse(readFileSync(join(root,'.factory/state/runs/single/1/0-check.json'),'utf8'))
@@ -110,22 +112,23 @@ test('a legacy single-language project does not silently publish an unrequested 
 test('a stale translation goes to repair and the commit pair is rechecked at integration', async t => {
   const root = repo(t)
   enqueue(root,{id:'pair',title:'doc',body:'translate',dependsOn:[]})
-  const config = {docs:bilingual,baseBranch:'main',check:[process.execPath,'-e','process.exit(0)']}
+  const config = {docs:bilingual,issues:{provider:'none'},baseBranch:'main',check:[process.execPath,'-e','process.exit(0)']}
   const stages = []
-  const [ticket] = await run(root,config,async ({role,cwd,feedback})=>{
-    stages.push(role)
+  const [ticket] = await run(root,config,async task=>{
+    const {role,cwd,feedback} = task
+    stages.push(task.phase ?? role)
     if (role === 'build') {
       writeFileSync(join(cwd,'README.md'),'# 新版\n\n正文。')
       writeFileSync(join(cwd,'README.en.md'),'# Old  \n\nBody.\n')
     }
-    if (role === 'repair') {
+    if ((task.phase ?? role) === 'repair') {
       assert.match(feedback,/README\.en\.md/)
       writeFileSync(join(cwd,'README.en.md'),'# New\n\nBody.')
     }
-    return {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
+    return specReply(task) ?? {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
   })
   assert.equal(ticket.state,'merged',ticket.error)
-  assert.deepEqual(stages,['spec','build','repair','review'])
+  assert.deepEqual(stages,['spec','clarify','tech','spec-check','build','repair','review'])
   const evidence = phase => JSON.parse(readFileSync(join(root,'.factory/state/runs/pair/1',phase+'.json'),'utf8'))
   assert.equal(evidence('0-check').skipped,true)
   assert.equal(evidence('1-check').docs.ok,true)
@@ -142,14 +145,15 @@ for (const [kind, file, translated, state] of [
   test(kind + ' with ' + file + (translated ? ' and translation' : '') + ' is ' + state, async t => {
     const root = repo(t, false)
     enqueue(root,{id:'guide',title:'doc',body:'write',kind,dependsOn:[]})
-    const config = {docs:bilingual,baseBranch:'main',maxRepairs:0,check:[process.execPath,'-v']}
-    const [ticket] = await run(root,config,async ({role,cwd})=>{
+    const config = {docs:bilingual,issues:{provider:'none'},baseBranch:'main',maxRepairs:0,check:[process.execPath,'-v']}
+    const [ticket] = await run(root,config,async task=>{
+      const {role,cwd} = task
       if (role === 'build') {
         mkdirSync(join(cwd,'pkg'))
         writeFileSync(join(cwd,file),'# 使用说明\n\n正文。')
         if (translated) writeFileSync(join(cwd,'pkg/README.en.md'),'# Guide\n\nBody.')
       }
-      return {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
+      return specReply(task) ?? {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
     })
     assert.equal(ticket.state,state,ticket.error)
     const evidence = JSON.parse(readFileSync(join(root,'.factory/state/runs/guide/1/0-check.json'),'utf8'))
@@ -161,10 +165,11 @@ for (const [kind, file, translated, state] of [
 test('whitespace-only edits to primary text need no translation churn', async t => {
   const root = repo(t)
   enqueue(root,{id:'format',title:'doc',body:'format',dependsOn:[]})
-  const config = {docs:bilingual,baseBranch:'main',maxRepairs:0,check:[process.execPath,'-v']}
-  const [ticket] = await run(root,config,async ({role,cwd})=>{
+  const config = {docs:bilingual,issues:{provider:'none'},baseBranch:'main',maxRepairs:0,check:[process.execPath,'-v']}
+  const [ticket] = await run(root,config,async task=>{
+    const {role,cwd} = task
     if (role === 'build') writeFileSync(join(cwd,'README.md'),'# 旧版   \n\n正文。\n')
-    return {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
+    return specReply(task) ?? {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
   })
   assert.equal(ticket.state,'merged',ticket.error)
 })

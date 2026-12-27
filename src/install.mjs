@@ -5,6 +5,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { botMap, orcaNameKey, orcaTeam as normalizeTeam } from './contract.mjs'
+import { assertCurrentBinding } from './adapters/roster.mjs'
 import { TARGETS, adapters } from './adapters/targets.mjs'
 import { sharedSkillPath } from './shared-skills.mjs'
 
@@ -265,6 +266,7 @@ function selectInstance(record, instance, bind) {
   }
 
   const index = history.findIndex(item => sameInstance(item.orcaTeam, instance))
+  if (index !== -1) assertCurrentBinding(history[index])
   if (index !== -1 && (bind || !hasNativeBindings(history[index]))) {
     const [prior] = history.splice(index, 1)
     if (hasNativeBindings(prior)) {
@@ -298,6 +300,7 @@ export function checkBots(root, botsDir) {
       typeof record.hashes !== 'object' || Array.isArray(record.hashes)) {
     throw new Error('安装记录无效或团队不一致 ' + manifest)
   }
+  assertCurrentBinding(record)
   const instance = record.orcaTeam === undefined ? {} : { orcaTeam: normalizeTeam(record.orcaTeam) }
   const matches = (base, relative, key = relative) => {
     const path = fileAt(base, relative)
@@ -379,6 +382,7 @@ export function install(root, source, target, { dryRun = false, botsDir, takeove
     instance = normalizeTeam(orcaTeam === undefined ? record.orcaTeam : orcaTeam)
     selectInstance(record, instance, Boolean(botsDir))
   }
+  if (adapter.nativeBots) assertCurrentBinding(record)
   const changes = []
   const planned = new Set()
   const kept = []

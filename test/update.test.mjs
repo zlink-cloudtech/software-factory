@@ -90,6 +90,28 @@ test('project-only Orca retains the instance and does not require HOME bots', t 
   assert.match(run('update', 'agents', 'orca', '--team-name', 'One').stderr, /未绑定/)
 })
 
+test('project-only six-role receipts gain the tech projection without binding an ID', t => {
+  const { root, json } = fixture(t)
+  json('install', 'orca', '--team-name', 'Legacy', '--project-only')
+  const receipt = join(root, '.factory/installs/orca.json')
+  const old = JSON.parse(read(receipt))
+  delete old.projectBots.tech
+  for (const file of ['SKILL.md', 'SOUL.md']) {
+    const key = '.factory/tools/orca/bots/tech/' + file
+    delete old.hashes[key]
+    rmSync(join(root,key))
+  }
+  writeJson(receipt, old)
+  const [preview] = json('update', 'orca', '--dry-run').results
+  assert.ok(preview.changed.includes('.factory/tools/orca/bots/tech/SKILL.md'))
+  assert.deepEqual(JSON.parse(read(receipt)),old)
+  assert.deepEqual(json('update', 'orca').results[0].changed, preview.changed)
+  const current = JSON.parse(read(receipt))
+  assert.equal(current.projectBots.tech, 'Legacy Tech Planner')
+  assert.equal(current.orcaBotIds, undefined)
+  assert.equal(json('bots').ok, true)
+})
+
 test('an older global CLI does not downgrade a newer installed bundle', t => {
   const { root, json, run } = fixture(t)
   json('install', 'codex')
@@ -117,12 +139,48 @@ function withBots(t, prefix = 'QA') {
   }
   const roster = JSON.stringify({ ok: true, result: { bots } })
   writeFileSync(join(home, 'orca'), '#!' + process.execPath + '\nconsole.log(' + JSON.stringify(roster) + ')\n', { mode: 0o755 })
-  // No group database in this fixture. The six bindings are still durable.
+  // No group database in this fixture. The seven bindings are still durable.
   const binding = run('install', 'orca', '--bots', '--wait')
   assert.equal(binding.status, 1)
   assert.equal(JSON.parse(binding.stdout).group.status, 'pending')
   return { ...context, dir }
 }
+
+test('six pinned identities require a fresh instance even if a same-name tech bot exists', t => {
+  const { dir, root, json, run } = withBots(t)
+  const receipt = join(root, '.factory/installs/orca.json')
+  const old = JSON.parse(read(receipt))
+  delete old.orcaBots.tech
+  delete old.orcaBotIds.tech
+  old.skillsOnlyBots = old.skillsOnlyBots.filter(name => name !== 'QA Tech Planner')
+  for (const key of Object.keys(old.hashes)) {
+    if (key.startsWith('bot/QA Tech Planner/')) delete old.hashes[key]
+  }
+  writeJson(receipt, old)
+  const skill = join(dir, 'tech/skills/standard-factory/SKILL.md')
+  writeFileSync(skill, 'unbound bot')
+  for (const args of [
+    ['bots'], ['bots','--native'], ['group','--dry-run'], ['install','orca','--bots','--wait'],
+    ['install','orca','--setup'], ['update','orca'], ['update','orca','--latest','--dry-run']
+  ]) {
+    const result = run(...args)
+    assert.equal(result.status, 1, args.join(' '))
+    assert.match(result.stderr, /旧六岗.*tech.*--setup.*--team-name.*--bot-prefix/)
+    assert.deepEqual(JSON.parse(read(receipt)), old)
+    assert.equal(read(skill), 'unbound bot')
+  }
+  const options = ['--team-name','New Team','--bot-prefix','New']
+  const preview = json('install','orca','--setup','--dry-run',...options)
+  assert.ok(preview.setup.bots.some(b => b.role === 'tech' && b.name === 'New Tech Planner'))
+  assert.deepEqual(JSON.parse(read(receipt)), old)
+  json('install','orca','--project-only',...options)
+  const current = JSON.parse(read(receipt))
+  assert.equal(current.orcaBotIds, undefined)
+  assert.deepEqual(current.previousBindings[0].orcaBotIds, old.orcaBotIds)
+  assert.match(run('install','orca','--team-name','QA','--bots').stderr,/旧六岗/)
+  assert.deepEqual(JSON.parse(read(receipt)), current)
+  assert.equal(read(skill), 'unbound bot')
+})
 
 test('update checks the exact Orca name and prefix before download or writes', t => {
   const { dir, run, json, oldFile } = withBots(t, 'QA Dev')

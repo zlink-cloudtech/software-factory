@@ -35,13 +35,13 @@ factory retry <id>
 
 `factory install` 先在临时目录构建目标平台，再安装到目标项目，不改动任何 `dist/`。平台包位于 `.factory/tools/<platform>/`，项目技能入口 `.agents/skills/<team>-factory-<platform>/SKILL.md`，安装记录位于 `.factory/installs/<platform>.json`。多个平台可共存。先用 `--dry-run` 预览。安装器保留项目已有的非托管 `AGENTS.md`、`orca.yaml` 与 `.agents/plugins/marketplace.json`，拒绝覆盖本地改过的托管文件。升级适配时重跑对应安装命令。
 
-`standard` 包含协调员和五个岗位。`Factory Coordinator` 只建议拆单、跟踪进度和汇总复盘，由操作员决定入队与重试。其余[岗位及默认名称](#原生群派单)由 `src/contract.mjs` 的 `botMap` 给出。只有 `build` 和 `repair` 能在获派工作树内写文件。
+`standard` 包含协调员和六个岗位。`Factory Coordinator` 只建议拆单、跟踪进度和汇总复盘，由操作员决定入队与重试。其余[岗位及默认名称](#原生群派单)由 `src/contract.mjs` 的 `botMap` 给出。只有 `build` 和 `repair` 能在获派工作树内写文件。
 
 | 平台 | 项目内安装内容 |
 | --- | --- |
-| `orca` | 项目级 `orca.yaml`、`.factory/tools/orca/bots/<role>/SOUL.md` 与 `SKILL.md` 六份岗位定义、原生侧栏 `orca-plugin.json` 与 `panel/index.html` |
-| `codex` | `.codex/agents/` 下六个岗位 TOML，项目 `.agents/plugins/marketplace.json`（已存在则保留），`.factory/tools/codex/` 下 `plugin.json`、`.codex-plugin/plugin.json` 和 `skills/` |
-| `dsh` | `.factory/tools/dsh/` 下 `package.json`、`cordis.patch.yml` 与 `skills/<team>-dsh-<role>/`，不写入 `.agents/skills/` 下的六个岗位技能 |
+| `orca` | 项目级 `orca.yaml`、`.factory/tools/orca/bots/<role>/SOUL.md` 与 `SKILL.md` 七份岗位定义、原生侧栏 `orca-plugin.json` 与 `panel/index.html` |
+| `codex` | `.codex/agents/` 下七个岗位 TOML，项目 `.agents/plugins/marketplace.json`（已存在则保留），`.factory/tools/codex/` 下 `plugin.json`、`.codex-plugin/plugin.json` 和 `skills/` |
+| `dsh` | `.factory/tools/dsh/` 下 `package.json`、`cordis.patch.yml` 与 `skills/<team>-dsh-<role>/`，不写入 `.agents/skills/` 下的七个岗位技能 |
 
 安装完所需适配后，运行 `factory init --runner codex`、`factory init --runner dsh` 或 `factory init --runner orca` 生成 `.factory/config.json`。重复执行 `init` 会补全 `.gitignore` 并保留原配置。
 
@@ -76,35 +76,37 @@ Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管�
 <a id="orca-run"></a>
 ## 用 Orca 执行工单
 
-`factory install orca` 生成项目版 Orca 配置、六份岗位定义与原生侧栏。六个岗位的 `SOUL.md` 和 `SKILL.md` 位于 `.factory/tools/orca/bots/<role>/`，项目级 `orca.yaml` 提供启动命令，`orca-plugin.json` 提供静态侧栏。安装默认只在项目内写入，不需要预建原生 bot，也不改 `HOME`。
+`factory install orca` 生成项目版 Orca 配置、七份岗位定义与原生侧栏。七个岗位的 `SOUL.md` 和 `SKILL.md` 位于 `.factory/tools/orca/bots/<role>/`，项目级 `orca.yaml` 提供启动命令，`orca-plugin.json` 提供静态侧栏。安装默认只在项目内写入，不需要预建原生 bot，也不改 `HOME`。
 
-在普通终端运行 `factory run --watch` 即可。执行队列的是独立的 `factory run` 进程。默认运行器由 `runner` 指定，`runners` 可按岗位覆盖。任何岗位使用 `orca` 都要求已命名的活动实例、六个不同的已绑定机器人 ID 和对应的本机原生群。核验失败时不会领取工单，也不会改走私聊。
+在普通终端运行 `factory run --watch` 即可。执行队列的是独立的 `factory run` 进程。默认运行器由 `runner` 指定，`runners` 可按岗位覆盖。任何岗位使用 `orca` 都要求已命名的活动实例、七个不同的已绑定机器人 ID 和对应的本机原生群。核验失败时不会领取工单，也不会改走私聊。
 
 ### 项目团队实例
 
-`--team` 选择团队模板，`--team-name` 设置实例的显示名，`--bot-prefix` 设置实例的原生机器人名前缀。三者分开：`--team` 只是模板，另外两个决定本项目的原生名称。默认团队为 Factory Team，六个岗位为 `Factory Coordinator`、`Factory Planner`、`Factory Builder`、`Factory Inspector`、`Factory Fixer`、`Factory Approver`。`--team-name MyName` 得到 MyName Team 与 MyName 六岗；`--bot-prefix` 单独覆盖岗位前缀。例如：
+原有六岗 Orca 的机器人和群保持不变。升级时使用未占用的名称与前缀，例如 `factory install orca --setup --team-name Next --bot-prefix Next` 创建独立七岗团队。原地刷新无法确认新增技术岗的身份。切换后用 `factory bots --native` 与 `factory group --dry-run` 核对。
+
+`--team` 选择团队模板，`--team-name` 设置实例的显示名，`--bot-prefix` 设置实例的原生机器人名前缀。三者分开：`--team` 只是模板，另外两个决定本项目的原生名称。默认团队为 Factory Team，七个岗位为 `Factory Coordinator`、`Factory Planner`、`Factory Tech Planner`、`Factory Builder`、`Factory Inspector`、`Factory Fixer`、`Factory Approver`。`--team-name MyName` 得到 MyName Team 与 MyName 七岗；`--bot-prefix` 单独覆盖岗位前缀。例如：
 
 ```sh
 factory install orca --team standard --team-name "Payments 工厂" --bot-prefix Payments
 ```
 
-这会生成独立的项目团队，原生名称为 `Payments Coordinator`、`Payments Planner`、`Payments Builder`、`Payments Inspector`、`Payments Fixer`、`Payments Approver`，以 `Payments` 替换默认模板中的 `Factory`。首次安装只生成 Orca 团队计划，尚未注册的机器人报告 `pending`；普通安装不在 Orca 聊天里发卡，新机器人的注册走 `--setup`（或选用下文的可选发卡方式）。生效的实例保存在 `.factory/installs/orca.json`，旧的 `orcaBots` 映射被实例路由替代，不再生效。同一项目同时只有一个活动实例；同名但成员不同的群不修改，旧机器人保持不变。
+这会生成独立的项目团队，原生名称为 `Payments Coordinator`、`Payments Planner`、`Payments Tech Planner`、`Payments Builder`、`Payments Inspector`、`Payments Fixer`、`Payments Approver`，以 `Payments` 替换默认模板中的 `Factory`。首次安装只生成 Orca 团队计划，尚未注册的机器人报告 `pending`；普通安装不在 Orca 聊天里发卡，新机器人的注册走 `--setup`（或选用下文的可选发卡方式）。生效的实例保存在 `.factory/installs/orca.json`，旧的 `orcaBots` 映射被实例路由替代，不再生效。同一项目同时只有一个活动实例；同名但成员不同的群不修改，旧机器人保持不变。
 
 执行 `factory workflow` 查看当前团队模板的阶段与岗位机器人映射。用 `factory bots --native` 核对原生身份与暂停状态，用 `factory bots` 核对托管技能和身份文件。
 
 ### 准备原生机器人
 
-普通终端执行 `factory install orca --team-name MyName --setup` 即可开始，不需要已有机器人或聊天会话。加 `--dry-run` 只预览六岗名称、用途和群名，不访问 Orca。`--setup` 不与 `--takeover`、`--wait`、`--bots`、`--project-only` 共用。
+普通终端执行 `factory install orca --team-name MyName --setup` 即可开始，不需要已有机器人或聊天会话。加 `--dry-run` 只预览七岗名称、用途和群名，不访问 Orca。`--setup` 不与 `--takeover`、`--wait`、`--bots`、`--project-only` 共用。
 
 - **新团队**　工厂先检查本机名单。在 macOS 上，若 Orca 辅助功能能识别本机的空白表单，工厂会预填名称和用途。机主选择 Agent 并点击 **Create bot**。锁屏或控件无法识别时，按终端提示从 **Bots → + → New bot → Start from scratch** 创建。终端会等待新的 ID，按 Ctrl+C 可退出。
-- **同名机器人或中途退出**　尚未绑定的同名机器人会让引导停止。若要保留它们作为其他团队，请换用新前缀。若要使用这些机器人，请核对六个名称并补齐缺少的岗位，然后用相同的团队名和前缀执行 `factory install orca --team-name MyName --bots --wait`。`--bots --wait` 只等待六个原生机器人就绪；群聊未同步成群时命令退出码为 1，输出中的 `group.status` 为 `pending`，按 `group.next` 的提示重试。
-- **可选的创建卡片**　已经有机器人时，可先安装项目文件，再从该机器人聊天中运行 `factory bots --offer --agent dsh`。这条命令会向机主发出六张创建卡片。加 `--dry-run` 可只做预检。若卡片已经发出，请先处理卡片，避免重复创建。
+- **同名机器人或中途退出**　尚未绑定的同名机器人会让引导停止。若要保留它们作为其他团队，请换用新前缀。若要使用这些机器人，请核对七个名称并补齐缺少的岗位，然后用相同的团队名和前缀执行 `factory install orca --team-name MyName --bots --wait`。`--bots --wait` 只等待七个原生机器人就绪；群聊未同步成群时命令退出码为 1，输出中的 `group.status` 为 `pending`，按 `group.next` 的提示重试。
+- **可选的创建卡片**　已经有机器人时，可先安装项目文件，再从该机器人聊天中运行 `factory bots --offer --agent dsh`。这条命令会向机主发出七张创建卡片。加 `--dry-run` 可只做预检。若卡片已经发出，请先处理卡片，避免重复创建。
 
 ### 绑定、群同步与升级
 
-`--setup` 和 `--bots --wait` 均会核对六个唯一 ID、安装技能，再尝试同步原生群。两者都保留原来的 `SOUL.md`。普通 `factory install orca` 可以升级已绑定实例并同步群。`--project-only` 跳过原生同步。
+`--setup` 和 `--bots --wait` 均会核对七个唯一 ID、安装技能，再尝试同步原生群。两者都保留原来的 `SOUL.md`。普通 `factory install orca` 可以升级已绑定实例并同步群。`--project-only` 跳过原生同步。
 
-自动建群针对 macOS Orca 1.4.321，需要已解锁、授予辅助功能权限并显示 Bots 侧栏。使用 `factory group --dry-run` 通过 sqlite3 只读核对群名和六个成员 ID，手工建立群聊后先用它验证群名与成员。若群缺失，使用 `factory group` 补建，或在 Bots → + → New group 手动选择六个成员。若默认群名不存在，工厂会识别唯一一个仅包含相同六个本机 ID 的手工群，沿用实际群名并返回 `expectedName`。同名冲突或多个候选群会使同步停止。锁屏时自动建群不会点击界面：`factory group --wait` 只做只读探测，等待屏幕解锁后核验并至多创建一次，Ctrl+C 可停止等待；创建失败不重试，群状态不确定时先核对原生群再处理。
+自动建群针对 macOS Orca 1.4.321，需要已解锁、授予辅助功能权限并显示 Bots 侧栏。使用 `factory group --dry-run` 通过 sqlite3 只读核对群名和七个成员 ID，手工建立群聊后先用它验证群名与成员。若群缺失，使用 `factory group` 补建，或在 Bots → + → New group 手动选择七个成员。若默认群名不存在，工厂会识别唯一一个仅包含相同七个本机 ID 的手工群，沿用实际群名并返回 `expectedName`。同名冲突或多个候选群会使同步停止。锁屏时自动建群不会点击界面：`factory group --wait` 只做只读探测，等待屏幕解锁后核验并至多创建一次，Ctrl+C 可停止等待；创建失败不重试，群状态不确定时先核对原生群再处理。
 
 Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别保存，改动任一方的关联不会自动改动另一方的记录。
 
@@ -114,11 +116,12 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 
 ### 原生群派单
 
-启动前在项目根目录核对 `factory bots --native` 和 `factory group --dry-run`。确认各机器人有机主 Home、固定的群成员会话和所需的本机自动化权限。引擎只自动调度 `spec`、`build`、`repair` 和 `review`。
+启动前在项目根目录核对 `factory bots --native` 和 `factory group --dry-run`。确认各机器人有机主 Home、固定的群成员会话和所需的本机自动化权限。引擎只自动调度 `spec`、`tech`、`build`、`repair` 和 `review`。
 
 | 岗位 ID | 职责 | 机器人（默认前缀） |
 | --- | --- | --- |
-| `spec` | 规格 | `Factory Planner` |
+| `spec` | 产品规划 | `Factory Planner` |
+| `tech` | 技术规划 | `Factory Tech Planner` |
 | `build`、`repair` | 开发与修复 | `Factory Builder`、`Factory Fixer` |
 | `review` | 只读评审（只给证据） | `Factory Inspector` |
 | `approve` | 按需汇总证据，不自动流转 | `Factory Approver` |
@@ -297,6 +300,8 @@ GitHub 仓库的 `origin` 是唯一发布目标；本地 `approve`/`reject` 只�
 
 `dsh` runner 默认使用用户本机的 DSH 默认模型，发行包不再内置模型补丁。`dshPatches` 是可选的逐岗补丁路径，相对项目根目录解析，不配置时沿用用户默认模型。`workspaceProvider` 可选 `orca` 或 `git`，默认 `runner` 为 `orca` 时使用 `orca worktree`，其余 headless runner 使用 `git worktree`。
 
+四个规格阶段均为只读，包括 `spec-fix`。运行器收到的提示词首行含 `FACTORY_SPEC_PHASE` 与 `TYPE`，按提示中的 JSON 协议响应。以下写权限仅适用于代码交付阶段。
+
 Codex 和 DSH 对 `spec`、`review`、`approve` 使用只读权限，对 `build`、`repair` 使用工作区写权限。接入其他 agent 时可配置 `"runner": "command"` 和 `"command": ["my-agent", "--stdio"]`。程序从 stdin 读取提示词，在 stdout 返回最终结果，自行落实 `FACTORY_PERMISSION` 权限，按 `FACTORY_ROLE` 区分岗位。`review` 返回的证据文本不是裁定，`PASS`、`FAIL` 或其他模型文字都不触发流转。
 
 ## 产品与架构知识库示例
@@ -338,6 +343,7 @@ factory web --port 4317
 
 | 状态 | 恢复方法 |
 | --- | --- |
+| `needs-clarification` | 执行 `factory spec show ID`，按[逐题澄清流程](specification.md)回答当前问题 |
 | `needs-human` | 按[人工确认步骤](#合并门禁与人工批准)处理。重启后仍须等待人工决定 |
 | `merge-queued` | 保持 `--watch` 或重启 `factory run`。引擎复核已记录的入队依据，已批准的候选无需重复批准 |
 | `pr-ready` | `delivery.mode` 为 `pull-request` 且集成检查已通过，等待操作员在终端执行 `factory pr open <ID>`。重启不改变状态，基线保持不动。远端基线前进时先 `git pull --ff-only`，再重试 `factory pr open <ID>` 回到 `merge-queued` 用 `factory run` 重新集成 |
@@ -363,4 +369,4 @@ factory web --port 4317
 
 `factory retro` 输出报告，`factory retro --write` 生成 `.agents/notes/factory/` 下的复盘草稿。审核并提交新文件，避免下一批工单因工作树不干净而暂停。改进建议另开工单，独立复核后再将长期结论归入 `docs/`，详见[复盘与演进](evolution.md)。
 
-新增团队可参照 `teams/standard.json` 编写团队定义，保留协调员和五个模型岗位。在工厂仓库执行 `factory build --team billing` 构建示例团队 billing，随后在目标仓库执行 `factory install codex --team billing` 和 `factory init --team billing --runner codex`。已有项目需显式修改配置中的 `team`。
+新增团队可参照 `teams/standard.json` 编写团队定义，保留协调员和六个模型岗位。在工厂仓库执行 `factory build --team billing` 构建示例团队 billing，随后在目标仓库执行 `factory install codex --team billing` 和 `factory init --team billing --runner codex`。已有项目需显式修改配置中的 `team`。

@@ -18,6 +18,7 @@ const TEAM = {
   description: 'Builds and maintains software.',
   roles: {
     spec: '编写规格，检查中文与标点：“引号”和\\反斜杠\\。',
+    tech: 'Plan the technical tasks.',
     build: 'Implement it.\nWith tests.',
     review: 'Review it.',
     repair: 'Repair it.',
@@ -131,6 +132,8 @@ test('native packages share workflow data and reference the installed CLI withou
     }
     assert.match(agents, /web \[--port <port>\][^\n]*default 4317, 0 = auto/);
     assert.match(agents, /retro \[--write\][^\n]*print a retrospective. --write saves it/);
+    assert.ok(agents.includes('--entry product|technical'));
+    assert.ok(agents.includes('factory spec answer <id> <questionId> <answer>'));
     assert.ok(agents.includes('factory web '));
     assert.ok(agents.includes('factory retro [--write]'));
     const skill = readFileSync(join(dir, '.agents/skills/standard-factory/SKILL.md'), 'utf8');
@@ -145,6 +148,30 @@ test('native packages share workflow data and reference the installed CLI withou
     const all = Object.values(snapshot(dir)).join('\n');
     assert.doesNotMatch(all, /LEAK_|bin\/factory\.mjs|\/path\/to\/dist|factorySourceName/);
   }
+});
+
+test('legacy team templates inherit only the missing tech role in each package', () => {
+  const { src, out } = fakeSource();
+  const standard = JSON.parse(readFileSync(new URL('../teams/standard.json', import.meta.url)));
+  const legacy = structuredClone(TEAM);
+  delete legacy.roles.tech;
+  const file = join(src, 'teams/legacy.json');
+  writeFileSync(file, JSON.stringify(legacy));
+  build(src, out, 'legacy');
+  assert.deepEqual(JSON.parse(readFileSync(file)), legacy);
+  for (const target of TARGETS) {
+    const team = JSON.parse(readFileSync(join(out, target, 'teams/legacy.json')));
+    assert.deepEqual(team.roles, { ...legacy.roles, tech: standard.roles.tech });
+  }
+  const tech = parseToml(readFileSync(join(out, 'codex/.codex/agents/tech.toml'), 'utf8'));
+  assert.equal(tech.sandbox_mode, 'read-only');
+  assert.ok(tech.developer_instructions.includes(standard.roles.tech.prompt));
+  for (const path of ['orca/bots/tech/SOUL.md', 'dsh/skills/legacy-dsh-tech/SKILL.md']) {
+    assert.ok(readFileSync(join(out, path), 'utf8').includes(standard.roles.tech.prompt));
+  }
+  legacy.roles.tech = '';
+  writeFileSync(file, JSON.stringify(legacy));
+  assert.throws(() => build(src, out, 'legacy'), /role "tech" needs a non-empty prompt/);
 });
 
 test('native descriptors point at shipped plugin files and role skills', () => {
@@ -227,7 +254,7 @@ test('orca package has bot skills, coordinator and orca.yaml', () => {
   const { src, out } = fakeSource();
   build(src, out);
   const dir = join(out, 'orca');
-  assert.deepEqual(readdirSync(join(dir, 'bots')).sort(), ['approve', 'build', 'coordinator', 'repair', 'review', 'spec']);
+  assert.deepEqual(readdirSync(join(dir, 'bots')).sort(), ['coordinator', ...ROLES].sort());
   const bot = readFileSync(join(dir, 'bots/build/SKILL.md'), 'utf8');
   assert.match(bot, /^---\nname: standard-build\n/);
   assert.ok(bot.includes('Implement it.\nWith tests.'));
@@ -241,12 +268,12 @@ test('orca package has bot skills, coordinator and orca.yaml', () => {
   assert.ok(!/^\s+command:/m.test(yaml), 'orca.yaml must not use run.command');
   assert.ok(!/^run:/m.test(yaml), 'orca.yaml run must live under scripts');
   // Keep the Orca bot skill directory in the package.
-  for (const role of ['coordinator', 'spec', 'build', 'review', 'repair', 'approve']) {
+  for (const role of ['coordinator', ...ROLES]) {
     assert.ok(existsSync(join(dir, `bots/${role}/SKILL.md`)), `missing bots/${role}/SKILL.md`);
   }
 });
 
-test('DSH ships six role skills and no model patches', () => {
+test('DSH ships all role skills and no model patches', () => {
   const { src, out } = fakeSource();
   build(src, out);
   const dir = join(out, 'dsh');
@@ -293,14 +320,14 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     const agents = read(target + '/AGENTS.md');
     for (const stage of WORKFLOW) assert.ok(agents.includes(stage.next));
     assert.ok(agents.includes('项目负责人'));
-    for (const name of ['factory-docs', 'factory-skill-creator', 'factory-mcp-builder', 'factory-readme-creator']) {
+    for (const name of ['factory-docs', 'factory-spec', 'factory-skill-creator', 'factory-mcp-builder', 'factory-readme-creator']) {
       assert.ok(agents.includes(name));
       assert.ok(read(target + '/.agents/skills/sample-factory/SKILL.md').includes(name));
       assert.ok(read(target + '/skills/' + name + '/SKILL.md').includes('name: ' + name + '\n'));
     }
     assert.ok(agents.includes('.factory/tools/' + target + '/skills/'));
   }
-  assert.match(read('orca/orca.yaml'), /--runner orca.*已命名实例.*六个已绑定的机器人 ID.*原生群.*普通终端/);
+  assert.match(read('orca/orca.yaml'), /--runner orca.*已命名实例.*7 个已绑定的机器人 ID.*原生群.*普通终端/);
   assert.match(read('orca/AGENTS.md'), /persistent group session/);
   assert.match(read('orca/.agents/skills/sample-factory/SKILL.md'), /Orca automations and group receipts/);
   for (const role of ['coordinator', ...ROLES]) {
@@ -308,7 +335,7 @@ test('role prompts, workflow, bot mapping and permissions agree across targets',
     const toml = parseToml(read(`codex/.codex/agents/${role}.toml`));
     assert.equal(toml.sandbox_mode, permissionFor(role));
     if (definition.description) assert.equal(toml.description, definition.description);
-    const stage = WORKFLOW.find(s => s.role === role);
+    const stage = WORKFLOW.find(s => s.id === role);
     const artifacts = [toml.developer_instructions, read(`orca/bots/${role}/SOUL.md`),
       read(`orca/bots/${role}/SKILL.md`), read(`dsh/skills/sample-dsh-${role}/SKILL.md`)];
     for (const text of artifacts.slice(1, 3)) {

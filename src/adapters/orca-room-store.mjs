@@ -1,7 +1,7 @@
 import { withoutApprovalKeys } from '../approval.mjs'
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
-import { botMap, orcaGroupName } from '../contract.mjs'
+import { ORCA_ROLES, botMap, orcaGroupName } from '../contract.mjs'
 import { database, ensureGroup, sqlite } from './orca-groups.mjs'
 
 const valid = value => typeof value === 'string' && value.length > 0 && value.trim() === value && !/[\p{Cc}]/u.test(value)
@@ -28,22 +28,23 @@ function verifyRoom(room, {groupId,groupName}) {
   const members = room?.members
   if (room?.id !== groupId || room.name !== groupName ||
       (room.remoteMembers !== undefined && (!Array.isArray(room.remoteMembers) || room.remoteMembers.length)) ||
-      !Array.isArray(members) || members.length !== 6 ||
+      !Array.isArray(members) || members.length !== ORCA_ROLES.length ||
       !members.every(m => valid(m?.botId) && session(m.sessionId)) ||
-      new Set(members.map(m => m.botId)).size !== 6 || new Set(members.map(m => m.sessionId)).size !== 6) {
-    throw Error('Orca 群组、六岗 ID 或群成员会话缺失、冲突或已变更。')
+      new Set(members.map(m => m.botId)).size !== members.length ||
+      new Set(members.map(m => m.sessionId)).size !== members.length) {
+    throw Error('Orca 群组、岗位 ID 或群成员会话缺失、冲突或已变更。')
   }
   return members
 }
 
 export function resolveSeat({team,bots,role}, db = database) {
   const names = botMap({}, undefined, team)
-  if (!team || typeof role !== 'string' || !Object.hasOwn(names,role) || !Array.isArray(bots) || bots.length !== 6 ||
-      new Set(bots.map(b => b?.role)).size !== 6 ||
+  if (!team || typeof role !== 'string' || !Object.hasOwn(names,role) || !Array.isArray(bots) || bots.length !== ORCA_ROLES.length ||
+      new Set(bots.map(b => b?.role)).size !== bots.length ||
       !bots.every(b => typeof b?.role === 'string' && Object.hasOwn(names,b.role) && names[b.role] === b.name &&
-        (b.status === undefined || b.status === 'ready'))) throw Error('Orca 六岗机器人或指定岗位无效。')
+        (b.status === undefined || b.status === 'ready'))) throw Error('Orca 团队机器人或指定岗位无效。')
   const group = ensureGroup({name:orcaGroupName(team), bots, dryRun:true}, {database:db})
-  if (group.status !== 'ready') throw Error('尚未找到已绑定的 Orca 六岗群聊，请核对 factory group --dry-run。')
+  if (group.status !== 'ready') throw Error('尚未找到已绑定的 Orca 团队群聊，请核对 factory group --dry-run。')
   const seat = {groupId:group.id, groupName:group.name}
   const members = verifyRoom(snapshot(db,group.id).room,seat)
   if (!bots.every(bot => members.some(m => m.botId === bot.id))) throw Error('Orca 群组成员已变更。')

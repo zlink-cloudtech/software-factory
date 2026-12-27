@@ -46,6 +46,10 @@ function fixture(t) {
 test('seat resolves by role, exact bot IDs and a unique native room session without creating anything', t => {
   const f = fixture(t)
   assert.deepEqual(f.resolve(),seat)
+  assert.deepEqual(f.resolve({role:'tech'}), {
+    ...seat, botName:'Dev Tech Planner', botId:'bot-tech', sessionId:'bot-group-member-tech'
+  })
+  assert.throws(() => f.resolve({bots:bots.filter(b => b.role !== 'tech')}),/岗位/)
   assert.throws(() => f.resolve({role:'other'}),/岗位/)
   assert.throws(() => f.resolve({bots:[...bots.slice(1),bots[1]]}),/岗位/)
   assert.throws(() => f.resolve({bots:bots.map(b => ({...b,name:'other'}))}),/岗位/)

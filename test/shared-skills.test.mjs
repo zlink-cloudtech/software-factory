@@ -4,13 +4,15 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { ORCA_ROLES } from '../src/contract.mjs'
 import { build, targets } from '../src/build.mjs'
 import { checkBots, install } from '../src/install.mjs'
 import { sharedSkillFiles } from '../src/shared-skills.mjs'
 
 const source = fileURLToPath(new URL('../', import.meta.url))
 const script = 'skills/factory-skill-creator/scripts/init_skill.py'
-const assets = [script, 'skills/factory-mcp-builder/reference/evaluation.md',
+const assets = [script, 'skills/factory-spec/references/drafter.md', 'skills/factory-spec/references/clarifier.md',
+  'skills/factory-spec/references/checker.md', 'skills/factory-spec/references/types.md', 'skills/factory-mcp-builder/reference/evaluation.md',
   'skills/factory-readme-creator/LICENSE.txt', 'skills/factory-docs/SKILL.md']
 
 test('all factory skill sources are in the native distribution allowlist', () => {
@@ -48,7 +50,7 @@ function native(t) {
   mkdirSync(root)
   mkdirSync(home, { recursive: true })
   writeFileSync(join(home, 'bot.json'), JSON.stringify({ name: 'Worker' }))
-  const orcaBots = Object.fromEntries(['coordinator','spec','build','review','repair','approve'].map(role => [role, 'Worker']))
+  const orcaBots = Object.fromEntries(ORCA_ROLES.map(role => [role, 'Worker']))
   const apply = options => install(root, join(base, 'dist/orca'), 'orca', { botsDir, orcaBots, ...options })
   const pack = filter => build(source, join(base, 'dist'), 'standard', {
     targets: { orca: ctx => targets.orca(ctx).filter(filter) }

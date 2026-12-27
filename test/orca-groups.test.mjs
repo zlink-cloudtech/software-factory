@@ -28,7 +28,7 @@ function fixture(t) {
   return { insert, run, database, lockPath }
 }
 
-test('same desktop serializes creation, reads back six IDs and reuses the group in any order', t => {
+test('same desktop serializes creation, reads back seven IDs and reuses the group in any order', t => {
   const { insert, run, lockPath } = fixture(t)
   insert('old',{name:'Legacy Team',members:[]})
   let count = 0
@@ -48,8 +48,10 @@ test('same desktop serializes creation, reads back six IDs and reuses the group 
 test('missing or unreadable store and incomplete roster cannot cause a new group', t => {
   const { database, run } = fixture(t)
   const unexpected = () => assert.fail('unexpected creation')
-  assert.throws(() => run(unexpected,{bots:bots.slice(1)}), /六个不同/)
-  assert.throws(() => run(unexpected,{bots:bots.map(()=>bots[0])}), /六个不同/)
+  assert.throws(() => run(unexpected,{bots:bots.slice(1)}), /各岗位独立/)
+  assert.throws(() => run(unexpected,{bots:bots.map(()=>bots[0])}), /各岗位独立/)
+  const missingTech = bots.map(bot => bot.role === 'tech' ? {...bot,role:'spec'} : bot)
+  assert.throws(() => run(unexpected,{bots:missingTech}), /各岗位独立/)
   rmSync(database)
   assert.throws(() => run(unexpected), /只读核实/)
   assert.equal(existsSync(database),false)
@@ -66,7 +68,7 @@ test('same-name conflicts never change memberships or trigger creation', t => {
   ]) {
     const { run, insert } = fixture(t)
     insert('old', changes)
-    assert.throws(() => run(() => assert.fail()), /成员与六岗/)
+    assert.throws(() => run(() => assert.fail()), /成员与绑定的岗位/)
   }
   const { run, insert } = fixture(t)
   insert('one', {name:name.toUpperCase()})
@@ -89,11 +91,11 @@ test('uncertain UI result stops after one attempt and a subsequent read can reco
 
 test('UI submission alone is insufficient when the group has a different roster', t => {
   const { run, insert, lockPath } = fixture(t)
-  assert.throws(() => run(() => insert('bad',{members:[]})), /成员与六岗/)
+  assert.throws(() => run(() => insert('bad',{members:[]})), /成员与绑定的岗位/)
   assert.equal(existsSync(lockPath), false)
 })
 
-test('a unique owner-named group with the same six local IDs is reused without opening the UI', t => {
+test('a unique owner-named group with the same seven local IDs is reused without opening the UI', t => {
   const { run, insert, lockPath } = fixture(t)
   const unexpected = () => assert.fail('must not create or rename a group')
   insert('partial',{name:'Partial',members:members.slice(1)})
@@ -114,7 +116,7 @@ test('exact-name conflicts still take precedence over otherwise matching custom 
   const {run,insert} = fixture(t)
   insert('custom',{name:'Custom'})
   insert('expected',{members:members.slice(1)})
-  assert.throws(() => run(() => assert.fail()), /成员与六岗/)
+  assert.throws(() => run(() => assert.fail()), /成员与绑定的岗位/)
   insert('variant',{name:name.toUpperCase()})
   assert.throws(() => run(() => assert.fail()), /群名冲突/)
 })

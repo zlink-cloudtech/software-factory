@@ -4,6 +4,7 @@ import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { activate as activatePlugin } from './adapters/activate.mjs'
+import { assertCurrentBinding } from './adapters/roster.mjs'
 import { TARGETS } from './adapters/targets.mjs'
 import { build, targets } from './build.mjs'
 import { orcaTeam as normalizeTeam } from './contract.mjs'
@@ -48,6 +49,7 @@ function installed(root, target) {
 // including any pinned IDs and managed file digests, before building a plan.
 function binding(root, record) {
   if (record.target !== 'orca') return {}
+  assertCurrentBinding(record)
   const { orcaTeam, orcaBots, orcaBotIds, hashes } = record
   if (orcaBots === undefined) {
     if (orcaBotIds !== undefined || Object.keys(hashes).some(key => key.startsWith('bot/'))) {

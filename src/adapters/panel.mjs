@@ -1,7 +1,8 @@
 // Static Orca sidebar panel. No host calls, no network, no clipboard.
 const ROLE_LABELS = {
   coordinator: '协调',
-  spec: '规格',
+  spec: '产品规划',
+  tech: '技术规划',
   build: '实现',
   review: '评审',
   repair: '修复',
@@ -9,6 +10,7 @@ const ROLE_LABELS = {
 };
 
 const STAGES = {
+  spec:'起草需求',clarify:'逐轮澄清','needs-clarification':'等待答复','spec-check':'独立规格检查','spec-fix':'修订规格','spec-gate':'规格门禁',issue:'登记 Issue',
   queued: '等待依赖', start: '准备工作区', check: '候选版本检查',
   policy: '机器策略', 'needs-human': '等待人审', 'merge-queued': '排队合并', rejected: '拒绝或关闭',
   integrate: '串行集成', 'integration-check': '集成检查', 'fast-forward': '快进基线',
@@ -120,8 +122,8 @@ export function renderPanel(workflow) {
   const stagesHtml = stages.length
     ? `<div class="steps">${stages.map((stage, index) => {
       const s = stage && typeof stage === 'object' ? stage : {};
-      const label = s.role ? roleLabel(s.role) : STAGES[s.id] || '引擎';
-      const botName = s.role !== undefined && bots[String(s.role)] !== undefined ? asText(bots[String(s.role)]) : '';
+      const label = STAGES[s.id] || (s.role ? roleLabel(s.role) : '引擎');
+      const botName = s.role === 'spec' ? [bots.spec, bots.tech].filter(Boolean).join(' / ') : asText(bots[s.role]);
       const title = s.id !== undefined && asText(s.id) ? asText(s.id) : label;
       const output = asText(s.output).trim();
       const next = asText(s.next).trim();

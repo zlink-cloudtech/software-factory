@@ -11,7 +11,7 @@ const team = { coordinator:{ description:'Coordinate the team.' } }
 const instance = { name:'Payments', prefix:'Pay' }
 const plan = setupPlan(team, instance)
 const roster = count => ({
-  ready: count === 6,
+  ready: count === plan.bots.length,
   bots:plan.bots.map(({role,name},i) => i<count ?
     {role,name,id:'id-'+role,status:'ready'} : {role,name,status:'missing'})
 })
@@ -25,15 +25,15 @@ test('guide from a clean roster, waiting for owner confirmations without reopeni
     inspect:()=>roster(Math.floor(ticks/2)), wait:async()=>{ ticks++ },
     prepare:bot=>forms.push(bot)
   })
-  assert.deepEqual(final,roster(6))
+  assert.deepEqual(final,roster(plan.bots.length))
   assert.deepEqual(forms,plan.bots)
   assert.match(forms[0].purpose,/Coordinate the team/)
 })
 
 test('inaccessible desktop falls back once, and registrations may arrive out of order',async()=>{
   const events=[]
-  const answers=[roster(0),roster(0),roster(6)]
-  answers[1].bots[3]=roster(6).bots[3]
+  const answers=[roster(0),roster(0),roster(plan.bots.length)]
+  answers[1].bots[3]=roster(plan.bots.length).bots[3]
   const final=await guideSetup(team,instance,{...options,
     inspect:()=>answers.shift(),wait:async()=>{}, log:text=>events.push(text),
     prepare:()=>{throw Error('screen locked')}
@@ -44,19 +44,19 @@ test('inaccessible desktop falls back once, and registrations may arrive out of 
 })
 
 test('guide stops on existing names, pause, replacement, and missing previously pinned IDs',async()=>{
-  const inspect=()=>roster(6)
+  const inspect=()=>roster(plan.bots.length)
   await assert.rejects(guideSetup(team,instance,{...options,inspect}),/未绑定/)
   const paused=roster(0)
   paused.bots[1].status='paused'
   await assert.rejects(guideSetup(team,instance,{...options,inspect:()=>paused}),/暂停/)
-  const answers=[roster(0),roster(1),roster(6)]
+  const answers=[roster(0),roster(1),roster(plan.bots.length)]
   answers[2].bots[0].id='replacement'
   await assert.rejects(guideSetup(team,instance,{...options,prepare:()=>{},inspect:()=>answers.shift(),wait:async()=>{}}),/变更/)
   await assert.rejects(guideSetup(team,instance,{...options,expectedIds:{},inspect:()=>roster(0)}),/已绑定/)
   assert.equal((await guideSetup(team,instance,{...options,expectedIds:{},inspect})).ready,true)
 })
 
-test('ordinary terminal setup previews offline, binds six new IDs and verifies the group without bot offers', t=>{
+test('ordinary terminal setup previews offline, binds seven new IDs and verifies the group without bot offers', t=>{
   const home=mkdtempSync(join(tmpdir(),'factory guided '))
   t.after(()=>rmSync(home,{recursive:true,force:true}))
   const cwd=join(home,'project')
@@ -73,7 +73,7 @@ test('ordinary terminal setup previews offline, binds six new IDs and verifies t
   assert.equal(existsSync(join(cwd,'.factory')),false)
   for (const flag of ['--wait','--project-only','--bots','--takeover']) assert.equal(run(...args,flag).status,2)
   assert.equal(run('codex','--setup').status,2)
-  const rows=roster(6).bots
+  const rows=roster(plan.bots.length).bots
   const record={name:plan.group,members:rows.map(b=>({botId:b.id}))}
   const db=join(home,'Library/Application Support/Orca/orchestration.db')
   mkdirSync(dirname(db),{recursive:true})
@@ -111,6 +111,7 @@ test('ordinary terminal setup previews offline, binds six new IDs and verifies t
   assert.equal(JSON.parse(result.stdout).group.status,'ready')
   const bound=JSON.parse(readFileSync(join(cwd,'.factory/installs/orca.json')))
   assert.equal(bound.orcaBotIds.spec,'id-spec')
+  assert.equal(bound.orcaBotIds.tech,'id-tech')
   assert.equal(readFileSync(join(home,'.orca/bots/id-spec/SOUL.md'),'utf8'),'owner')
   assert.equal(run('orca','--setup').status,0)
   const group=()=>spawnSync(process.execPath,[cli,'group','--wait'],{cwd,env,encoding:'utf8',timeout:5000})
@@ -119,7 +120,7 @@ test('ordinary terminal setup previews offline, binds six new IDs and verifies t
   assert.equal(ready.status,0,ready.stderr)
   assert.equal(JSON.parse(ready.stdout).status,'ready')
   execFileSync('sqlite3',[db,"UPDATE bot_groups SET record=json_set(record,'$.members[0].botId','replacement')"])
-  assert.match(group().stderr,/成员与六岗/)
+  assert.match(group().stderr,/成员与绑定的岗位/)
   assert.doesNotMatch(readFileSync(log,'utf8'),/computer/)
   execFileSync('sqlite3',[db,'DELETE FROM bot_groups'])
   const pending=run('orca','--bots','--wait')

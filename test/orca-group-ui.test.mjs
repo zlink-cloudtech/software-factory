@@ -33,9 +33,9 @@ function fixture(modify = () => {}) {
 test('native group UI reads back the name and every chosen member before a single submit', () => {
   const {run,calls} = fixture()
   createGroupUI({name,bots},run)
-  assert.equal(calls.length,10)
+  assert.equal(calls.length,bots.length+4)
   assert.deepEqual(calls[2], ['type-text','--text',name,'--window-id','46','--element-index','202'])
-  assert.deepEqual(calls.map(c => c.at(-1)), ['1','101','202','304','405','506','607','708','809','910'])
+  assert.deepEqual(calls.map(c => c.at(-1)), ['1','101','202','304','405','506','607','708','809','910','1011'])
 })
 
 test('unverified UI state never submits and checkbox clicks are not retried', () => {
@@ -53,13 +53,14 @@ test('unverified UI state never submits and checkbox clicks are not retried', ()
 test('creation rejects long names and never resubmits after an uncertain response', () => {
   const {run,calls} = fixture()
   assert.throws(() => createGroupUI({name:'X'.repeat(65),bots},run),/64/)
+  assert.throws(() => createGroupUI({name,bots:bots.filter(b=>b.role!=='tech')},run),/岗位/)
   assert.equal(calls.length,0)
   assert.throws(() => createGroupUI({name,bots},(...args) => {
     const result = run(...args)
-    if (calls.length === 10) throw Error('screen_locked')
+    if (calls.length === bots.length+4) throw Error('screen_locked')
     return result
   }), /screen_locked/)
-  assert.equal(calls.length,10)
+  assert.equal(calls.length,bots.length+4)
 })
 
 test('group --wait polls only a locked desktop, rechecks on every probe, and submits once', async () => {
@@ -110,5 +111,5 @@ test('ready groups, conflicts, changed bindings and non-lock errors bypass creat
   }),/ID changed/)
   const {run,calls} = fixture()
   assert.throws(() => createGroupUI({name,bots,beforeSubmit:() => { throw Error('changed') }},run), /changed/)
-  assert.equal(calls.length,9)
+  assert.equal(calls.length,bots.length+3)
 })

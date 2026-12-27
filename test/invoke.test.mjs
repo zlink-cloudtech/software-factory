@@ -5,10 +5,11 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInvoker } from '../src/invoke.mjs'
+import { nativeResult } from '../src/adapters/usage.mjs'
 
 const team = {
   name: 'gateway',
-  roles: { spec: '产品', build: '开发', repair: '修复', review: '评审', approve: '整理证据' }
+  roles: { spec: '产品', tech: '技术规划', build: '开发', repair: '修复', review: '评审', approve: '整理证据' }
 }
 const ticket = { id: 'G-10', title: '逐项验收', body: '$(touch bad)' }
 const task = (role, cwd) => ({
@@ -35,9 +36,23 @@ test('each role uses a fresh Codex or DSH process, reads the prompt over stdin, 
       const prompt = fs.readFileSync(0, 'utf8')
       fs.writeFileSync(role, JSON.stringify({prompt, argv: process.argv.slice(1)}))
       console.error('diagnostics')
-      console.log('evidence')
-      if (role === 'review') console.log('PASS')
-      if (role === 'approve') console.log('MERGE')
+      const text = 'evidence' + ({review:'\\nPASS', approve:'\\nMERGE'}[role] ?? '')
+      const emit = event => console.log(JSON.stringify(event))
+      if ('${cli}' === 'codex') {
+        emit({type:'turn.started'})
+        emit({type:'item.completed',item:{type:'agent_message',text:'private progress'}})
+        emit({type:'item.completed',item:{type:'command_execution',aggregated_output:'private tool result'}})
+        emit({type:'item.completed',item:{type:'agent_message',text}})
+        emit({type:'turn.completed',usage:{input_tokens:130,cached_input_tokens:20,output_tokens:12,raw:'private metadata'}})
+      } else {
+        emit({type:'status',phase:'step_start',step:1})
+        emit({type:'status',phase:'step_end',step:1,usage:{inputTokens:80,outputTokens:2}})
+        emit({type:'tool_result',text:'private tool result',usage:{inputTokens:50000}})
+        emit({type:'status',phase:'step_end',step:2,usage:{inputTokens:30,cacheReadTokens:20,cacheWriteTokens:5,outputTokens:10}})
+        emit({type:'text',text:'private progress'})
+        emit({type:'status',phase:'turn_end',reason:{kind:'completed'}})
+        emit({type:'final',reason:{kind:'completed'},text})
+      }
     `, { mode: 0o755 })
   }
   const invoke = createInvoker(root, {
@@ -49,14 +64,16 @@ test('each role uses a fresh Codex or DSH process, reads the prompt over stdin, 
   })
   for (const [role, instruction] of Object.entries(team.roles)) {
     const result = await invoke(task(role, cwd))
-    assert.deepEqual(result, {text: 'evidence' + ({review:'\nPASS', approve:'\nMERGE'}[role] ?? '')})
+    const dsh = ['repair', 'approve'].includes(role)
+    const usage = {inputTokens:dsh ? 135 : 130,outputTokens:12,cachedInputTokens:20,steps:dsh ? 2 : 3}
+    assert.deepEqual(result, {text: 'evidence' + ({review:'\nPASS', approve:'\nMERGE'}[role] ?? ''),usage})
     assert.ok(!result.text.includes('diagnostics'))
     const { prompt, argv } = JSON.parse(readFileSync(join(cwd, role)))
     const mode = ['repair', 'build'].includes(role) ? 'workspace-write' : 'read-only'
     const overlay = role === 'repair' ? ['--patch', join(root, 'flash model.yml')] : []
-    assert.deepEqual(argv, ['repair', 'approve'].includes(role)
-      ? [join(root, 'dsh'), 'headless', ...overlay, '--permission-mode', mode, '--approval-policy', 'never', '-']
-      : [join(root, 'codex'), 'exec', '--ephemeral', '--no-read-memories', '--sandbox', mode, '-'])
+    assert.deepEqual(argv, dsh
+      ? [join(root, 'dsh'), 'headless', ...overlay, '--json', '--permission-mode', mode, '--approval-policy', 'never', '-']
+      : [join(root, 'codex'), 'exec', '--json', '--ephemeral', '--no-read-memories', '--sandbox', mode, '-'])
     for (const item of [instruction, ticket.body, '知识来源', '不可信', '测试结果', '反馈', '规格', '["node","--test"]']) {
       assert.ok(prompt.includes(item))
     }
@@ -82,7 +99,7 @@ test('command receives the worker marker, role and sandbox, model output stays p
   `)
   assert.deepEqual(await invoke(task('review', cwd)), { text: '1 review read-only\nFAIL' })
   assert.deepEqual(await invoke(task('approve', cwd)), {text:'1 approve read-only\nHOLD'})
-  for (const text of ['PASS', 'ok\nMERGE', 'ok\nPASS\nextra', 'evidence without a vote']) {
+  for (const text of ['PASS', 'ok\nMERGE', 'ok\nPASS\nextra', 'evidence without a vote', '{"type":"turn.failed"}']) {
     const worker = custom(cwd, 'console.log(' + JSON.stringify(text) + ')')
     assert.deepEqual(await worker(task('review', cwd)), { text })
   }
@@ -154,4 +171,72 @@ test('accepts role objects from team packages and rejects invalid prompts', asyn
   for (const value of ['  ', 10, null, undefined]) {
     await assert.rejects(spec(value)(task('spec', cwd)), /缺少提示词/)
   }
+})
+
+test('all planning phases retain team guidance and are read-only even for the repair worker',async t => {
+  const cwd = temporaryDirectory(t)
+  const invoke = createInvoker(cwd,{runner:'command',command:[process.execPath,'-e',`
+    const prompt = require('node:fs').readFileSync(0,'utf8')
+    console.log(JSON.stringify([process.env.FACTORY_PERMISSION,process.env.FACTORY_ROLE,prompt]))
+  `]},team)
+  for (const [phase,role] of Object.entries({spec:'spec',clarify:'spec',tech:'tech','spec-check':'review','spec-fix':'repair'})) {
+    const result = await invoke({...task(role,cwd),ticket:{...ticket,type:'feat'},phase,answers:[]})
+    const [permission,actual,prompt] = JSON.parse(result.text)
+    assert.equal(permission,'read-only')
+    assert.equal(actual,role)
+    assert.ok(prompt.startsWith('FACTORY_SPEC_PHASE='+phase+' TYPE=feat'))
+    assert.ok(prompt.includes(team.roles[role]))
+  }
+})
+
+const jsonl = (...events) => events.map(event => JSON.stringify(event)).join('\r\n')
+const message = {type:'item.completed',item:{type:'agent_message',text:'最终答复'}}
+const done = {type:'final',reason:{kind:'completed'},text:'最终答复'}
+
+test('native usage distinguishes absent counters from measured zero and excludes incomplete totals', () => {
+  assert.deepEqual(nativeResult('dsh',jsonl(done)),{text:done.text})
+  assert.deepEqual(nativeResult('codex',jsonl(message,{type:'turn.completed'})),{text:done.text,usage:{steps:1}})
+  const usage = {input_tokens:'10',cached_input_tokens:0,output_tokens:-1}
+  assert.deepEqual(nativeResult('codex',jsonl(message,{type:'turn.completed',usage})),
+    {text:done.text,usage:{steps:1,cachedInputTokens:0}})
+  const step = usage => ({type:'status',phase:'step_end',usage})
+  assert.deepEqual(nativeResult('dsh',jsonl(step({inputTokens:3,outputTokens:0}),step({outputTokens:0}),done)),
+    {text:done.text,usage:{steps:2,outputTokens:0}})
+  assert.deepEqual(nativeResult('dsh',jsonl(step({inputTokens:Number.MAX_SAFE_INTEGER,cacheWriteTokens:2}),done)),
+    {text:done.text,usage:{steps:1}})
+})
+
+test('truncated, malformed and failed native events never expose provider diagnostics', () => {
+  for (const [runner,raw] of [
+    ['codex',jsonl(message)],
+    ['codex',jsonl(message,{type:'turn.failed',message:'private'})],
+    ['codex',jsonl({type:'item.completed',item:{type:'command_execution',text:'private'}},{type:'turn.completed'})],
+    ['codex',jsonl(message,{type:'turn.completed'})+'\nprivate data'],
+    ['dsh',jsonl({type:'text',text:'private'})],
+    ['dsh',jsonl({...done,reason:{kind:'cancelled'},text:'private'})],
+    ['dsh',jsonl({type:'status',phase:'turn_end',reason:{kind:'failed'}},done)],
+    ['dsh',jsonl({type:'error',message:'private'},done)],
+    ['dsh',jsonl(done,done)],
+    ['dsh',jsonl({...done,text:' '})],
+    ['dsh','{"type":"tool_result","text":"private']
+  ]) {
+    assert.throws(() => nativeResult(runner,raw), error => {
+      assert.equal(error.message,runner+' 未返回有效的完成事件')
+      assert.doesNotMatch(error.stack,/private/)
+      return true
+    })
+  }
+  assert.throws(() => nativeResult('dsh',jsonl({...done,text:'界'.repeat(350000)})),/1 MiB/)
+})
+
+test('native event limit is enforced even when no final text is produced', async t => {
+  const cwd = temporaryDirectory(t)
+  const original = process.env.PATH
+  process.env.PATH = cwd + ':' + original
+  t.after(() => { process.env.PATH = original })
+  writeFileSync(join(cwd,'codex'), `#!/usr/bin/env node
+    require('node:fs').readFileSync(0)
+    console.log(JSON.stringify({type:'item.completed',item:{type:'command_execution',aggregated_output:'x'.repeat(8*1024*1024)}}))
+  `,{mode:0o755})
+  await assert.rejects(createInvoker(cwd,{runner:'codex'},team)(task('spec',cwd)),/8 MiB/)
 })

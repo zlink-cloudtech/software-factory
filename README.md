@@ -49,8 +49,8 @@ factory install orca --team-name MyName --setup
 ```
 
 - `factory install dsh` 默认通过 `dsh plugin --profile web add link:<项目/.factory/tools/dsh>` 把项目包注册到 DSH 的 `web` profile，需要本机 `dsh` 命令，可能触发 profile 重启，`.factory/tools/dsh` 目录须保留。`--project-only` 只安装项目包不调用 DSH。完整选项见[运行手册](docs/operations.md#构建与安装)。
-- `factory install codex` 写入 `.codex/agents/` 下六个岗位 TOML，并在 `.factory/tools/codex` 放置 Codex 原生插件目录，用户在 Codex 插件市场中选择启用。
-- Orca 的 `--setup` 从普通终端开始。机主在 Orca 中确认每个新岗位，工厂绑定六个 ID、安装技能并同步原生群。已有六个对应机器人时改用 `factory install orca --team-name MyName --bots --wait`。
+- `factory install codex` 写入 `.codex/agents/` 下七个岗位 TOML，并在 `.factory/tools/codex` 放置 Codex 原生插件目录，用户在 Codex 插件市场中选择启用。
+- Orca 的 `--setup` 从普通终端开始。机主在 Orca 中确认每个新岗位，工厂绑定七个 ID、安装技能并同步原生群。已有七个对应机器人时改用 `factory install orca --team-name MyName --bots --wait`。
 
 然后初始化项目配置：
 
@@ -66,7 +66,7 @@ factory init --runner codex
 
 用 `factory docs init --dry-run` 预览决策目录，再运行 `factory docs init` 补齐缺失文件。新增页面前，先确定[事实归属与目标读者](docs/documentation.md)。
 
-要在 Orca 群中执行工单，初始化时选 `factory init --runner orca`。先用 `factory bots --native` 和 `factory group --dry-run` 核对已命名团队的六个机器人和原生群。普通终端即可启动，岗位在各自的固定群会话中执行和回复。详见[原生群派单](docs/operations.md#orca-run)。
+要在 Orca 群中执行工单，初始化时选 `factory init --runner orca`。先用 `factory bots --native` 和 `factory group --dry-run` 核对已命名团队的七个机器人和原生群。普通终端即可启动，岗位在各自的固定群会话中执行和回复。详见[原生群派单](docs/operations.md#orca-run)。
 
 ## 升级后刷新岗位
 
@@ -79,6 +79,10 @@ factory init --runner codex
 旧写法 `factory update [target]` 仍可用。前缀校验与 `--latest` 的行为见[运行手册](docs/operations.md#更新本项目)。
 
 ## 跑一张普通工单
+
+产品 Planner 从用户问题出发，技术 Planner 按已澄清的验收结果拆解任务。`feat`、`doc` 默认从产品开始，`bug`、`refactor` 默认走技术入口。涉及产品决策的缺陷可加 `--entry product`。每轮最多五题，答完重新扫描，直到没有新问题。用 `factory metrics` 比较最近 48 小时与此前 48 小时。
+
+**运行前请核对目标仓库并脱敏**。规格通过后，引擎默认通过 `gh` 创建 Issue。只跑本地队列时，在 `.factory/config.json` 设置 `"issues":{"provider":"none"}`。用 `--type feat` 选择需求类型，执行 `factory spec show T-1` 查看待答问题。详见[规格与 Issue 配置](docs/specification.md)。
 
 以下示例给普通软件工单和 README 工单，请改成自己的需求：
 

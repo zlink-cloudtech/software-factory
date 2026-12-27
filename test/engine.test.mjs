@@ -5,6 +5,8 @@ import { mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync,existsSync,s
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { enqueue, run, status, retry } from '../src/engine.mjs'
+import { exampleSpec } from './spec-examples.mjs'
+import { specReply } from './worker-fixture.mjs'
 
 const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
 const file = (dir,name) => readFileSync(join(dir,name),'utf8')
@@ -22,11 +24,12 @@ function repo(t) {
   git(root,'commit','-m','seed')
   return root
 }
-const config = {baseBranch:'main', concurrency:2, maxRepairs:1, check:[process.execPath,'-e','console.log("tests ran")']}
+const config = {issues:{provider:'none'},baseBranch:'main', concurrency:2, maxRepairs:1, check:[process.execPath,'-e','console.log("tests ran")']}
 const ticket = (id,...dependsOn) => ({id,title:'Work on ' + id,body:'ticket',dependsOn})
-async function good({role,cwd,ticket:{id}}) {
+async function good(input) {
+  const {role,cwd,ticket:{id}} = input
   if (role === 'build') writeFileSync(join(cwd,id),'done')
-  return {text:role + ' evidence'}
+  return specReply(input) ?? {text:role + ' evidence'}
 }
 
 test('DAG validates inputs and publishes jobs exactly once',t => {
@@ -57,13 +60,13 @@ test('independent worktrees overlap, serial integration checks and dependent wor
       started.add(cwd)
       if (started.size === 2) both.resolve()
       await both.promise
-      assert.equal(spec,'spec evidence')
+      assert.deepEqual(JSON.parse(spec),exampleSpec())
     }
     if (role === 'spec' && id === 'child') {
       assert.equal(file(cwd,'one'),'done')
       assert.equal(file(cwd,'two'),'done')
     }
-    if (role === 'review') {
+    if ((input.phase ?? role) === 'review') {
       assert.ok(!started.has(cwd))
       assert.equal(JSON.parse(checks).ok,true)
       assert.match(diff,new RegExp(id))
@@ -91,9 +94,9 @@ test('review is advisory even if a mock worker emits a verdict',async t => {
   const roles = []
   const [item] = await run(root,config,async input => {
     roles.push(input.role)
-    if (input.role === 'review') {
+    if ((input.phase ?? input.role) === 'review') {
       assert.equal(input.feedback,'')
-      assert.equal(input.spec,'spec evidence')
+      assert.deepEqual(JSON.parse(input.spec),exampleSpec())
       assert.equal(JSON.parse(input.checks).head,input.head)
       assert.equal(file(input.cwd,'advice'),'done')
       return {text:'Consider another approach. FAIL',verdict:'FAIL'}
@@ -101,7 +104,7 @@ test('review is advisory even if a mock worker emits a verdict',async t => {
     return good(input)
   })
   assert.equal(item.state,'merged',item.error)
-  assert.deepEqual(roles,['spec','build','review'])
+  assert.deepEqual(roles,['spec','spec','tech','review','build','review'])
   const report = JSON.parse(file(root,'.factory/state/runs/advice/1/0-review.json'))
   assert.equal(report.text,'Consider another approach. FAIL')
   assert.equal(report.verdict,undefined)
@@ -131,7 +134,7 @@ test('protected paths, missing review evidence, red checks and worker errors fai
     check:[process.execPath,'-e','if(require("node:fs").existsSync("red")){console.log("private_check");process.exit(1)}']}
   const result = await run(root,cfg,async input => {
     const {ticket:{id},role} = input
-    if (id === 'ungraded' && role === 'review') return {text:' '}
+    if (id === 'ungraded' && (input.phase ?? role) === 'review') return {text:' '}
     if (id === 'broke') throw Error('private_exception')
     return good(input)
   })
@@ -160,7 +163,7 @@ test('reject dirty root and detect changes made while workers ran',async t => {
   writeFileSync(join(root,'existing'),'unchanged')
   retry(root,'job')
   const [late] = await run(root,config,async input => {
-    if (input.role === 'review') writeFileSync(join(root,'existing'),'new')
+    if ((input.phase ?? input.role) === 'review') writeFileSync(join(root,'existing'),'new')
     return good(input)
   })
   assert.equal(late.state,'held')
@@ -221,7 +224,7 @@ test('timeout kills checks and never sends failing changes for approval',async t
       return good(input)
     })
   assert.equal(item.state,'held')
-  assert.deepEqual(roles,['spec','build'])
+  assert.deepEqual(roles,['spec','spec','tech','review','build'])
   assert.equal(JSON.parse(file(root,'.factory/state/runs/slow/1/0-check.json')).timedOut,true)
 })
 
@@ -230,7 +233,7 @@ test('reviewer edits and symlink additions cannot reach main',async t => {
   enqueue(root,ticket('changed'))
   enqueue(root,ticket('linked'))
   const result = await run(root,config,async input => {
-    if (input.role==='review') writeFileSync(join(input.cwd,'existing'),'reviewer')
+    if ((input.phase ?? input.role) === 'review') writeFileSync(join(input.cwd,'existing'),'reviewer')
     if (input.role==='build' && input.ticket.id==='linked') {
       symlinkSync('../private',join(input.cwd,'leak'))
     }
@@ -247,14 +250,15 @@ test('empty build holds the original workspace before committing or checking',as
   enqueue(root,ticket('empty'))
   const roles = []
   let work
-  const [item] = await run(root,config,async ({role,cwd}) => {
+  const [item] = await run(root,config,async input => {
+    const {role,cwd} = input
     roles.push(role)
     work = cwd
-    return {text:role + ' evidence'}
+    return specReply(input) ?? {text:role + ' evidence'}
   })
   assert.equal(item.state,'held')
   assert.match(item.error,/^NO_CHANGES: build .*工作树/)
-  assert.deepEqual(roles,['spec','build'])
+  assert.deepEqual(roles,['spec','spec','tech','review','build'])
   assert.equal(git(work,'rev-parse','HEAD'),item.base)
   assert.equal(git(root,'rev-parse',item.branch),item.base)
   assert.equal(item.head,undefined)
@@ -272,7 +276,7 @@ for (const revert of [false,true]) {
     let work, candidate
     const [item] = await run(root,{...config,check:[process.execPath,'-e','process.exit(1)']},async input => {
       roles.push(input.role)
-      if (input.role === 'repair') {
+      if ((input.phase ?? input.role) === 'repair') {
         work = input.cwd
         candidate = input.head
         if (revert) rmSync(join(work,'red'))
@@ -281,7 +285,7 @@ for (const revert of [false,true]) {
     })
     assert.equal(item.state,'held',item.error)
     assert.match(item.error,revert ? /^NO_CHANGES: repair .*基线/ : /^NO_CHANGES: repair .*反馈/)
-    assert.deepEqual(roles,['spec','build','repair'])
+    assert.deepEqual(roles,['spec','spec','tech','review','build','repair'])
     assert.equal(git(root,'rev-parse','HEAD'),item.base)
     assert.equal(item.head,candidate)
     assert.equal(git(work,'rev-parse','HEAD'),candidate)
@@ -307,16 +311,16 @@ test('test failures are repaired before a new independent review',async t => {
   const [item] = await run(root,{...config,check:[process.execPath,'-e',
     'if (require("node:fs").readFileSync("red","utf8")!=="green")process.exit(1)']},async input => {
     roles.push(input.role)
-    if (input.role === 'repair') {
+    if ((input.phase ?? input.role) === 'repair') {
       assert.match(input.feedback,/Check failed/)
       writeFileSync(join(input.cwd,'red'),'green')
     }
-    if (input.role === 'review') assert.equal(input.feedback,'')
+    if ((input.phase ?? input.role) === 'review') assert.equal(input.feedback,'')
     return good(input)
   })
   assert.equal(item.state,'merged',item.error)
   assert.equal(file(root,'red'),'green')
-  assert.deepEqual(roles,['spec','build','repair','review'])
+  assert.deepEqual(roles,['spec','spec','tech','review','build','repair','review'])
 })
 
 test('conflicting parallel edits are held in staging without dirtying main',async t => {

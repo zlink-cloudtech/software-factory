@@ -6,13 +6,14 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 import {advise,decide,enqueue,run,status} from '../src/engine.mjs'
+import { specReply } from './worker-fixture.mjs'
 import {createInvoker} from '../src/invoke.mjs'
 
 const cli = fileURLToPath(new URL('../bin/factory.mjs',import.meta.url))
 const offline = ['--import','data:text/javascript,'+encodeURIComponent('globalThis.fetch = () => process.exit(10)')]
 const noKeys = 'if (process.env.SYSTEM_ONE_API_KEY || process.env.DECISIONS_API_KEY) process.exit(1); '
 const config = {
-  baseBranch:'main',approval:{provider:'systemOne',model:'jev',auto:true},
+  issues:{provider:'none'},baseBranch:'main',approval:{provider:'systemOne',model:'jev',auto:true},
   checkEnv:['SYSTEM_ONE_API_KEY','DECISIONS_API_KEY'],
   check:[process.execPath,'-e',noKeys+'console.log("private-check")'],
   merge:{humanPaths:['private-path'],maxDiffLines:0}
@@ -21,9 +22,10 @@ const decisions = {...config,approval:{provider:'decisionsApi',model:'typesafe/j
 const response = {code:0,data:{result:{model:'typesafe/jev 1.13.5',answers:{escalate:{type:'noul',noul:0.43}}}}}
 const ticket = {id:'PRIVATE-1',title:'private-title',body:'private-body',needsHuman:true}
 const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
-const worker = ({role,cwd}) => {
+const worker = task => {
+  const {role,cwd} = task
   if (role === 'build') writeFileSync(join(cwd,'private-path'),'private-code\n')
-  return {text:'private-review MERGE'}
+  return specReply(task) ?? {text:'private-review MERGE'}
 }
 const success = probability => new Response(JSON.stringify({
   model:'jev-v1',answers:{escalate:{type:'noul',noul:probability}}
@@ -149,8 +151,14 @@ test('missing credential leaves human review available and CLI emits a redacted 
 
 test('CLI credentials stay out of worker commands and checks even when explicitly requested in checkEnv',t=>{
   const {root} = repo(t)
-  const cfg = {...config,approval:undefined,runner:'command',command:[process.execPath,'-e',
-    noKeys+'if (process.env.FACTORY_ROLE==="build") require("fs").writeFileSync("file","x"); console.log("done")']}
+  const cfg = {...config,approval:undefined,runner:'command',command:[process.execPath,'--input-type=module','-e',`
+    import fs from 'node:fs'
+    import { commandSpecReply } from ${JSON.stringify(new URL('./worker-fixture.mjs', import.meta.url))}
+    ${noKeys}
+    const reply = commandSpecReply(fs.readFileSync(0,'utf8'))
+    if (process.env.FACTORY_ROLE === 'build') fs.writeFileSync('file','x')
+    console.log(reply?.text ?? 'done')
+  `]}
   writeFileSync(join(root,'.factory/config.json'),JSON.stringify(cfg))
   const proc = spawnSync(process.execPath,[...offline,cli,'run'],{cwd:root,encoding:'utf8'})
   assert.equal(proc.status,1,proc.stderr)

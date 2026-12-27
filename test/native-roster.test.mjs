@@ -36,16 +36,25 @@ function mock(t, bots, failAt) {
 }
 
 const list = ['bot','list','--environment','local','--json']
-test('only six distinct local IDs make the selected roster ready', t => {
+test('only seven distinct local IDs make the selected roster ready', t => {
   const log = mock(t,[...roster(),...roster({prefix:'Old'})])
   const result = offerRoster(team, instance)
   assert.equal(result.ready,true)
   assert.deepEqual(result.orcaTeam,instance)
-  assert.equal(result.bots.length,6)
+  assert.equal(result.bots.length,7)
   assert.ok(result.bots.every(b => b.status === 'ready'))
   assert.deepEqual(result.offered,[])
   assert.doesNotMatch(JSON.stringify(result),/PRIVATE|Old/)
   assert.deepEqual(log(),[list])
+})
+
+test('old six-role IDs cannot authorize offers or claim an unpinned tech bot', t => {
+  const rows = roster()
+  const log = mock(t, rows)
+  const expectedIds = Object.fromEntries(Object.keys(botMap()).map((role,i) => [role,rows[i].id]))
+  delete expectedIds.tech
+  assert.throws(() => offerRoster(team,instance,{expectedIds}), /旧六岗.*tech/)
+  assert.deepEqual(log(), [])
 })
 
 test('partial, paused, duplicate-name and aliased rosters never lead to offers', t => {
@@ -57,7 +66,7 @@ test('partial, paused, duplicate-name and aliased rosters never lead to offers',
   const log = mock(t,rows)
   const preview = offerRoster(team, instance, { dryRun:true })
   assert.equal(preview.ready,false)
-  assert.deepEqual(preview.bots.map(b=>b.status),['duplicate','duplicate','paused','duplicate','ready','missing'])
+  assert.deepEqual(preview.bots.map(b=>b.status),['duplicate','duplicate','paused','duplicate','ready','ready','missing'])
   assert.throws(()=>offerRoster(team,instance),/同名/)
   assert.deepEqual(log(),[list,list])
 })
@@ -71,7 +80,7 @@ test('dry run inspects only, explicit requests offer one card per missing role w
   const result = offerRoster(team,undefined,{agent:'codex'})
   assert.deepEqual(result.offered,result.bots.map(bot=>bot.role))
   assert.equal(result.ready,false)
-  assert.equal(log().length,8)
+  assert.equal(log().length,2 + result.bots.length)
   for (const [i,args] of log().slice(2).entries()) {
     assert.deepEqual(args.slice(0,6),['bot','create','--offer','--name',result.bots[i].name,'--purpose'])
     assert.deepEqual(args.slice(7),['--agent','codex','--environment','local','--json'])
@@ -101,7 +110,7 @@ test('a history name differing only by case is rejected, never missing or ready'
   assert.deepEqual(log(),[list,list])
 })
 
-test('list failure never means six missing bots', t => {
+test('list failure never means all missing bots', t => {
   const log = mock(t,[],0)
   assert.throws(()=>offerRoster(team,instance,{agent:'--noop'}),/agent/)
   assert.throws(()=>inspectRoster(team,instance),/无法读取/)

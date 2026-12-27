@@ -10,6 +10,7 @@
 | [architecture.md](architecture.md) | 参考 | 面向扩展者的模块结构与平台适配 |
 | [evolution.md](evolution.md) | 参考 | 复盘流程与知识晋升门槛 |
 | [documentation.md](documentation.md) | 参考 | 文档类型、事实归属与引用检查 |
+| [specification.md](specification.md) | 参考 | 需求类型、澄清、独立检查和 Issue 创建 |
 | [product/index.md](product/index.md) | 参考 | 产品需求与验收边界的示例入口 |
 
 首次接入的上手路径属于根 [README](../README.md)。决策理由属于 [.agents/notes/](../.agents/notes/README.md)，不写进 `docs/`。

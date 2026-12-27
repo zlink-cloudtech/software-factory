@@ -49,8 +49,8 @@ factory install orca --team-name MyName --setup
 ```
 
 - `factory install dsh` registers the project package to DSH's `web` profile by default via `dsh plugin --profile web add link:<项目/.factory/tools/dsh>`. It needs the local `dsh` command, may restart the profile, and requires the `.factory/tools/dsh` directory to be kept. `--project-only` installs only the project package without calling DSH. See the [runbook](docs/operations.en.md#build-and-install) for all options.
-- `factory install codex` writes six role TOMLs under `.codex/agents/` and places the Codex native plugin directory in `.factory/tools/codex`; users enable it from the Codex plugin marketplace.
-- Orca's `--setup` starts from a plain terminal. The owner confirms each new role in Orca; the factory binds six IDs, installs skills and syncs the native group. When six corresponding bots already exist, use `factory install orca --team-name MyName --bots --wait` instead.
+- `factory install codex` writes seven role TOMLs under `.codex/agents/` and places the Codex native plugin directory in `.factory/tools/codex`; users enable it from the Codex plugin marketplace.
+- Orca's `--setup` starts from a plain terminal. The owner confirms each new role in Orca; the factory binds seven IDs, installs skills and syncs the native group. When seven corresponding bots already exist, use `factory install orca --team-name MyName --bots --wait` instead.
 
 Then initialize the project configuration:
 
@@ -66,7 +66,7 @@ The factory writes English documentation by default. To draft in Chinese with En
 
 Run `factory docs init --dry-run` to preview the decision folders. Run `factory docs init` to add missing files. Before adding a page, find its [owner and readers](docs/documentation.en.md).
 
-To run tickets in an Orca group, choose `factory init --runner orca` at initialization. First verify the six bots and the native group of the named team with `factory bots --native` and `factory group --dry-run`. You can start from a plain terminal; roles execute and reply in their own fixed group sessions. See [native group dispatch](docs/operations.en.md#orca-run) for details.
+To run tickets in an Orca group, choose `factory init --runner orca` at initialization. First verify the seven bots and the native group of the named team with `factory bots --native` and `factory group --dry-run`. You can start from a plain terminal; roles execute and reply in their own fixed group sessions. See [native group dispatch](docs/operations.en.md#orca-run) for details.
 
 ## Refreshing roles after an upgrade
 
@@ -79,6 +79,10 @@ Run `factory update agents --dry-run` in the target project to preview, then run
 The old form `factory update [target]` still works. See the [runbook](docs/operations.en.md#updating-the-project) for prefix validation and `--latest` behavior.
 
 ## Running a normal ticket
+
+Product planning starts with the user problem and acceptance criteria. Technical planning turns the clarified outcome into tasks. `feat` and `doc` start with product planning. `bug` and `refactor` start with technical planning. Use `--entry product` for a bug that needs product decisions. Each round has up to five questions and the planner scans again after all answers arrive. Use `factory metrics` to compare the latest 48 hours with the preceding 48 hours.
+
+**Before running**, check the target repository and remove private information. Once a spec passes, the engine creates an issue through `gh` by default. For a local queue set `"issues":{"provider":"none"}` in `.factory/config.json`. Choose a requirement type with `--type feat` and inspect open questions with `factory spec show T-1`. See [specification and issue settings](docs/specification.en.md).
 
 The example below gives a normal software ticket and a README ticket; change them to your own needs:
 
