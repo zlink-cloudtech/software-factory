@@ -11,12 +11,24 @@ import {enqueue,status} from '../src/engine.mjs'
 function fixture(t,legacy=false) {
   const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'factory-storage-')))
   const root = join(dir,'repo'), home = join(dir,'data')
-  const before = process.env.FACTORY_HOME
-  process.env.FACTORY_HOME = home
+  // Model the operator only in this disposable test process. Worker denial
+  // cases explicitly supply their role to the CLI in the same isolated home.
+  // Mutate only these keys so the Node process and spawned CLI share the
+  // native environment and agree on the location of the test repository.
+  const fixtureEnv = {HOME:dir, USERPROFILE:dir, FACTORY_HOME:home,
+    GIT_CONFIG_GLOBAL:'/dev/null', GIT_CONFIG_NOSYSTEM:'1', GIT_ALLOW_PROTOCOL:'file',
+    FACTORY_WORKER:undefined, FACTORY_ROLE:undefined, FACTORY_PERMISSION:undefined}
+  const before = Object.fromEntries(Object.keys(fixtureEnv).map(k=>[k,process.env[k]]))
+  function setEnv(values) {
+    for (const [key,value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  setEnv(fixtureEnv)
   t.after(()=>{
+    setEnv(before)
     fs.rmSync(dir,{recursive:true,force:true})
-    if (before === undefined) delete process.env.FACTORY_HOME
-    else process.env.FACTORY_HOME = before
   })
   fs.mkdirSync(join(root,'.factory'),{recursive:true})
   execFileSync('git',['init','-q',root])
