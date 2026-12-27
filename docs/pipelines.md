@@ -76,6 +76,8 @@ Depends on: none
 
 3. `factory development run` 执行一批，可创建 PR 和写入标签。`factory start` 持续扫描并执行开发。需求线可单独用 `factory planning run --watch`。若需要交付写入，在评估分支保护后提交 `delivery.autoMerge` 为 `true`。此时常驻进程会轮询交付池，`factory delivery scan` 也会实际推进一次交付。
 
+   提示：启动调度器之前，先在相应克隆中确认专用克隆位于干净的基线分支，并执行 `git pull --ff-only`；如果不能快进，先停下核对本地与远端的差异，不要强制重置或放弃本地修改。
+
 ## 多机与恢复
 
 同一项目只运行一个调度端。所有机器连接该实例，禁止各自启动独立调度器抢同一需求池。`control.db` 保存领取、心跳、代次和候选。在 `factory storage status` 指向的持久目录备份，切换主机前停旧实例。没有跨调度器的分布式锁。
