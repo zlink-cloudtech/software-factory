@@ -60,6 +60,16 @@ factory init --runner codex
 
 要在 Orca 群中执行工单，初始化时选 `factory init --runner orca`。先用 `factory bots --native` 和 `factory group --dry-run` 核对已命名团队的六个机器人和原生群。普通终端即可启动，岗位在各自的固定群会话中执行和回复。详见[原生群派单](docs/operations.md#orca-run)。
 
+## 升级后刷新岗位
+
+在目标项目里运行 `factory update agents --dry-run` 预览，再运行 `factory update agents` 原地刷新全部已安装平台。也可以只更新一个平台。
+
+- `factory update agents orca --team-name MyName` 核对当前绑定，刷新机器人技能和已托管的身份文件，保留原 ID 和群。
+- `factory update agents codex` 刷新项目代理和插件源。加 `--activate` 同步刷新 Codex 插件缓存。
+- `factory update agents dsh` 更新链接指向的插件包，DSH 下次启动时加载新技能。
+
+旧写法 `factory update [target]` 仍可用。前缀校验与 `--latest` 的行为见[运行手册](docs/operations.md#更新本项目)。
+
 ## 跑一张普通工单
 
 以下示例给普通软件工单和 README 工单，请改成自己的需求：

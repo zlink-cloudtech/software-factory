@@ -1,9 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { activate as activatePlugin } from './adapters/activate.mjs'
 import { TARGETS } from './adapters/targets.mjs'
 import { build, targets } from './build.mjs'
+import { orcaTeam as normalizeTeam } from './contract.mjs'
 import { checkBots, install } from './install.mjs'
 
 const packageName = '@zlink-cloudtech/software-factory'
@@ -52,6 +55,21 @@ function binding(root, record) {
     }
     return orcaTeam ? { orcaTeam } : { orcaBots: record.projectBots }
   }
+  // install() can restore an archived instance. A refresh must never do that.
+  if (orcaTeam) {
+    if (!orcaBotIds) {
+      throw Error('当前 Orca 团队尚未固定机器人 ID。请核对 factory bots --native 名单后运行 factory install orca --bots --wait 固定 ID，再重试更新')
+    }
+    const current = normalizeTeam(orcaTeam)
+    if (!Array.isArray(record.previousBindings ?? [])) throw Error('Orca 历史绑定无效')
+    for (const item of record.previousBindings ?? []) {
+      if (item?.orcaTeam === undefined) continue
+      const prior = normalizeTeam(item.orcaTeam)
+      if (prior.name === current.name && prior.prefix === current.prefix) {
+        throw Error('Orca 当前绑定与历史绑定重复，请核对 factory bots')
+      }
+    }
+  }
   const botsDir = join(homedir(), '.orca', 'bots')
   const report = checkBots(root, botsDir)
   // A project-only upgrade may have shipped new skills the bots don't
@@ -64,6 +82,45 @@ function binding(root, record) {
   const takeover = report.bots.every(bot => bot.identity === true)
   if (!takeover && report.bots.some(bot => bot.identity !== null)) throw Error('Orca 身份托管状态不一致')
   return { botsDir, takeover, ...(orcaTeam ? { orcaTeam } : { orcaBots }) }
+}
+
+// Selectors are assertions on the active native installation, never overrides.
+function assertInstance(target, record, teamName, botPrefix) {
+  if (teamName === undefined && botPrefix === undefined) return
+  if (target !== 'orca') throw Error('--team-name 和 --bot-prefix 仅适用于显式指定的 orca')
+  if (!record.orcaTeam || !record.orcaBots) {
+    throw Error('当前项目尚未绑定 Orca 原生团队和机器人 ID，请核对 factory bots --native')
+  }
+  if (teamName !== undefined && (!teamName || teamName !== record.orcaTeam.name)) {
+    throw Error('--team-name 与当前绑定的 Orca 团队不匹配')
+  }
+  if (botPrefix !== undefined && (!botPrefix || botPrefix !== record.orcaTeam.prefix)) {
+    throw Error('--bot-prefix 与当前绑定的 Orca 机器人前缀不匹配')
+  }
+}
+
+// Carry the project and receipt snapshot across a potentially slow npm fetch.
+// Identical display names do not imply the same pinned IDs.
+function snapshot(root, records, expected) {
+  const digest = createHash('sha256').update(JSON.stringify([realpathSync(root), records])).digest('hex')
+  if (expected !== undefined && expected !== digest) throw Error('更新期间项目安装记录已变化，请重新核对')
+  return digest
+}
+
+function describe(record, result) {
+  const { target, changed } = result
+  const refresh = { packageDir: '.factory/tools/' + target, activationRequested: !!result.activation }
+  if (target === 'orca') {
+    refresh.bots = [...new Set(Object.values(record.orcaBots ?? {}))]
+    refresh.botFilesChanged = changed.filter(path => path.startsWith('bot/')).length
+  } else if (target === 'codex') {
+    refresh.agentsDir = '.codex/agents'
+    refresh.agentFilesChanged = changed.filter(path => path.startsWith('.codex/agents/')).length
+  } else if (target === 'dsh') {
+    refresh.skillFilesChanged = changed.filter(path => path.startsWith(refresh.packageDir + '/skills/')).length
+    refresh.registration = '保留现有链接，不注册或重启 DSH'
+  }
+  return { ...result, refresh }
 }
 
 // Use a fresh prefix and an absolute entry point. Running npx from the
@@ -82,29 +139,54 @@ function latestCli(out, current) {
   if (newer(pkg.version, current)) return join(dir, 'bin', 'factory.mjs')
 }
 
-export function update(root, source, { target, dryRun = false, latest = false } = {}) {
+export function update(root, source, { target, dryRun = false, latest = false, teamName, botPrefix, activate = false } = {}) {
+  if (typeof activate !== 'boolean' || (activate && target !== 'codex')) {
+    throw Error('--activate 仅适用于显式指定的 codex')
+  }
   const records = installed(root, target)
+  const expected = snapshot(root, records, process.env.FACTORY_UPDATE_SNAPSHOT)
+  assertInstance(target, records[0], teamName, botPrefix)
+  const entries = records.map(record => ({ record, bound: binding(root, record), digest: snapshot(root, [record]) }))
   const { version } = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))
   if (latest && dryRun) {
-    return { dryRun, package: packageName + '@latest', targets: records.map(r => r.target), network: false }
+    return { dryRun, package: packageName + '@latest', targets: records.map(r => r.target), network: false,
+      ...(activate ? { activation: activatePlugin({ root, target, teamName: records[0].teamName, dryRun }) } : {}) }
   }
   const out = mkdtempSync(join(tmpdir(), 'factory-update-'))
   try {
     if (latest) {
       const cli = latestCli(out, version)
+      snapshot(root, installed(root, target), expected)
       if (cli) {
-        const child = spawnSync(process.execPath, [cli, 'update', ...(target ? [target] : [])], { cwd: root, stdio: 'inherit' })
+        const args = [cli, 'update', ...(target ? [target] : [])]
+        if (teamName !== undefined) args.push('--team-name=' + teamName)
+        if (botPrefix !== undefined) args.push('--bot-prefix=' + botPrefix)
+        if (activate) args.push('--activate')
+        const child = spawnSync(process.execPath, args, {
+          cwd: root, stdio: 'inherit', env: { ...process.env, FACTORY_UPDATE_SNAPSHOT: expected }
+        })
         if (child.status !== 0) throw Error('新版 CLI 更新未完成')
         return
       }
     }
     // Reuse the installer's ownership and conflict checks for every target
     // before writing any target. DSH link registrations follow the same path.
-    const plans = records.map(record => {
+    const plans = entries.map(({ record, bound, digest }) => {
       const { target, teamName } = record
-      const options = { teamName, ...binding(root, record) }
+      const options = { teamName, ...bound }
       build(source, out, teamName, { targets: { [target]: targets[target] }, orcaTeam: options.orcaTeam })
-      const apply = dryRun => install(root, join(out, target), target, { ...options, dryRun })
+      const apply = dryRun => {
+        snapshot(root, installed(root, target), digest)
+        const result = install(root, join(out, target), target, { ...options, dryRun })
+        if (activate) {
+          try { result.activation = activatePlugin({ root, target, teamName, dryRun }) }
+          catch (error) {
+            if (dryRun) throw error
+            throw Error('项目文件已更新，Codex 插件激活失败，可重试 factory update codex --activate。' + error.message)
+          }
+        }
+        return describe(record, result)
+      }
       const preview = apply(true)
       // Only read the existing manifest after install() verifies its path
       // and ownership. A global CLI may lag behind an earlier --latest.

@@ -14,7 +14,9 @@ factory group [--dry-run | --wait]
 factory install dsh [--profile 名称 | --project-only] [--dry-run] [--team 团队]
 factory install codex --activate
 factory install orca --activate [--approve 指纹]
-factory update [target] [--dry-run] [--latest]
+factory update agents [orca|codex|dsh] [--dry-run] [--latest]
+factory update agents orca [--team-name 名称] [--bot-prefix 前缀]
+factory update agents codex [--activate]
 factory init --runner <orca|codex|dsh> [--team 团队]
 factory workflow [--team 团队]
 factory bots [--native]
@@ -37,11 +39,21 @@ factory bots --offer [--agent dsh] [--dry-run]
 
 ### 更新本项目
 
+升级 CLI 后，在目标项目运行以下命令。旧写法 `factory update [target]` 与 `factory update agents [target]` 等价。
+
 ```sh
-factory update [target] [--dry-run] [--latest]
+factory update agents --dry-run
+factory update agents
+factory update agents orca --team-name MyName --bot-prefix "MyName Dev"
+factory update agents codex --activate
+factory update agents dsh
 ```
 
-更新项目已安装的平台及其已绑定机器人，目标可按安装记录省略；省略目标时先全量预检所有已安装平台，全部通过后才依次写入，失败时不会跨目标回滚已写入的平台。不加 `--latest` 时用当前 CLI 源码按原安装记录重建并重装，不替换全局 CLI。加 `--latest` 时从 `npmjs` 临时下载新版 CLI（缓存于系统临时目录，不改全局安装）；新版高于当前版本则交给新版 CLI 执行非 `--latest` 更新，与 `--dry-run` 同用时只列计划、不联网。更新不创建新群或新机器人：Orca 改绑机器人后需核对 `factory bots --native` 并用 `factory group` 同步群聊。`--activate` 仅用于 `factory install`，不会在更新后自动重新激活插件。
+省略目标时先预检所有已安装平台，全部通过后才依次写入。若写入期间失败，已更新的平台不会自动回滚。默认使用当前 CLI。`--latest` 会从 npmjs 临时获取新版 CLI，不替换全局安装。`--latest --dry-run` 仅列计划，不联网。
+
+- **Orca** 刷新项目文件、已绑定机器人的技能和工厂已托管的 `SOUL.md`，保留 `bot.json`、机器人 ID、会话和群。只安装项目文件时仅更新项目。显式指定 `orca` 才可添加 `--team-name` 或 `--bot-prefix`。可单独使用，也可同时使用。它们只用于精确核对当前项目的原生绑定，不能改名、改绑或选择历史实例。上例适用于团队名为 `MyName` 且前缀为 `MyName Dev` 的安装。未绑定、参数重复或名称不匹配时，命令在下载和写入前停止。旧版具名团队如缺少固定 ID，先用 `factory bots --native` 核对成员，再用 `factory install orca --bots --wait` 绑定现有机器人。
+- **Codex** 刷新 `.codex/agents/` 和 `.factory/tools/codex/`。默认保留已激活插件的缓存。显式指定 `codex --activate` 会在项目更新后调用 Codex 注册本地市场并启用插件，刷新缓存。若激活失败，项目文件已更新，核对市场来源后可重试同一命令。
+- **DSH** 原地更新 `.factory/tools/dsh/`，保留已有 profile 的链接和登记。不会重启 DSH，下次启动时加载新技能。
 
 ### 平台原生启用
 

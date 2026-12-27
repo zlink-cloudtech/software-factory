@@ -33,8 +33,11 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory install orca --bots --wait                    等待六个原生岗位就绪，绑定 ID 并安装技能
   factory group [--dry-run | --wait]                    同步或只读核对六岗原生群聊；--wait 等待解锁后最多尝试一次建群
   factory install orca --project-only                    只安装项目文件，跳过原生群聊同步
-  factory update [orca|codex|dsh] [--dry-run] [--latest]  用当前 CLI 更新项目已安装平台及已绑定机器人，省略平台则全部预检后更新
-                                                        --latest 临时使用 npmjs 新版，不替换全局 CLI；配合 --dry-run 仅列计划，不联网
+  factory update agents [orca|codex|dsh] [--dry-run] [--latest]  原地刷新已安装平台，省略目标时先全部预检再更新
+                                                        可省略 agents，兼容 factory update [目标]
+                                                        orca 可加 --team-name <名称> 或 --bot-prefix <前缀> 核对原生绑定
+                                                        codex 可加 --activate 同时刷新原生插件缓存
+                                                        --latest 临时使用 npmjs 新版，不替换全局 CLI，配合 --dry-run 只列计划，不联网
   factory bots --native                                  核对原生注册、ID 和暂停状态
   factory bots --offer [--agent dsh] [--dry-run]         从 Orca bot 聊天为新实例提议创建卡片
   factory workflow [--team <团队>]                      以 JSON 打印团队流程阶段与岗位机器人映射
@@ -328,11 +331,20 @@ const commands = {
 
   async update(args) {
     const { values, positionals } = parse(args, {
-      'dry-run': { type: 'boolean' }, latest: { type: 'boolean' }
-    }, { max: 1 })
+      'dry-run': { type: 'boolean' }, latest: { type: 'boolean' }, activate: { type: 'boolean' },
+      'team-name': { type: 'string', multiple: true }, 'bot-prefix': { type: 'string', multiple: true }
+    }, { max: 2 })
+    for (const key of ['team-name', 'bot-prefix']) {
+      if (values[key]?.length > 1) fail('--' + key + ' 不可重复指定')
+    }
+    if (positionals[0] === 'agents') positionals.shift()
+    if (positionals.length > 1) fail('多余的参数：' + positionals[1])
     const target = positionals.length ? checkTarget(positionals[0], '更新目标') : undefined
     const { update } = await load('update.mjs')
-    print(update(root, source, { target, dryRun: !!values['dry-run'], latest: !!values.latest }))
+    print(update(root, source, {
+      target, dryRun: values['dry-run'], latest: values.latest, activate: values.activate,
+      teamName: values['team-name']?.[0], botPrefix: values['bot-prefix']?.[0]
+    }))
   },
 
   async group(args) {

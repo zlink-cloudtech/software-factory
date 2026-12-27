@@ -34,6 +34,24 @@ function fixture(t) {
   return { home, root, run, json, oldFile }
 }
 
+test('update agents aliases the legacy command and rejects ambiguous targets', t => {
+  const { run, json } = fixture(t)
+  json('install', 'codex')
+  json('install', 'dsh', '--project-only')
+  for (const args of [[], ['codex'], ['dsh', '--latest']]) {
+    assert.deepEqual(json('update', 'agents', ...args, '--dry-run'), json('update', ...args, '--dry-run'))
+  }
+  assert.equal(run('update', 'agents', 'unknown').status, 2)
+  assert.equal(run('update', 'codex', 'dsh').status, 2)
+  assert.equal(run('update', 'agents', 'codex', 'dsh').status, 2)
+  assert.match(run('update', 'agents', 'codex', '--team-name', 'QA').stderr, /仅适用于/)
+  assert.match(run('update', 'agents', '--bot-prefix', 'QA').stderr, /仅适用于/)
+  assert.match(run('update', 'agents', 'dsh', '--activate').stderr, /--activate/)
+  assert.match(run('update', 'agents', '--activate').stderr, /--activate/)
+  const [codex] = json('update', 'agents', 'codex', '--activate', '--dry-run').results
+  assert.equal(codex.activation.dryRun, true)
+})
+
 test('only installed targets are updated, with full preflight and no plugin activation', t => {
   const { root, run, json, oldFile } = fixture(t)
   assert.match(run('update').stderr, /factory install/)
@@ -63,12 +81,13 @@ test('only installed targets are updated, with full preflight and no plugin acti
 })
 
 test('project-only Orca retains the instance and does not require HOME bots', t => {
-  const { json } = fixture(t)
+  const { json, run } = fixture(t)
   json('install', 'orca', '--team-name', 'One', '--bot-prefix', 'Test', '--project-only')
   const [result] = json('update').results
   assert.deepEqual(result.orcaTeam, { name: 'One', prefix: 'Test' })
   assert.deepEqual(result.changed, [])
   assert.equal(json('bots').scope, 'project')
+  assert.match(run('update', 'agents', 'orca', '--team-name', 'One').stderr, /未绑定/)
 })
 
 test('an older global CLI does not downgrade a newer installed bundle', t => {
@@ -85,23 +104,55 @@ test('an older global CLI does not downgrade a newer installed bundle', t => {
   assert.equal(JSON.parse(read(file)).version, '999.0.0')
 })
 
+function withBots(t, prefix = 'QA') {
+  const context = fixture(t)
+  const { home, run, json } = context
+  json('install', 'orca', '--team-name', 'QA', '--bot-prefix', prefix, '--project-only')
+  const bots = Object.entries(json('workflow').bots).map(([id, name]) => ({ id, name }))
+  const dir = join(home, '.orca/bots')
+  for (const bot of bots) {
+    mkdirSync(join(dir, bot.id), { recursive: true })
+    writeJson(join(dir, bot.id, 'bot.json'), bot)
+    writeFileSync(join(dir, bot.id, 'SOUL.md'), 'personal')
+  }
+  const roster = JSON.stringify({ ok: true, result: { bots } })
+  writeFileSync(join(home, 'orca'), '#!' + process.execPath + '\nconsole.log(' + JSON.stringify(roster) + ')\n', { mode: 0o755 })
+  // No group database in this fixture. The six bindings are still durable.
+  const binding = run('install', 'orca', '--bots', '--wait')
+  assert.equal(binding.status, 1)
+  assert.equal(JSON.parse(binding.stdout).group.status, 'pending')
+  return { ...context, dir }
+}
+
+test('update checks the exact Orca name and prefix before download or writes', t => {
+  const { dir, run, json, oldFile } = withBots(t, 'QA Dev')
+  const name = ['--team-name', 'QA']
+  const prefix = ['--bot-prefix', 'QA Dev']
+  const key = 'bot/QA Dev Builder/SKILL.md'
+  const skill = join(dir, 'build/skills/standard-factory/SKILL.md')
+  oldFile('orca', key, skill)
+  for (const args of [name, prefix, [...name, ...prefix]]) {
+    assert.ok(json('update', 'agents', 'orca', ...args, '--dry-run').results[0].changed.includes(key))
+  }
+  for (const args of [['--team-name', ' QA '], ['--bot-prefix', ''], [...name, '--bot-prefix', 'Other']]) {
+    assert.match(run('update', 'agents', 'orca', ...args, '--latest').stderr, /不匹配/)
+    assert.equal(read(skill), 'old')
+  }
+  for (const command of [['update', 'agents', 'orca'], ['update', 'orca']]) {
+    for (const args of [['--team-name=Wrong', ...name], ['--bot-prefix=Wrong', ...prefix], [...prefix, ...prefix]]) {
+      const result = run(...command, ...args)
+      assert.equal(result.status, 2)
+      assert.match(result.stderr, /不可重复指定/)
+      assert.equal(read(skill), 'old')
+    }
+  }
+  assert.ok(json('update', 'orca', ...name, ...prefix).results[0].changed.includes(key))
+  assert.notEqual(read(skill), 'old')
+})
+
 for (const managed of [false, true]) {
   test('native update preserves pinned IDs and ' + (managed ? 'refreshes owned identities' : 'keeps personal identities'), t => {
-    const { home, root, run, json, oldFile } = fixture(t)
-    json('install', 'orca', '--team-name', 'QA')
-    const bots = Object.entries(json('workflow').bots).map(([id, name]) => ({ id, name }))
-    const dir = join(home, '.orca/bots')
-    for (const bot of bots) {
-      mkdirSync(join(dir, bot.id), { recursive: true })
-      writeJson(join(dir, bot.id, 'bot.json'), bot)
-      writeFileSync(join(dir, bot.id, 'SOUL.md'), 'personal')
-    }
-    const roster = JSON.stringify({ ok: true, result: { bots } })
-    writeFileSync(join(home, 'orca'), '#!' + process.execPath + '\nconsole.log(' + JSON.stringify(roster) + ')\n', { mode: 0o755 })
-    // No group database in this fixture. The six bindings are still durable.
-    const binding = run('install', 'orca', '--bots', '--wait')
-    assert.equal(binding.status, 1)
-    assert.equal(JSON.parse(binding.stdout).group.status, 'pending')
+    const { dir, root, run, json, oldFile } = withBots(t)
     if (managed) json('install', 'orca', '--takeover')
     const bot = join(dir, 'build')
     const skill = join(bot, 'skills/standard-factory/SKILL.md')
