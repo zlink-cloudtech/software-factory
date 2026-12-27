@@ -22,6 +22,7 @@ test('help 打印中文用法', () => {
     assert.match(r.stdout, /用法/)
     assert.match(r.stdout, /factory init/)
     assert.match(r.stdout, /factory workflow/)
+    assert.match(r.stdout, /--entry product\|technical/)
     assert.match(r.stdout, /factory build \[orca\|codex\|dsh\]/)
     assert.doesNotMatch(r.stdout, /gateway|网关|四个/i)
   }

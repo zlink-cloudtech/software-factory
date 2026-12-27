@@ -4,11 +4,11 @@ export function argvFor(root, config, team, role, permission) {
   const runner = config.runners?.[role] ?? config.runner ?? 'codex'
   switch (runner) {
     case 'codex':
-      return ['codex', 'exec', '--ephemeral', '--no-read-memories', '--sandbox', permission, '-']
+      return ['codex', 'exec', '--json', '--ephemeral', '--no-read-memories', '--sandbox', permission, '-']
     case 'dsh': {
       const patch = config.dshPatches?.[role]
       const overlay = patch == null ? [] : ['--patch', resolve(root, patch)]
-      return ['dsh', 'headless', ...overlay, '--permission-mode', permission, '--approval-policy', 'never', '-']
+      return ['dsh', 'headless', ...overlay, '--json', '--permission-mode', permission, '--approval-policy', 'never', '-']
     }
     case 'command': {
       const argv = config.command

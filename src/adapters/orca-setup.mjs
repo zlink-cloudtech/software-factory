@@ -34,7 +34,7 @@ export async function guideSetup(team, instance, {
       if (bot.status === 'missing') continue
       if (bot.status !== 'ready') throw Error(bot.name + ' 名称重复、暂停或身份异常。')
       if (first) throw Error('已有未绑定的同名机器人 ' + bot.name +
-        '。请换用新前缀，或在核实六个身份后将原命令中的 --setup 换为 --bots --wait。')
+        '。请换用新前缀，或在核实所有岗位身份后将原命令中的 --setup 换为 --bots --wait。')
       seen.set(bot.role, bot.id)
     }
     if (report.ready) return report

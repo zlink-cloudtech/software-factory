@@ -8,27 +8,30 @@
 
 | 命令或配置 | 用途 |
 |---|---|
-| `factory add ID "Title" "Details" --type feat\|bug\|doc\|refactor` | 登记工单和需求类型；`--type` 与 `--kind` 独立，软件工单默认 `feat`，`skill`/`mcp`/`readme` 等其他交付默认 `doc` |
+| `factory add ID "Title" "Details" --type feat\|bug\|doc\|refactor [--entry product\|technical]` | 登记工单、需求类型与入口；`--type` 与 `--kind` 独立，软件工单默认 `feat`，`skill`/`mcp`/`readme` 等其他交付默认 `doc` |
 | `factory spec template feat` | 查看 `feat` 规格模板；`bug`、`doc`、`refactor` 各有对应模板 |
 | `maxSpecRepairs` | `.factory/config.json` 中规格修复轮次上限，默认 `2`，允许 `0` 到 `8` |
-| `factory spec show ID` | 查看规格状态、问题与 `questionId` |
+| `factory spec show ID` | 查看规格状态、`pending` 首题、`remaining` 其余题目与 `questionId` |
 
 `.factory/config.json` 的 `issues.provider` 默认是 `gh`（只支持 github.com）；`glab` 只支持 gitlab.com；`none` 仅禁用 Issue 同步，仍可本地完成规格与开发。旧本地项目升级后须显式设置 `none` 才能离线运行。
 
 ## 规格流程
 
-`factory run` 等待依赖，在原生工作树执行。Planner 只起草 **WHAT / WHY** 而非 **HOW**；规格是任务与 AC 的映射，按类型重点核对：`feat` 覆盖目标用户、动机、场景、优先级、约束、假设、指标、UX 旅程与恢复，以及 `ui.applicable=true` 时的交互、加载、空态、错误、成功和响应式/无障碍状态，无界面必须说明 `ui.reason`；`bug` 描述实际与预期差异；`doc` 说明受众与交付物；`refactor` 给出不变量与回归范围。
+团队在原有六岗基础上增加独立技术岗 `tech`（Tech Planner），产品岗 `spec` 兼容 Planner 原名，形成七岗团队；这些需求岗位都只读。入口由 `--entry product|technical` 选择：`feat`、`doc` 默认 `product`，`bug`、`refactor` 默认 `technical`；`feat` 必须产品优先。产品入口从用户痛点、价值、体验、产品知识库出发；技术债可直接走技术入口。
+
+只约束交接结果、权限和门禁，不限定推理方法。`factory run` 等待依赖，在原生工作树执行。入口岗（产品岗 `spec` 或技术岗 `tech`）负责一次起草与持续澄清，起草 **WHAT / WHY** 而非 **HOW**；按类型重点核对：`feat` 覆盖目标用户、动机、场景、优先级、约束、假设、指标、UX 旅程与恢复，以及 `ui.applicable=true` 时的交互、加载、空态、错误、成功和响应式/无障碍状态，无界面必须说明 `ui.reason`；`bug` 描述实际与预期差异；`doc` 说明受众与交付物；`refactor` 给出不变量与回归范围。澄清后独立 `tech` 阶段只返回 tasks 并映射到验收，不改写上游目标和验收。
 
 引擎按字段跟踪明确标出的未决问题。操作员答复后，相应字段必须更新，修复岗不能覆盖该字段。机器只能核对字段是否变化，答复含义是否准确仍需结合 `factory spec show ID` 中的问答和规格判断。
 
 ### 执行步骤
 
-1. Planner 的 `spec` 阶段只起草一次规格，输出 **WHAT / WHY**（非 **HOW**）。
-2. Planner 的 `clarify` 阶段每轮一次只问一题，最多 5 题；需要回答时状态为 `needs-clarification` 并释放工位。操作员执行 `factory spec show ID` 核对问题及 `questionId`，再用 `factory spec answer ID <questionId> "Answer"` 提交答案并重新入队；已存草案与问答保留，不自动猜测；`--watch` 会续跑。
-3. 结构不符合时，由独立 Fixer 岗位 `spec-fix` 修正规格并触发重检；每次尝试最多修复 `maxSpecRepairs` 轮（默认 2，允许 0 到 8）。
-4. 结构合规后，Inspector 岗位 `spec-check` 逐条 AC 提供可核对的原文摘录与发现；证据不合规转 `held`，由操作员执行 `factory retry ID` 重新收集证据。修复岗不能替审查岗补证。主观建议只记录，不驱动流转。
-5. 最后机器闸门 `spec-gate` 验证结构、覆盖、证据和问题记录，通过后才创建 Issue 并进入 build。模型判词不授权，四个规格阶段与闸门均不登录外部 Issue 跟踪器、不代答、不引入额外人工门禁。
-6. 规格四个阶段为 `spec`（起草）、`clarify`（澄清）、`spec-fix`（修复）和 `spec-check`（检查），均只读；任何规格失败或证据不合规都不进入开发。
+1. 入口岗的 `spec` 阶段只起草一次规格，输出 **WHAT / WHY**（非 **HOW**）。
+2. 入口岗的 `clarify` 阶段每轮一次提出至多 5 题，无需凑满；需要回答时状态为 `needs-clarification` 并释放工位。操作员执行 `factory spec show ID` 查看 `pending` 首题与 `remaining` 其余题目，再用 `factory spec answer ID <questionId> "Answer"` 顺序答复；全部答完后自动重新入队并再次扫描，直到无新问题，不设总题数和轮数上限。已存草案与问答保留，不自动猜测；`--watch` 会续跑。
+3. 澄清后独立 `tech` 阶段只返回 tasks 与验收的映射，不改写上游目标与验收。
+4. 结构不符合时，由独立 Fixer 岗位 `spec-fix` 修正规格并触发重检；每次尝试最多修复 `maxSpecRepairs` 轮（默认 2，允许 0 到 8）。
+5. 结构合规后，Inspector 岗位 `spec-check` 逐条 AC 提供可核对的原文摘录与发现；证据不合规转 `held`，由操作员执行 `factory retry ID` 重新收集证据。修复岗不能替审查岗补证。主观建议只记录，不驱动流转。
+6. 最后机器闸门 `spec-gate` 验证结构、覆盖、证据和问题记录，通过后才创建 Issue 并进入 build。模型判词不授权，各需求岗位与闸门均不登录外部 Issue 跟踪器、不代答、不引入额外人工门禁；项目知识沉淀与验证成果仍归入项目文档，任何岗位都禁止自动改写自身规则。
+7. 原有门禁检查与建单流程保持不变；任何规格失败或证据不合规都不进入开发。
 
 规格检查通过后，引擎在首次 build 前自动为每条工单创建一个 Issue。发布前由引擎核对 `origin` 与本机工具授权；发往目标仓库的规格内容限于 `goal`、`scope`、`nonGoals`、`tasks`、`acceptance` 五个字段，请在起草前脱敏，引擎会拒绝疑似凭证和私人路径。`gh` 只支持 github.com，`glab` 只支持 gitlab.com，`none` 只禁用 Issue 同步；Issue 发布失败不进入开发，保留证据后用 `factory retry ID` 重试。
 

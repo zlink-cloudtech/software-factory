@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { orcaNameKey, ROLES } from '../contract.mjs'
+import { orcaNameKey, ORCA_ROLES } from '../contract.mjs'
 
 export const database = join(homedir(), 'Library/Application Support/Orca/orchestration.db')
 const uiLock = join(tmpdir(), 'factory-orca-group-' + (process.getuid?.() ?? 'desktop'))
@@ -45,7 +45,7 @@ function existing(db, name, ids, status = 'ready') {
     const [group] = matches
     if (matches.length !== 1 || group.name !== name) throw Error('Orca 群名冲突，已停止创建，请使用其他团队名。')
     if (!matchesRoster(group)) {
-      throw Error('Orca 同名群成员与六岗 ID 不一致，已保留原群，请核对团队名和机器人前缀。')
+      throw Error('Orca 同名群成员与绑定的岗位 ID 不一致，已保留原群，请核对团队名和机器人前缀。')
     }
     return { name, status, id:group.id }
   }
@@ -53,9 +53,9 @@ function existing(db, name, ids, status = 'ready') {
   // Reuse only an unambiguous local group. Never rename it or change its roster.
   const alternatives = rows.filter(matchesRoster)
   if (!alternatives.length) return
-  if (alternatives.length > 1) throw Error('多个 Orca 群组与六岗 ID 一致，已停止创建，请核对原生群聊。')
+  if (alternatives.length > 1) throw Error('多个 Orca 群组与绑定的岗位 ID 一致，已停止创建，请核对原生群聊。')
   const [group] = alternatives
-  if (named(group.name).length !== 1) throw Error('Orca 群名冲突，无法唯一确认六岗群组，已停止创建。')
+  if (named(group.name).length !== 1) throw Error('Orca 群名冲突，无法唯一确认团队群组，已停止创建。')
   return { name:group.name, expectedName:name, status:'ready', id:group.id }
 }
 
@@ -63,8 +63,10 @@ export function ensureGroup({ name, bots, create, dryRun = false }, {
   database: db = database, lockPath = uiLock, attempts = 25, intervalMs = 250
 } = {}) {
   const ids = new Set(bots.map(bot => bot.id))
-  if (!valid(name) || ids.size !== ROLES.length + 1 || ids.size !== bots.length || !bots.every(bot => valid(bot.id))) {
-    throw Error('Orca 群名无效或缺少六个不同的机器人 ID。')
+  const roles = new Set(bots.map(bot => bot.role))
+  if (!valid(name) || ids.size !== ORCA_ROLES.length || ids.size !== bots.length ||
+      !ORCA_ROLES.every(role => roles.has(role)) || !bots.every(bot => valid(bot.id))) {
+    throw Error('Orca 群名无效或缺少各岗位独立的机器人 ID。')
   }
   const read = status => existing(db, name, ids, status)
   let group = read()
@@ -84,7 +86,7 @@ export function ensureGroup({ name, bots, create, dryRun = false }, {
       group = read('created')
       if (group) return group
     }
-    throw Error('尚未确认 Orca 群组和六岗成员，已停止。请先检查原生群聊，勿重复提交。')
+    throw Error('尚未确认 Orca 群组和全部岗位成员，已停止。请先检查原生群聊，勿重复提交。')
   }, lockPath)
 }
 

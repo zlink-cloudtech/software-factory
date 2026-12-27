@@ -127,8 +127,8 @@ test('cancellation removes the local envelope without a second send', async () =
 })
 
 test('Orca requires six pinned identities and refuses direct or per-role legacy assignments', async () => {
-  assert.throws(()=>roomSeat({orcaTeam:{name:'Alpha'}},{},'spec'),/六岗/)
+  assert.throws(()=>roomSeat({orcaTeam:{name:'Alpha'}},{},'spec'),/完整岗位/)
   const invoke = createInvoker(process.cwd(),{runner:'codex',runners:{review:'orca'},orcaBots:{review:'Bot'}},
     {name:'team',roles:{review:'review'}})
-  await assert.rejects(invoke(task),/六岗/)
+  await assert.rejects(invoke(task),/完整岗位/)
 })

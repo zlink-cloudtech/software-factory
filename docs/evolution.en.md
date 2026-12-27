@@ -58,3 +58,11 @@ This repository tracks DeepSeek Harness in [the maintenance skill](../.agents/sk
 - Product library updates: knowledge such as requirements and behavior, updated with a sync ticket and an explanation.
 - Architecture library updates: module boundaries, dependencies and layering changes; run an evolution check (impact, compatibility, gaps) before updating; update separately from the product library.
 - Relaxing `protectedPaths`, project checks, the `merge` policy or the `delivery` configuration must be reviewed separately and handled by maintainers. Bots must never modify their own rules, and human approval cannot bypass protected paths.
+
+## Stage metrics and improvement reviews
+
+`factory retro` includes stage usage and coverage alongside historical totals. Run `factory metrics` in the project to compare the latest 48 hours with the preceding 48 hours. Set `--hours 24` to compare two days. The windows use completion timestamps, exclude the start and include the end. The CLI reads local `metrics.jsonl` records under each ticket attempt. Older runs have no samples. The report contains no prompts, tool outputs, or error text.
+
+For each stage, compare samples, failures, total duration and nearest-rank p95 latency in milliseconds. Integration includes the integration check. Avoid summing overlapping stages. Each counter reports a total and the number of samples with data. Missing totals are null. Input tokens include cached reads. Do not add cached input again. Codex counts completed items, DSH counts completed model steps. Orca group replies and plain command output do not provide these counters. Compare step counts within the same runner.
+
+At a two-day review, compare `factory retro`, the two windows, issue outcomes and CI. Check sample coverage before assigning a cause. Turn a repeatable problem into a scoped improvement with a baseline, a target and a verification method. Review its effect next time. Scheduling is local to the operator. Installing this package does not schedule external jobs.

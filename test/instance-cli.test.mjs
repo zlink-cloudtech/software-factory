@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const cli = fileURLToPath(new URL('../bin/factory.mjs', import.meta.url))
-test('instance survives a project upgrade and binds six roles without reusing legacy assignments', t => {
+test('instance survives a project upgrade and binds seven roles without reusing legacy assignments', t => {
   const home = mkdtempSync(join(tmpdir(), 'factory-home-'))
   t.after(() => rmSync(home, {recursive:true,force:true}))
   const cwd = join(home, 'project')
@@ -29,6 +29,7 @@ test('instance survives a project upgrade and binds six roles without reusing le
   const workflow = json('workflow')
   assert.deepEqual(workflow.orcaTeam,{name:'Payment Ops',prefix:'Pay'})
   assert.equal(workflow.bots.spec,'Pay Planner')
+  assert.equal(workflow.bots.tech,'Pay Tech Planner')
   assert.deepEqual(workflow,JSON.parse(readFileSync(join(cwd,'.factory/tools/orca/workflow.json'))))
   assert.deepEqual(json('install','orca').changed,[])
   assert.equal(json('bots').scope,'project')
@@ -57,7 +58,7 @@ test('instance survives a project upgrade and binds six roles without reusing le
   const report = json('bots')
   assert.equal(report.scope,'native')
   assert.equal(report.ok,true)
-  assert.equal(report.bots.length,6)
+  assert.equal(report.bots.length,7)
   assert.deepEqual(json('install','orca','--bots').changed,[])
   register(rows.map((row,i)=>i ? row : {...row,id:'changed'}))
   const changed = run('bots','--native')
@@ -81,7 +82,7 @@ test('Orca group names follow the team and remain independent of an explicit bot
   assert.equal(existsSync(join(cwd,'.factory')),false)
   assert.equal(json('install','orca').group.status,'pending')
   assert.equal(json('workflow').orcaGroup,'Factory Team')
-  assert.match(run('group').stderr,/六个原生机器人/)
+  assert.match(run('group').stderr,/七个原生机器人/)
   assert.equal(run('group','--wait','--dry-run').status,2)
   assert.equal(json('install','orca','--team-name','MyName').group.name,'MyName Team')
   const workflow = json('workflow')

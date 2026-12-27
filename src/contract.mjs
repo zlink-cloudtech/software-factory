@@ -1,5 +1,15 @@
-// Installed roles stay stable. Only stages with a role in WORKFLOW invoke a worker.
-export const ROLES = Object.freeze(['spec', 'build', 'review', 'repair', 'approve'])
+import { readFileSync } from 'node:fs'
+
+export const ROLES = Object.freeze(['spec', 'tech', 'build', 'review', 'repair', 'approve'])
+
+export const ORCA_ROLES = Object.freeze(['coordinator', ...ROLES])
+
+// Upgrade team definitions, never infer native robot identities.
+export function withTechRole(team) {
+  if (!plainObject(team?.roles) || Object.hasOwn(team.roles,'tech')) return team
+  const standard = JSON.parse(readFileSync(new URL('../teams/standard.json',import.meta.url),'utf8'))
+  return {...team,roles:{...team.roles,tech:standard.roles.tech}}
+}
 
 export const TICKET_STATES = Object.freeze([
   'queued', 'running', 'needs-clarification', 'needs-human', 'merge-queued', 'pr-ready', 'pr-open', 'rejected', 'merged', 'held', 'failed'
@@ -17,9 +27,10 @@ export function permissionFor(role) {
 export const WORKFLOW = Object.freeze([
   { id: 'queued', role: null, output: '工单 ID、标题、正文和已入队的依赖。', next: '依赖全部 merged 且有空闲工位时进入 start，否则等待。' },
   { id: 'start', role: null, output: '串行核对干净的基线分支，记录基线提交并创建独立工作树。', next: '就绪后进入 spec，基线不合要求则 held。' },
-  { id: 'spec', role: 'spec', output: '按需求类型一次起草规格，拆成任务并映射验收条件。', next: '进入 clarify，后续从已有草案续跑。' },
-  { id: 'clarify', role: 'spec', output: '使用已有答案逐轮消除歧义，每次只问一个问题或返回完整规格。', next: '有待决项转 needs-clarification，否则由引擎检查结构。' },
-  { id: 'needs-clarification', role: null, output: '保留草案和待答问题，释放工位。', next: '操作员执行 factory spec answer 后重新入队，最多五题。' },
+  { id: 'spec', role: 'spec', output: '产品或技术入口岗一次起草目标、范围与可验收的结果。', next: '进入 clarify，后续从已有草案续跑。' },
+  { id: 'clarify', role: 'spec', output: '入口岗每轮最多五题，根据已有答复持续澄清，无新问题时交付规格。', next: '有待决项转 needs-clarification，无新问题时进入 tech。' },
+  { id: 'needs-clarification', role: null, output: '保留草案和待答问题，释放工位。', next: '本轮全部答完后重新入队，继续扫描。' },
+  { id: 'tech', role: 'tech', output: '保持上游目标与验收条件，规划技术任务并映射验收编号。', next: '引擎核对结构，再由独立岗位核对证据。' },
   { id: 'spec-check', role: 'review', output: '独立核对每条验收条件，提供原文证据和定位明确的发现。', next: '证据交 spec-gate，不给出批准或拒绝指令。' },
   { id: 'spec-fix', role: 'repair', output: '只读修正规格，不写代码，不代答。', next: '再次验证结构并由 spec-check 独立复核。' },
   { id: 'spec-gate', role: null, output: '验证字段、任务和验收映射、独立证据及修复预算。', next: '通过后进入 issue，结构不合规则 spec-fix，证据不足或修复耗尽则 held。' },
@@ -46,6 +57,7 @@ export const WORKFLOW = Object.freeze([
 const titles = Object.freeze({
   coordinator: 'Coordinator',
   spec: 'Planner',
+  tech: 'Tech Planner',
   build: 'Builder',
   review: 'Inspector',
   repair: 'Fixer',

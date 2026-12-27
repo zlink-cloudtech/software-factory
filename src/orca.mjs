@@ -9,8 +9,9 @@ import { inspectRoster } from './adapters/roster.mjs'
 import { resolveSeat, readTurn } from './adapters/orca-room-store.mjs'
 import { scheduleTurn, inspectSchedule, remaining } from './adapters/orca-room-post.mjs'
 
-const labels = { spec:'规划', build:'开发', repair:'修复', review:'独立评审', approve:'证据整理' }
+const labels = { spec:'产品规划', tech:'技术规划', build:'开发', repair:'修复', review:'独立评审', approve:'证据整理' }
 const duties = {
+  tech: '根据已澄清的目标与验收条件规划技术任务。',
   spec: '明确交付范围、验收条件和风险。',
   build: '按规格实现变更并验证结果。',
   repair: '修复已指出的问题，验证修复及相关回归。',
@@ -20,7 +21,7 @@ const duties = {
 
 export function roomSeat(config, team, role) {
   const { orcaTeam: instance, orcaBotIds: ids } = config
-  if (!instance || !ids || config.orcaBots) throw Error('Orca 需要已绑定六岗 ID 的独立团队及原生群聊')
+  if (!instance || !ids || config.orcaBots) throw Error('Orca 需要已绑定完整岗位 ID 的独立团队及原生群聊')
   const roster = inspectRoster(team, instance, ids)
   if (!roster.ready) throw Error('Orca 原生团队身份已变化')
   return resolveSeat({ team: instance, bots: roster.bots, role })
@@ -39,7 +40,7 @@ export async function roomTask({ config, team, task, prompt, permission, timeout
   const dir = mkdtempSync(join(tmpdir(), 'factory-room-'))
   const file = join(dir, 'assignment.txt')
   const promptFile = join(dir, 'post.txt')
-  const planning = {spec:'一次起草',clarify:'逐轮澄清','spec-check':'独立规格检查','spec-fix':'只读修订规格'}[task.phase]
+  const planning = {tech:'技术任务规划',spec:'一次起草',clarify:'逐轮澄清','spec-check':'独立规格检查','spec-fix':'只读修订规格'}[task.phase]
   const subject = ticket.id + ' · ' + (planning ?? labels[role]) + ' · ' + ticket.kind
   const receipt = { token, ...seat, role, ticket:ticket.id, attempt, round, ...(planning ? {phase:task.phase} : {}) }
   function record(fields) {

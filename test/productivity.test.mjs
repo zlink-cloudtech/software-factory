@@ -40,12 +40,17 @@ test('add preserves JSON, validates kind and supports old queues, dependencies a
   }
   const [base, api] = status(cwd)
   assert.equal(api.kind,'mcp')
+  assert.equal(api.entry,'product')
   delete base.kind
+  delete base.entry
   const queue = join(cwd,'.factory/state/queue')
   writeFileSync(join(queue,'base.json'),JSON.stringify(base))
   writeFileSync(join(queue,'api.json'),JSON.stringify({...api,state:'held'}))
   assert.equal(status(cwd)[0].kind,'software')
-  assert.equal(retry(cwd,'api').kind,'mcp')
+  assert.equal(status(cwd)[0].entry,'product')
+  const retried = retry(cwd,'api')
+  assert.equal(retried.kind,'mcp')
+  assert.equal(retried.entry,'product')
 })
 
 test('all roles get docs and only the requested specialist guide, including without installation', t => {
@@ -130,7 +135,7 @@ test('failed evidence triggers repair before review, and is rechecked on the mer
     return specReply(task) ?? {text:'evidence',verdict:{review:'PASS',approve:'MERGE'}[role]}
   })
   assert.equal(result.state,'merged',result.error)
-  assert.deepEqual(roles,['spec','spec','review','build','repair','review'])
+  assert.deepEqual(roles,['spec','spec','tech','review','build','repair','review'])
   for (const phase of ['check','integration-check']) {
     const evidence = JSON.parse(readFileSync(join(root,'.factory/state/runs/demo/1/1-' + phase + '.json')))
     assert.equal(evidence.delivery.evidence.skill,'demo/SKILL.md')

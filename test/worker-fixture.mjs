@@ -5,15 +5,30 @@ import { exampleSpec } from './spec-examples.mjs'
 export function specReply({phase, role, ticket, spec}) {
   switch (phase) {
     case 'spec':
+    case 'clarify': {
+      assert.ok(['product','technical'].includes(ticket.entry))
+      assert.equal(role, ticket.entry === 'product' ? 'spec' : 'tech')
+      if (phase === 'spec') {
+        const {tasks, ...draft} = exampleSpec(ticket.type)
+        return {text:JSON.stringify(draft)}
+      }
+      const draft = JSON.parse(spec)
+      assert.ok(!Object.hasOwn(draft,'tasks'))
+      return {text:JSON.stringify({spec:draft})}
+    }
+    case 'tech': {
+      assert.equal(role, 'tech')
+      assert.ok(!Object.hasOwn(JSON.parse(spec),'tasks'))
+      return {text:JSON.stringify({tasks:exampleSpec(ticket.type).tasks})}
+    }
     case 'spec-fix':
-      assert.equal(role, phase === 'spec' ? 'spec' : 'repair')
+      assert.equal(role, 'repair')
       return {text:JSON.stringify(exampleSpec(ticket.type))}
-    case 'clarify':
-      assert.equal(role, 'spec')
-      return {text:JSON.stringify({spec:JSON.parse(spec)})}
     case 'spec-check': {
       assert.equal(role, 'review')
-      const coverage = JSON.parse(spec).acceptance.map(({id, expected}) => ({id, evidence:expected}))
+      const {acceptance, tasks} = JSON.parse(spec)
+      assert.ok(tasks.length)
+      const coverage = acceptance.map(({id, expected}) => ({id, evidence:expected}))
       return {text:JSON.stringify({coverage, findings:[]})}
     }
   }

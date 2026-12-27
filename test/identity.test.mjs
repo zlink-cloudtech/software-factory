@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const names = ['Factory Coordinator', 'Factory Planner', 'Factory Builder', 'Factory Inspector', 'Factory Fixer', 'Factory Approver', 'Other Bot']
+const names = ['Factory Coordinator', 'Factory Planner', 'Factory Tech Planner', 'Factory Builder', 'Factory Inspector', 'Factory Fixer', 'Factory Approver', 'Other Bot']
+const inspector = names.indexOf('Factory Inspector')
 const read = file => readFileSync(file, 'utf8')
 function fixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'factory-identity-')))
@@ -40,14 +41,14 @@ function fixture(t) {
   return { cwd, source, bots, run, install }
 }
 
-test('explicit takeover previews and backs up only the six standard identities', t => {
+test('explicit takeover previews and backs up only the seven standard identities', t => {
   const { cwd, source, bots, install, run } = fixture(t)
   assert.equal(run('codex', '--takeover').status, 2)
   assert.notEqual(run('orca', '--takeover', '--team', 'absent').status, 0)
   const preview = install('--takeover', '--dry-run')
   assert.deepEqual(readdirSync(cwd), [])
   assert.ok(!existsSync(join(source, 'dist')))
-  assert.equal(preview.backups.length, 6)
+  assert.equal(preview.backups.length, names.length - 1)
   assert.ok(preview.backups.every(path => !existsSync(path)))
   const result = install('--takeover')
   assert.deepEqual(result.changed, preview.changed)
@@ -57,7 +58,7 @@ test('explicit takeover previews and backs up only the six standard identities',
     const name = names[i]
     assert.equal(read(join(base, 'bot.json')), JSON.stringify({ name }))
     const soul = read(join(base, 'SOUL.md'))
-    if (i === 6) {
+    if (name === 'Other Bot') {
       assert.equal(soul, 'original ' + name)
       assert.deepEqual(readdirSync(base).sort(), ['SOUL.md','bot.json'])
       continue
@@ -71,23 +72,23 @@ test('explicit takeover previews and backs up only the six standard identities',
   }
   assert.deepEqual(install('--takeover').changed, [])
   assert.deepEqual(install('--takeover', '--dry-run').backups, [])
-  writeFileSync(join(bots[3], 'SOUL.md'), 'local')
+  writeFileSync(join(bots[inspector], 'SOUL.md'), 'local')
   assert.match(run('orca', '--takeover').stderr, /拒绝覆盖/)
-  assert.equal(read(join(bots[3], 'SOUL.md')), 'local')
+  assert.equal(read(join(bots[inspector], 'SOUL.md')), 'local')
 })
 
 test('skills-only installation keeps identities and takeover preflights symlinks and backup conflicts', t => {
   const { bots, install, run } = fixture(t)
   install('--bots')
-  const last = join(bots[3], 'SOUL.md')
+  const last = join(bots[inspector], 'SOUL.md')
   assert.equal(read(last), 'original Factory Inspector')
-  const backup = install('--takeover', '--dry-run').backups[3]
+  const backup = install('--takeover', '--dry-run').backups[inspector]
   writeFileSync(backup, 'local backup')
   assert.match(run('orca', '--takeover').stderr, /拒绝覆盖已有备份/)
   assert.equal(read(backup), 'local backup')
   rmSync(backup)
   rmSync(last)
-  symlinkSync(join(bots[6], 'SOUL.md'), last)
+  symlinkSync(join(bots.at(-1), 'SOUL.md'), last)
   assert.match(run('orca', '--takeover').stderr, /符号链接/)
   assert.equal(read(last), 'original Other Bot')
   assert.equal(read(join(bots[0], 'SOUL.md')), 'original Factory Coordinator')
@@ -106,7 +107,7 @@ test('init --runner orca selects Orca without taking over any bots', t => {
 test('owner Home schedules once while native group turns precede manual instructions', t => {
   const { bots, cwd, install } = fixture(t)
   install('--takeover')
-  for (const base of bots.slice(0, 6)) {
+  for (const base of bots.slice(0, -1)) {
     const soul = read(join(base, 'SOUL.md'))
     const skill = read(join(base, 'skills/standard-factory/SKILL.md'))
     for (const guide of [soul, skill]) {
@@ -138,15 +139,15 @@ test('CLI accepts a custom team and combines its configured bot roles', t => {
   const { source, bots, install } = fixture(t)
   const team = JSON.parse(read(join(source, 'teams/standard.json')))
   team.name = 'billing'
-  team.bots = { repair: names[2], approve: names[0] }
+  team.bots = { repair: 'Factory Builder', approve: names[0] }
   writeFileSync(join(source, 'teams/billing.json'), JSON.stringify(team))
   const args = ['--team','billing','--takeover']
   const preview = install(...args, '--dry-run')
-  assert.equal(preview.backups.length, 4)
+  assert.equal(preview.backups.length, 5)
   assert.deepEqual(install(...args).changed, preview.changed)
-  const skill = read(join(bots[2], 'skills/billing-factory/SKILL.md'))
+  const skill = read(join(bots[names.indexOf('Factory Builder')], 'skills/billing-factory/SKILL.md'))
   assert.match(skill, /billing · build/)
   assert.match(skill, /billing · repair/)
-  assert.equal(read(join(bots[4], 'SOUL.md')), 'original Factory Fixer')
+  assert.equal(read(join(bots[names.indexOf('Factory Fixer')], 'SOUL.md')), 'original Factory Fixer')
   assert.deepEqual(install(...args).changed, [])
 })

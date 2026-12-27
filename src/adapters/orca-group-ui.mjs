@@ -1,3 +1,4 @@
+import { ORCA_ROLES } from '../contract.mjs'
 import { spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -87,8 +88,8 @@ function dialog(rows, bots, name, count) {
 
 export function createGroupUI({name,bots,beforeSubmit}, run = computer) {
   if (run === computer && process.platform !== 'darwin') throw Error('自动建群目前需要 macOS Orca 桌面端。')
-  if (!name?.trim() || name.length > 64 || bots.length !== 6 || !bots.every(b => b.name?.trim())) {
-    throw Error('Orca 群名须在 64 个字符以内且需要六个岗位。')
+  if (!name?.trim() || name.length > 64 || bots.length !== ORCA_ROLES.length || !bots.every(b => b.name?.trim())) {
+    throw Error('Orca 群名须在 64 个字符以内且需要全部岗位。')
   }
   let window = []
   function act(step, find, text) {

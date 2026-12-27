@@ -9,7 +9,7 @@
 // the builder never overwrites or deletes a file it did not generate itself
 // (tracked through manifest.json in every package).
 
-import { ROLES, WORKFLOW, EVIDENCE_ROLE, botMap, orcaTeam, orcaGroupName } from './contract.mjs';
+import { ROLES, withTechRole, WORKFLOW, EVIDENCE_ROLE, botMap, orcaTeam, orcaGroupName } from './contract.mjs';
 import { nativeFiles, nativePackage } from './adapters/native.mjs';
 import { sharedSkillFiles, skillGuide } from './shared-skills.mjs';
 import { TARGETS, adapters, cliUsage, renderBotSkill, rolesTable, workflowTable, yamlString } from './adapters/targets.mjs';
@@ -67,6 +67,7 @@ function loadTeam(source, teamName) {
   if (!team.roles || typeof team.roles !== 'object' || Array.isArray(team.roles)) {
     throw new Error(`teams/${teamName}.json: "roles" must be an object`);
   }
+  team = withTechRole(team);
   const names = Object.keys(team.roles);
   for (const role of ROLES) {
     if (!names.includes(role)) throw new Error(`teams/${teamName}.json: missing role "${role}"`);

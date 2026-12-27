@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { ORCA_ROLES } from '../src/contract.mjs'
 import { build, targets } from '../src/build.mjs'
 import { checkBots, install } from '../src/install.mjs'
 import { sharedSkillFiles } from '../src/shared-skills.mjs'
@@ -49,7 +50,7 @@ function native(t) {
   mkdirSync(root)
   mkdirSync(home, { recursive: true })
   writeFileSync(join(home, 'bot.json'), JSON.stringify({ name: 'Worker' }))
-  const orcaBots = Object.fromEntries(['coordinator','spec','build','review','repair','approve'].map(role => [role, 'Worker']))
+  const orcaBots = Object.fromEntries(ORCA_ROLES.map(role => [role, 'Worker']))
   const apply = options => install(root, join(base, 'dist/orca'), 'orca', { botsDir, orcaBots, ...options })
   const pack = filter => build(source, join(base, 'dist'), 'standard', {
     targets: { orca: ctx => targets.orca(ctx).filter(filter) }

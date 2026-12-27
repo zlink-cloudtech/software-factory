@@ -110,7 +110,8 @@ test('review binds one verbatim excerpt to each AC and accepts advice without a 
 })
 
 test('each read-only prompt describes just its expected output shape', () => {
-  const template = specTemplate('doc')
+  const {tasks,...template} = specTemplate('doc')
+  assert.ok(specPrompt('tech','doc').includes(JSON.stringify({tasks})))
   const draft = specPrompt('spec', 'doc')
   const clarify = specPrompt('clarify', 'doc')
   const check = specPrompt('spec-check', 'doc')
@@ -125,6 +126,6 @@ test('each read-only prompt describes just its expected output shape', () => {
   assert.match(check, /"coverage".*"findings"/)
   assert.match(check, /禁止输出 verdict/)
   assert.match(fix, /禁止代答/)
-  assert.ok(fix.includes(JSON.stringify(template)))
+  assert.ok(fix.includes(JSON.stringify({...template,tasks})))
   assert.throws(() => specPrompt('repair', 'doc'), /阶段/)
 })

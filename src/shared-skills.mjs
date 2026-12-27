@@ -42,7 +42,7 @@ export function sharedSkillFiles(root = fileURLToPath(new URL('../skills', impor
 export function skillGuide({ target }) {
   return [
     WORKER_BOUNDARY,
-    '需求拆解按 factory-spec 起草、逐轮澄清、独立检查和修订。当前派单规定的 JSON 格式优先。',
+    '需求拆解按 factory-spec 起草、逐轮澄清、技术规划、独立检查和修订。当前派单规定的 JSON 格式优先。',
     '所有岗位按 factory-docs 区分 .agents/notes/ 决策记录和 docs/ 现行说明，只读岗位核对并指出缺口。',
     '派单时以工单中的文档语言策略为准。独立使用时读取项目 .factory/config.json 的 docs，本地 .factory/local.json 的 docs 整体覆盖。缺省只写英文。primary 指定主文 X.md 的语言，languages 其余语言从主文翻译为同目录 X.<语言>.md。用 factory docs check 核对配对，另行复核语义。',
     '按工单需要使用 factory-skill-creator 编写技能、factory-mcp-builder 开发 MCP 服务、factory-readme-creator 编写 README。',

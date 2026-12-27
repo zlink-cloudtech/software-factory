@@ -335,7 +335,7 @@ function blankProject(t) {
   return { project, home, source, runLocal }
 }
 
-test('fresh project-only install verifies all six roles without reading or creating a bot home', t => {
+test('fresh project-only install verifies all seven roles without reading or creating a bot home', t => {
   const { project, home, runLocal } = blankProject(t)
   const install = runLocal('install', 'orca')
   assert.equal(install.status, 0, install.stderr)
@@ -350,9 +350,9 @@ test('fresh project-only install verifies all six roles without reading or creat
   const report = JSON.parse(result.stdout)
   assert.equal(report.ok, true)
   assert.equal(report.scope, 'project')
-  assert.deepEqual(report.bots.map(b => b.role), ['coordinator', 'spec', 'build', 'review', 'repair', 'approve'])
+  assert.deepEqual(report.bots.map(b => b.role), ['coordinator', 'spec', 'tech', 'build', 'review', 'repair', 'approve'])
   assert.deepEqual(report.bots.map(b => b.name), [
-    'Factory Coordinator', 'Factory Planner', 'Factory Builder', 'Factory Inspector', 'Factory Fixer', 'Factory Approver'
+    'Factory Coordinator', 'Factory Planner', 'Factory Tech Planner', 'Factory Builder', 'Factory Inspector', 'Factory Fixer', 'Factory Approver'
   ])
   assert.ok(report.bots.every(b => b.status === 'ok' && b.identity && b.skill))
   assertReadOnly({ home, project, markers: ['BROKEN-NATIVE-MARKER'] }, before, result)
@@ -378,7 +378,7 @@ test('fresh project-only install verifies all six roles without reading or creat
 
 test('skills-only bindings ignore unowned identities but never downgrade taken-over bots', t => {
   const { project, home, runLocal } = blankProject(t)
-  const names = ['Coordinator', 'Planner', 'Builder', 'Inspector', 'Fixer', 'Approver']
+  const names = ['Coordinator', 'Planner', 'Tech Planner', 'Builder', 'Inspector', 'Fixer', 'Approver']
   const bots = join(home, '.orca/bots')
   for (const name of names) write(bots, name + '/bot.json', JSON.stringify({ name: 'Factory ' + name }))
   const install = flag => {
@@ -403,13 +403,13 @@ test('skills-only bindings ignore unowned identities but never downgrade taken-o
   const skill = join(bots, 'Builder/skills/standard-factory/SKILL.md')
   const original = readFileSync(skill)
   writeFileSync(skill, 'edited')
-  assert.deepEqual(check(1)[2], {name: 'Factory Builder', identity: null, skill: false, status: 'drift'})
+  assert.deepEqual(check(1).find(bot => bot.name === 'Factory Builder'), {name: 'Factory Builder', identity: null, skill: false, status: 'drift'})
   writeFileSync(skill, original)
   install('--takeover')
   assert.ok(check(0).every(b => b.identity === true))
   rmSync(join(bots, 'Builder/SOUL.md'))
   install('--bots')
-  assert.deepEqual(check(1)[2], {name: 'Factory Builder', identity: false, skill: true, status: 'drift'})
+  assert.deepEqual(check(1).find(bot => bot.name === 'Factory Builder'), {name: 'Factory Builder', identity: false, skill: true, status: 'drift'})
   const manifest = join(project, '.factory/installs/orca.json')
   const record = JSON.parse(readFileSync(manifest))
   delete record.hashes['bot/Factory Coordinator/SOUL.md']

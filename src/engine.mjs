@@ -11,7 +11,7 @@ import { docPolicy } from './doc-policy.mjs'
 import { checkGovernance } from './docs-governance.mjs'
 import { checkDocChanges } from './doc-check.mjs'
 import { ensureIssue, issuePolicy } from './issues.mjs'
-import { requirementType } from './spec-schema.mjs'
+import { requirementType, planningEntry, planningRole } from './spec-schema.mjs'
 import { answer, planSpec, SpecBlocked } from './planning.mjs'
 import { ticketKind, inspectDelivery } from './productivity.mjs'
 
@@ -49,7 +49,7 @@ function save(root, item, create = false) {
   return item
 }
 
-export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type, needsHuman = false}) {
+export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type, entry, needsHuman = false}) {
   validId(id)
   if (typeof title !== 'string' || !title.trim() || typeof body !== 'string' ||
       typeof needsHuman !== 'boolean' || !Array.isArray(dependsOn)) throw Error('Invalid ticket')
@@ -58,7 +58,8 @@ export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type,
     if (dep === id || !fs.existsSync(record(root, dep)) || read(record(root, dep)).id !== dep)
       throw Error('Unknown dependency: ' + dep)
   }
-  return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),type:requirementType(type,kind),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
+  type = requirementType(type,kind)
+  return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),type,entry:planningEntry(type,entry),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
 }
 export function status(root) {
   const q = queue(root)
@@ -67,6 +68,7 @@ export function status(root) {
     if (validId(item.id) + '.json' !== f) throw Error('Invalid queue record ' + f)
     item.kind = ticketKind(item.kind)
     item.type = requirementType(item.type,item.kind)
+    item.entry = planningEntry(item.type,item.entry)
     return item
   }).sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
 }
@@ -102,7 +104,7 @@ export function retry(root, id) {
     if (item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
     const {title,body,dependsOn,createdAt,attempt,needsHuman} = item
     return save(root, {id,title,body,needsHuman,kind:ticketKind(item.kind),type:requirementType(item.type,item.kind),
-      planning:item.planning,issue:item.issue,dependsOn,createdAt,attempt,state:'queued'})
+      entry:item.entry,planning:item.planning,issue:item.issue,dependsOn,createdAt,attempt,state:'queued'})
   } finally { release() }
 }
 
@@ -113,6 +115,7 @@ export function answerSpec(root,id,questionId,value) {
     const item = read(record(root,id))
     if (item.id !== id || item.state !== 'needs-clarification') throw Error('工单未等待澄清')
     answer(item.planning,questionId,value)
+    if (item.planning.pending) return transition(root,item,item.state,{questionId:item.planning.pending.questionId})
     item.state = 'queued'
     return transition(root,item,'queued',{questionId})
   } finally { release() }
@@ -591,7 +594,35 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     if (readConfig && runSignature(readConfig()) !== liveKey)
       throw new Hold('Merge policy or checks changed. Restart the coordinator.')
   }
-  async function stage(role,{cwd,branch},planning) {
+  // Only coordinator-observed timings and known numeric counters can enter
+  // metrics. A telemetry error must never replay a successful side effect.
+  function recordMetric(stage,ok,durationMs,result) {
+    try {
+      let raw
+      try { raw = result?.usage } catch { raw = undefined }
+      const usage = {}
+      for (const name of ['inputTokens','outputTokens','cachedInputTokens','steps']) {
+        const n = raw?.[name]
+        if (Number.isSafeInteger(n) && n >= 0) usage[name] = n
+      }
+      const row = {at:now(),stage,ok,durationMs:Math.max(0,Math.round(durationMs)),usage}
+      const { O_APPEND,O_CREAT,O_WRONLY,O_NOFOLLOW } = fs.constants
+      fs.appendFileSync(path.join(out,'metrics.jsonl'),JSON.stringify(row)+'\n',
+        {flag:O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW,mode:0o600})
+    } catch { /* Best effort. Never surface worker data in diagnostics. */ }
+  }
+  async function measure(stage,action) {
+    const start = performance.now()
+    let ok = false, result
+    try {
+      result = await action()
+      ok = result !== false
+      return result
+    } finally { recordMetric(stage,ok,performance.now()-start,result) }
+  }
+  const stage = (role,work,planning) => measure(planning?.phase ?? role,
+    () => perform(role,work,planning))
+  async function perform(role,{cwd,branch},planning) {
     const phase = planning?.phase ?? role
     const turn = planning?.round ?? round
     signal?.throwIfAborted()
@@ -599,7 +630,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     const before = head(cwd)
     const recordDispatch = receipt => fs.appendFileSync(path.join(out,'room.jsonl'),
       JSON.stringify({ at:now(), ...receipt }) + '\n', {mode:0o600})
-    const result = await invoke({role,cwd,attempt,recordDispatch,ticket:{id,title,body,kind,type,dependsOn:[...dependsOn]},spec,
+    const result = await invoke({role,cwd,attempt,recordDispatch,ticket:{id,title,body,kind,type,entry:item.entry,dependsOn:[...dependsOn]},spec,
       feedback: role === 'repair' ? feedback : '',
       base:item.base,head:before,diff,checks,round,signal,...planning})
     if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('Empty ' + role + ' result')
@@ -612,7 +643,8 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     if (planning || (role !== 'build' && role !== 'repair')) clean(cwd,before)
     return result
   }
-  async function test({cwd,branch},phase,changed,base) {
+  const test = (tree,phase,changed,base) => measure(phase,() => verifyTree(tree,phase,changed,base))
+  async function verifyTree({cwd,branch},phase,changed,base) {
     event(phase, {round})
     const before = head(cwd)
     // Read only regular Git blobs from the checked diff. Never follow a worktree path.
@@ -645,14 +677,31 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     signal?.throwIfAborted()
     work = await request('work',item.base)
     item.branch = work.branch
+    // A nonempty reply may still violate the stage protocol. Delay accounting
+    // until the parser accepts it, or attribute a rejection to its own phase.
+    let pending
+    function finish(ok) {
+      if (pending) recordMetric(pending.phase,ok,pending.duration,pending.result)
+      pending = undefined
+    }
     const checked = await planSpec({
-      item, checkpoint:event, repairs:config.maxSpecRepairs ?? 2,
+      item, checkpoint:(stage,data) => {
+        finish(stage !== 'spec-gate' || data.ok !== false || pending?.phase !== 'spec-check')
+        if (stage === 'spec-gate') recordMetric(stage,data.ok,data.durationMs)
+        event(stage,data)
+      }, repairs:config.maxSpecRepairs ?? 2,
       run:async (phase,current,reason,answers,step) => {
-        const role = {spec:'spec',clarify:'spec','spec-check':'review','spec-fix':'repair'}[phase]
-        const result = await stage(role,work,{phase,answers,round:step,spec:current,feedback:reason})
-        return result.text
+        const role = planningRole(phase,item.entry)
+        finish(true)
+        const start = performance.now()
+        pending = {phase}
+        try {
+          pending.result = await perform(role,work,{phase,answers,round:step,spec:current,feedback:reason})
+          return pending.result.text
+        } finally { pending.duration = performance.now() - start }
       }
-    })
+    }).catch(error => { finish(false); throw error })
+    finish(true)
     if (!checked) {
       await work.release(item.base)
       work = undefined
@@ -665,7 +714,8 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     spec = JSON.stringify(checked.spec)
     event('issue',{provider:config.issues.provider,digest:checked.digest})
     try {
-      item.issue = await ensureIssue(root,config.issues,{id,title,type,...checked,previous:item.issue,signal,beforeCreate:verifyConfig})
+      const register = () => ensureIssue(root,config.issues,{id,title,type,...checked,previous:item.issue,signal,beforeCreate:verifyConfig})
+      item.issue = config.issues.provider === 'none' ? await register() : await measure('issue',register)
     } catch (error) {
       throw new Hold('Issue: ' + error.message)
     }
@@ -793,7 +843,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     leases.delete(id)
     await serialize(async () => {
       signal?.throwIfAborted()
-      await integrate()
+      await measure('integrate',integrate)
     })
     await work?.release(item.head,item.state === 'pr-ready' ? prRef(item)+'head' : undefined)
   } catch (err) {

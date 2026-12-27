@@ -39,7 +39,7 @@ function fixture(t, team = 'standard') {
   write(source, 'orca.yaml', 'scripts:\n  run: ' + command)
   write(source, '.codex/agents/review.toml', 'name = "review"')
   write(source, '.agents/skills/' + team + '-factory/SKILL.md', '---\nname: old\n---\n' + command)
-  for (const [role, title] of Object.entries({ coordinator: 'Coordinator', spec: 'Planner', build: 'Builder', review: 'Inspector', repair: 'Fixer', approve: 'Approver' })) {
+  for (const [role, title] of Object.entries({ coordinator: 'Coordinator', spec: 'Planner', tech: 'Tech Planner', build: 'Builder', review: 'Inspector', repair: 'Fixer', approve: 'Approver' })) {
     write(source, 'bots/' + role + '/SKILL.md', '---\nname: ' + role + '\n---\nRole ' + role)
     write(source, 'bots/' + role + '/SOUL.md', 'Duty ' + role)
     write(botsDir, role + '/bot.json', JSON.stringify({ name: 'Factory ' + title }))
@@ -107,7 +107,7 @@ test('preserves project instructions, maps only explicitly requested Orca bots, 
   assert.throws(() => install(root, source, 'dsh', { botsDir }), /--bots/)
   install(root, source, 'orca', { botsDir })
   assert.deepEqual(install(root, source, 'orca', { botsDir }).changed, [])
-  for (const role of ['coordinator', 'spec', 'build', 'review', 'repair', 'approve']) {
+  for (const role of ['coordinator', 'spec', 'tech', 'build', 'review', 'repair', 'approve']) {
     const body = read(botsDir, role + '/' + file)
     assert.ok(body.includes('Role ' + role))
     assert.ok(body.includes(root))
@@ -144,7 +144,7 @@ test('custom team and project bindings merge shared roles and preserve the exact
   seal(source, 'orca', teamName)
   const options = { botsDir, teamName, orcaBots: { approve: 'Factory Coordinator' }, takeover: true }
   const result = install(root, source, 'orca', options)
-  assert.equal(result.backups.length, 4)
+  assert.equal(result.backups.length, 5)
   assert.ok(result.backups.every(path => path.includes('.billing-factory-SOUL.')))
   assert.deepEqual(install(root, source, 'orca', options).changed, [])
   const record = JSON.parse(read(root, '.factory/installs/orca.json'))
@@ -160,7 +160,7 @@ test('custom team and project bindings merge shared roles and preserve the exact
     assert.deepEqual(readdirSync(join(botsDir, secondary)).sort(), ['SOUL.md','bot.json'])
   }
   assert.ok(checkBots(root, botsDir).ok)
-  assert.equal(checkBots(root, botsDir).bots.length, 4)
+  assert.equal(checkBots(root, botsDir).bots.length, 5)
   assert.deepEqual(install(root, source, 'orca', {teamName}).changed, [])
   assert.ok(checkBots(root, botsDir).ok)
   write(botsDir, 'coordinator/skills/billing-factory/SKILL.md', 'edited')

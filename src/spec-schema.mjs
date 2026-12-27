@@ -11,6 +11,20 @@ export function requirementType(type, kind = 'software') {
   return type
 }
 
+export function planningEntry(type, entry) {
+  const value = entry === undefined ? (['bug','refactor'].includes(type) ? 'technical' : 'product') : entry
+  if (!['product','technical'].includes(value)) throw Error('需求入口须为 product 或 technical')
+  if (type === 'feat' && value !== 'product') throw Error('feat 从 product 入口起草')
+  return value
+}
+
+export function planningRole(phase, entry) {
+  if (phase === 'spec' || phase === 'clarify') return entry === 'technical' ? 'tech' : 'spec'
+  if (phase === 'tech') return 'tech'
+  if (phase === 'spec-check') return 'review'
+  if (phase === 'spec-fix') return 'repair'
+}
+
 const noUI = { applicable: false, reason: '{{说明为何不涉及用户界面}}' }
 const acceptanceTemplate = () => [{ id: 'AC1', expected: '{{可观察的预期结果}}', verify: '{{可复现的前提、操作与核对步骤}}' }]
 const reviewTemplate = {
@@ -74,38 +88,51 @@ export function openDecisions(spec) {
   return paths
 }
 
-function checkShape(template, value, path, issues) {
+function checkShape(template, value, path, issues, editable) {
+  function invalid(message, field = path) {
+    issues.push(message)
+    editable?.add(field)
+  }
   if (Array.isArray(template)) {
     const min = path === 'review.findings' ? 0 : 1
     if (!Array.isArray(value) || value.length < min || value.length > maxItems) {
-      issues.push(path + ' 必须是含 ' + min + ' 至 ' + maxItems + ' 项的数组')
+      invalid(path + ' 必须是含 ' + min + ' 至 ' + maxItems + ' 项的数组')
       return
     }
-    for (let i = 0; i < value.length; i++) checkShape(template[0], value[i], path + '[' + i + ']', issues)
+    for (let i = 0; i < value.length; i++) checkShape(template[0], value[i], path + '[' + i + ']', issues, editable)
   } else if (typeof template === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) {
-      issues.push(path + ' 必须是对象')
+      invalid(path + ' 必须是对象')
       return
     }
     const unknown = Object.keys(value).find(key => !Object.hasOwn(template, key))
-    if (unknown !== undefined) issues.push(path + ' 含未知字段 ' + unknown.slice(0, 100))
+    if (unknown !== undefined) {
+      issues.push(path + ' 含未知字段 ' + unknown.slice(0,100))
+      // Quote unknown keys to avoid granting edits to lookalike nested paths.
+      for (const key of Object.keys(value)) {
+        if (!Object.hasOwn(template,key)) editable?.add(path+'['+JSON.stringify(key)+']')
+      }
+    }
     for (const [key, field] of Object.entries(template)) {
-      checkShape(field, Object.hasOwn(value, key) ? value[key] : undefined, path + '.' + key, issues)
+      checkShape(field, Object.hasOwn(value, key) ? value[key] : undefined, path + '.' + key, issues, editable)
     }
   } else if (typeof template === 'boolean') {
-    if (value !== template) issues.push(path + ' 必须是布尔值 ' + template)
+    if (value !== template) invalid(path + ' 必须是布尔值 ' + template)
   } else if (typeof value !== 'string' || value.length > maxText || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) {
-    issues.push(path + ' 必须是最多 ' + maxText + ' 字的文本')
+    invalid(path + ' 必须是最多 ' + maxText + ' 字的文本')
   } else {
     const text = normalized(value)
-    if (!/[\p{L}\p{N}]/u.test(text) || (path.startsWith('spec.') && (decision.test(text) || unresolved.test(text)))) issues.push(path + ' 为空、含占位符或待澄清')
+    if (!/[\p{L}\p{N}]/u.test(text) || (path.startsWith('spec.') && (decision.test(text) || unresolved.test(text)))) invalid(path + ' 为空、含占位符或待澄清')
   }
 }
 
-function uniqueIds(rows, path, pattern, issues) {
+function uniqueIds(rows, path, pattern, issues, editable) {
   const ids = new Set()
   for (const [index, { id }] of rows.entries()) {
-    if (!pattern.test(id) || ids.has(id)) issues.push(path + '[' + index + '].id 格式无效或重复')
+    if (!pattern.test(id) || ids.has(id)) {
+      issues.push(path + '[' + index + '].id 格式无效或重复')
+      editable?.add('spec.'+path+'['+index+'].id')
+    }
     ids.add(id)
   }
   return ids
@@ -113,41 +140,62 @@ function uniqueIds(rows, path, pattern, issues) {
 
 const acId = /^AC[1-9]\d{0,3}$/
 
-export function validateSpec(type, spec) {
+const missingReason = ui => !ui.applicable && /^(?:无|没有|不涉及|无需|no)\s*(?:用户)?(?:界面|ui)[。.]?$/i.test(normalized(ui.reason))
+
+// The validator grants a repair only at fields that failed. Diagnostic
+// text and model findings are never interpreted as repair permissions.
+export function validateSpec(type, spec, editable) {
   if (!types.includes(type)) return [invalidType]
   const template = specTemplate(type)
   if (type === 'feat' && spec?.ui?.applicable === false) template.ui = noUI
   const issues = []
-  checkShape(template, spec, 'spec', issues)
-  if (issues.length) return issues
-
-  if (normalized(spec.scope) === normalized(spec.nonGoals)) issues.push('scope 与 nonGoals 不能相同')
-  if (type === 'bug' && normalized(spec.actual) === normalized(spec.expected)) issues.push('actual 与 expected 不能相同')
-  if (type === 'feat') {
-    if (!spec.scenarios.some(row => row.priority === 'P1')) issues.push('scenarios 缺少 P1 场景')
-    for (const [index, row] of spec.scenarios.entries()) {
-      if (!/^P[1-9]\d?$/.test(row.priority)) issues.push('scenarios[' + index + '].priority 必须为 P1 至 P99')
-    }
-    if (!spec.ui.applicable && /^(?:无|没有|不涉及|无需|no)\s*(?:用户)?(?:界面|ui)[。.]?$/i.test(normalized(spec.ui.reason))) {
-      issues.push('ui.reason 须说明为何不涉及界面')
-    }
-    if (!/\d/.test(normalized(spec.metrics))) issues.push('metrics 缺少量化目标')
+  const invalid = (path,message) => {
+    editable?.add('spec.'+path)
+    issues.push(message)
+  }
+  checkShape(template, spec, 'spec', issues, editable)
+  if (issues.length) {
+    // Independent ID defects can be repaired alongside other shape errors.
+    const hasIds = rows => Array.isArray(rows) && rows.length <= maxItems && rows.every(row => typeof row?.id === 'string')
+    if (hasIds(spec?.tasks)) uniqueIds(spec.tasks,'tasks',/^T[1-9]\d{0,3}$/,issues,editable)
+    if (hasIds(spec?.acceptance)) uniqueIds(spec.acceptance,'acceptance',acId,issues,editable)
+    return issues
   }
 
-  uniqueIds(spec.tasks, 'tasks', /^T[1-9]\d{0,3}$/, issues)
-  const ids = uniqueIds(spec.acceptance, 'acceptance', acId, issues)
+  if (normalized(spec.scope) === normalized(spec.nonGoals)) invalid('nonGoals','scope 与 nonGoals 不能相同')
+  if (type === 'bug' && normalized(spec.actual) === normalized(spec.expected)) invalid('expected','actual 与 expected 不能相同')
+  if (type === 'feat') {
+    if (!spec.scenarios.some(row => row.priority === 'P1')) {
+      issues.push('scenarios 缺少 P1 场景')
+      spec.scenarios.forEach((_,i) => editable?.add('spec.scenarios['+i+'].priority'))
+    }
+    for (const [index, row] of spec.scenarios.entries()) {
+      if (!/^P[1-9]\d?$/.test(row.priority)) invalid('scenarios['+index+'].priority','scenarios[' + index + '].priority 必须为 P1 至 P99')
+    }
+    if (missingReason(spec.ui)) {
+      invalid('ui.reason','ui.reason 须说明为何不涉及界面')
+    }
+    if (!/\d/.test(normalized(spec.metrics))) invalid('metrics','metrics 缺少量化目标')
+  }
+
+  uniqueIds(spec.tasks, 'tasks', /^T[1-9]\d{0,3}$/, issues, editable)
+  const ids = uniqueIds(spec.acceptance, 'acceptance', acId, issues, editable)
   if (issues.length) return issues
   const covered = new Set()
-  for (const task of spec.tasks) {
-    if (new Set(task.acceptance).size !== task.acceptance.length) issues.push(task.id + ' 重复引用验收条件')
+  for (const [i,task] of spec.tasks.entries()) {
+    const field = 'tasks['+i+'].acceptance'
+    if (new Set(task.acceptance).size !== task.acceptance.length) invalid(field,task.id + ' 重复引用验收条件')
     for (const [index, id] of task.acceptance.entries()) {
-      if (!ids.has(id)) issues.push(task.id + '.acceptance[' + index + '] 引用了未知验收条件')
+      if (!ids.has(id)) invalid(field,task.id + '.acceptance[' + index + '] 引用了未知验收条件')
       covered.add(id)
     }
   }
-  for (const { id, expected, verify } of spec.acceptance) {
-    if (!covered.has(id)) issues.push(id + ' 未被任务覆盖')
-    if (normalized(expected) === normalized(verify)) issues.push(id + ' 的 expected 与 verify 不能相同')
+  for (const [i,{ id, expected, verify }] of spec.acceptance.entries()) {
+    if (!covered.has(id)) {
+      issues.push(id + ' 未被任务覆盖')
+      spec.tasks.forEach((_,j) => editable?.add('spec.tasks['+j+'].acceptance'))
+    }
+    if (normalized(expected) === normalized(verify)) invalid('acceptance['+i+'].verify',id + ' 的 expected 与 verify 不能相同')
   }
   return issues
 }
@@ -198,6 +246,13 @@ export function specPrompt(phase, type) {
     'findings 仅作建议，无问题时为 []。path 从规格根字段起，数组下标从 0 起，quote 必须逐字摘录该字段。' + limits
   ].join('\n')
 
+  const {tasks,...outcome} = specTemplate(name)
+  if (phase === 'tech') return [
+    intro, '将已澄清的交付结果转化为可执行的技术任务。结合架构库与现有代码，自主选择合理的任务粒度、实施顺序和验证方法。保留上游意图，禁止修改目标、范围、验收条件或补造需求。',
+    '只返回 ' + JSON.stringify({tasks}),
+    '任务编号 T1 至 T9999，各不重复。每个任务用 acceptance 引用至少一个现有验收编号，不重复，所有验收条件都须覆盖。' + limits
+  ].join('\n')
+
   let action
   switch (phase) {
     case 'spec':
@@ -205,9 +260,9 @@ export function specPrompt(phase, type) {
       break
     case 'clarify':
       action = [
-        '最多逐轮澄清五次。结合 answers 数组中已有答复，检查范围、数据、权限与隐私、交互、质量、依赖、故障与恢复、约束、术语、验收及剩余占位符。',
-        '遇到明显歧义或影响交付、验证的未决事项须确认，本轮只提最重要的一题（feedback 指定未决字段时必须先问该字段），严禁代答或重复已解决的问题。给出 2 至 5 个互斥选项及各自影响，允许自由回答。没有合适的选项时省略 options。问题和每个选项均为不超过 1600 字的单行文本。',
-        '提问只输出 {"question":"具体问题","options":["选项一","选项二"]}。全部澄清后将答复写回对应字段，消除矛盾，只输出包含 spec 唯一键的对象，值为完整规格对象。'
+        '每轮最多五题，答完后重新扫描，不设总轮数。结合 answers 数组中已有答复，检查范围、数据、权限与隐私、交互、质量、依赖、故障与恢复、约束、术语、验收及剩余占位符。',
+        '遇到明显歧义或影响交付、验证的未决事项须确认，按影响选择本轮 1 至 5 个问题，不凑数。feedback 指定未决字段时按顺序优先提问，可用 field 指定对应字段，严禁代答或重复已解决的问题。给出 2 至 5 个互斥选项及各自影响，允许自由回答。没有合适的选项时省略 options。问题和每个选项均为不超过 1600 字的单行文本。',
+        '提问只输出 {"questions":[{"question":"具体问题","options":["选项一","选项二"]}]}。没有新问题时将答复写回对应字段，消除矛盾，只输出包含 spec 唯一键的对象，值为完整规格对象。'
       ].join('\n')
       break
     case 'spec-fix':
@@ -217,8 +272,9 @@ export function specPrompt(phase, type) {
   }
   return [
     intro, action,
-    '规格字段均必填，替换所有双花括号占位符。' + limits + '数组不能为空。任务 ID 用 T1 至 T9999，验收 ID 用 AC1 至 AC9999，各自唯一。每项任务引用至少一个已有验收 ID，不重复引用，每条验收条件至少关联一项任务。',
-    phase === 'clarify' ? '完成时的输出结构 ' + JSON.stringify({ spec: specTemplate(name) }) : '规格结构 ' + JSON.stringify(specTemplate(name)),
+    '替换占位符，按本轮结构返回必填字段。' + limits + '数组不能为空。验收 ID 用 AC1 至 AC9999，各自唯一。',
+    phase === 'spec-fix' ? '只修正校验指出的问题，保持未受影响的验收条件及任务映射。' : '只定义交付结果和验收条件，tasks 由后续技术规划生成。',
+    phase === 'clarify' ? '完成时的输出结构 ' + JSON.stringify({spec:outcome}) : '规格结构 ' + JSON.stringify(phase === 'spec-fix' ? { ...outcome,tasks } : outcome),
     ...(name === 'feat' ? [
       '场景按 P1 至 P99 标注优先级，至少有一个 P1。覆盖主流程和关键异常，列明权限、假设依据和含数字的用户成功指标。无论是否有界面均需 UX 旅程与失败恢复。',
       '有 UI 时填写全部界面字段。无 UI 时将整个 ui 字段值替换为 ' + JSON.stringify(noUI) + '，说明具体原因。'

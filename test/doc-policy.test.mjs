@@ -56,7 +56,7 @@ test('factory docs check respects the project and local override without rewriti
 
 test('all native roles share the same runtime policy and translation prompt',async t => {
   const cwd = temp(t)
-  const roles = ['spec','build','review','repair','approve']
+  const roles = ['spec','tech','build','review','repair','approve']
   const team = {name:'test',roles:Object.fromEntries(roles.map(role=>[role,role]))}
   const invoke = createInvoker(cwd,{
     docs:bilingual,runner:'command',
@@ -128,7 +128,7 @@ test('a stale translation goes to repair and the commit pair is rechecked at int
     return specReply(task) ?? {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
   })
   assert.equal(ticket.state,'merged',ticket.error)
-  assert.deepEqual(stages,['spec','clarify','spec-check','build','repair','review'])
+  assert.deepEqual(stages,['spec','clarify','tech','spec-check','build','repair','review'])
   const evidence = phase => JSON.parse(readFileSync(join(root,'.factory/state/runs/pair/1',phase+'.json'),'utf8'))
   assert.equal(evidence('0-check').skipped,true)
   assert.equal(evidence('1-check').docs.ok,true)

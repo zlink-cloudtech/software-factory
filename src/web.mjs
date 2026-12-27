@@ -4,11 +4,12 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { approvalAdapters } from './adapters/approval/registry.mjs'
+import { planningRole } from './spec-schema.mjs'
 import { status } from './engine.mjs'
 import { ROLES, TICKET_STATES as states } from './contract.mjs'
 
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
-const stages = new Set([...states, 'start', 'spec', 'spec-drafted', 'clarify', 'clarification-required', 'clarified', 'spec-check', 'spec-fix', 'spec-revised', 'spec-gate', 'issue', 'issue-ready', 'build', 'check', 'review', 'repair', 'approve', 'policy',
+const stages = new Set([...states, 'start', 'spec', 'spec-drafted', 'clarify', 'clarification-required', 'clarified', 'tech', 'tech-planned', 'spec-check', 'spec-fix', 'spec-revised', 'spec-gate', 'issue', 'issue-ready', 'build', 'check', 'review', 'repair', 'approve', 'policy',
   'integrate', 'integration-check', 'fast-forward'])
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0
 const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -37,12 +38,12 @@ function verdict(directory, role, round, allowed) {
   } catch { return null }
 }
 
-const specRoles = new Map([['spec','spec'], ['clarify','spec'], ['spec-check','review'], ['spec-fix','repair']])
+
 const roomStates = new Set(['requesting', 'requested', 'scheduled', 'posted', 'answered'])
 
 // Keep only the last valid progress code per phase and round. Never expose
 // the private receipt or infer a stage result from a dispatch update.
-function roomProgress(directory, id, attempt) {
+function roomProgress(directory, id, attempt, entry) {
   const progress = new Map()
   for (const line of evidence(directory, 'room.jsonl').split('\n')) {
     if (!line) continue
@@ -51,7 +52,7 @@ function roomProgress(directory, id, attempt) {
       if (ticket !== id || run !== attempt || !ROLES.includes(role) ||
           !Number.isSafeInteger(round) || round < 0 || !roomStates.has(state)) continue
       // Legacy and development receipts use the role as the event stage.
-      if (phase !== undefined && specRoles.get(phase) !== role) continue
+      if (phase !== undefined && (typeof phase !== 'string' || planningRole(phase,entry) !== role)) continue
       progress.set((phase ?? role) + ':' + round, state)
     } catch { /* Skip incomplete JSONL appends. */ }
   }
@@ -104,7 +105,7 @@ function summarize(root, item) {
   let review = null
   let approval = null
   if (attempt && state !== 'queued') {
-    const progress = roomProgress(directory, id, attempt)
+    const progress = roomProgress(directory, id, attempt, item.entry)
     for (const line of evidence(directory, 'events.jsonl').split('\n')) {
       try {
         const e = JSON.parse(line)
@@ -112,7 +113,7 @@ function summarize(root, item) {
         if (!at || !stages.has(e.stage)) continue
         const explicitRound = Number.isSafeInteger(e.round) && e.round >= 0
         // Planning turns have their own numbering, independent of code repairs.
-        if (explicitRound && !specRoles.has(e.stage)) round = e.round
+        if (explicitRound && !planningRole(e.stage,item.entry)) round = e.round
         const event = { stage: e.stage, at, round: explicitRound ? e.round : round }
         const room = explicitRound && progress.get(e.stage + ':' + e.round)
         if (room) event.room = room

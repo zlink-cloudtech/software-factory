@@ -24,9 +24,9 @@ test('Orca names and prefixes normalize independently and accept Chinese and spa
   for (const bad of [null, 'Alpha', [], {prfix:'bad'}]) assert.throws(() => orcaTeam(bad), /Orca/)
 })
 
-test('an instance always creates a distinct six-role roster and rejects conflicting bindings', () => {
+test('an instance always creates a distinct seven-role roster and rejects conflicting bindings', () => {
   assert.deepEqual(botMap(template, undefined, instance), {
-    coordinator:'Alpha Coordinator', spec:'Alpha Planner', build:'Alpha Builder',
+    coordinator:'Alpha Coordinator', spec:'Alpha Planner', tech:'Alpha Tech Planner', build:'Alpha Builder',
     review:'Alpha Inspector', repair:'Alpha Fixer', approve:'Alpha Approver'
   })
   assert.equal(botMap(template).build, 'Historical Builder')
@@ -57,6 +57,9 @@ test('instance metadata is confined to Orca outputs and does not modify the temp
   assert.equal(read(scoped.orca,'teams/standard.json'),read(defaults.orca,'teams/standard.json'))
   const panel = read(scoped.orca,'panel/index.html')
   assert.ok(panel.includes(instance.name))
+  assert.match(panel, /产品规划/)
+  assert.match(panel, /技术规划/)
+  assert.ok(panel.includes('Alpha Planner / Alpha Tech Planner'))
   for (const bot of Object.values(workflow.bots)) assert.ok(panel.includes(bot))
   assert.throws(() => build(source,join(temp,'bad'),'standard',{orcaTeam:{name:'bad/name'}}), /Orca/)
   build(source,join(temp,'codex-only'),'standard',{targets:{codex:targets.codex},orcaTeam:{name:'bad/name'}})

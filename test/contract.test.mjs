@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { ROLES, WORKFLOW, botMap, permissionFor } from '../src/contract.mjs'
 
 test('the workflow distinguishes agent handoffs from engine stages and manual actions', () => {
-  assert.deepEqual(ROLES, ['spec', 'build', 'review', 'repair', 'approve'])
-  assert.deepEqual(WORKFLOW.filter(step => step.role !== null).map(step => step.role), ['spec', 'spec', 'review', 'repair', 'build', 'review', 'repair'])
+  assert.deepEqual(ROLES, ['spec', 'tech', 'build', 'review', 'repair', 'approve'])
+  assert.deepEqual(WORKFLOW.filter(step => step.role !== null).map(step => step.role), ['spec', 'spec', 'tech', 'review', 'repair', 'build', 'review', 'repair'])
   assert.deepEqual(WORKFLOW.map(step => step.id), [
-    'queued', 'start', 'spec', 'clarify', 'needs-clarification', 'spec-check', 'spec-fix', 'spec-gate', 'issue', 'build', 'check', 'review', 'repair', 'policy', 'needs-human', 'rejected', 'merge-queued', 'integrate',
+    'queued', 'start', 'spec', 'clarify', 'needs-clarification', 'tech', 'spec-check', 'spec-fix', 'spec-gate', 'issue', 'build', 'check', 'review', 'repair', 'policy', 'needs-human', 'rejected', 'merge-queued', 'integrate',
     'integration-check', 'fast-forward', 'pr-ready', 'pr-open', 'merged', 'held', 'failed', 'retro'
   ])
   for (const step of WORKFLOW) {
@@ -36,7 +36,7 @@ test('write permissions are opt-in and limited to implementation and fixes', () 
 
 test('bot bindings are portable, independently overridden per role, and may share a name', () => {
   const expected = {
-    coordinator: 'Factory Coordinator', spec: 'Factory Planner', build: 'Factory Builder',
+    coordinator: 'Factory Coordinator', spec: 'Factory Planner', tech: 'Factory Tech Planner', build: 'Factory Builder',
     review: 'Factory Inspector', repair: 'Factory Fixer', approve: 'Factory Approver'
   }
   const team = { bots: { spec: '团队规划', build: '开发', repair: '开发' } }

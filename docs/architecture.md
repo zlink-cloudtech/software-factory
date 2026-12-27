@@ -19,7 +19,7 @@ flowchart LR
 
 ## 流程核心
 
-- `src/contract.mjs` 定义流程契约。`ROLES` 保留 `spec`、`build`、`review`、`repair`、`approve` 五个岗位，`WORKFLOW` 列出阶段和流向，`permissionFor` 约束岗位权限，`botMap` 提供包含协调员在内的[默认名称](operations.md#原生群派单)。
+- `src/contract.mjs` 定义流程契约。`ROLES` 保留 `spec`、`tech`、`build`、`review`、`repair`、`approve` 六个岗位，`WORKFLOW` 列出阶段和流向，`permissionFor` 约束岗位权限，`botMap` 提供包含协调员在内的[默认名称](operations.md#原生群派单)。
 - `src/auto-merge.mjs` 对符合条件的 PR 核对 GitHub 规则集、检查结果和候选身份。只有同步合并结果才能释放依赖。
 - `src/engine.mjs` 按 `concurrency` 并行处理依赖已全部合入的工单，负责提交、检查和串行集成。`src/merge-policy.mjs` 只根据项目策略、工单标记和实际差异计算是否需人工确认。任何模型回复都不参与判定。集成检查通过后的去向由 `delivery.mode` 决定：`local` 只快进本地分支，`pull-request` 进入 `pr-ready`，由操作员用 `factory pr open`/`factory pr sync` 经 GitHub PR 交付。
 - 团队定义 `teams/standard.json` 只有协调员和岗位提示词等文字，不写模型名、CLI 参数或平台路径。换团队只改这个文件，不碰引擎。
@@ -51,23 +51,23 @@ flowchart LR
 | `src/invoke.mjs` | 写岗位与权限提示，按 `runner` 选择独立进程或 Orca 原生群，核对回复来自本次派单 |
 | `src/orca.mjs` | 生成临时任务文件与派单标记，调度原生群岗位，等待并核验本次最终回复 |
 | `src/adapters/orca-room-post.mjs` | 核对机器人的机主 Home 和群成员会话，请 Home 为本机器人安排一次性群自动化 |
-| `src/adapters/orca-room-store.mjs` | 只读核验本机原生群的六个席位，按派单标记、自动化记录、机器人和席位匹配原始群消息中的回复 |
+| `src/adapters/orca-room-store.mjs` | 只读核验本机原生群的七个席位，按派单标记、自动化记录、机器人和席位匹配原始群消息中的回复 |
 
 核心 CLI 只在工厂源码和 `npm pack` 生成的发行包里，由 `bin/factory.mjs` 提供 `factory`。`dist/<平台>` 只是原生插件包，不含 `src/` 与 `bin/`，不能自举运行。每个插件包里的 `workflow.json` 是从契约导出的检查清单，供人和工具核对阶段顺序，它不驱动执行，也不是另一个流程引擎。
 
 ### 各平台插件产物与安装
 
-- DSH 插件包含 `package.json`，其中声明 `dsh.bundle.patch` 指向 `cordis.patch.yml`，还包含 `cordis.patch.yml` 和 `skills/<team>-dsh-<role>/` 技能目录。角色技能只放在插件包内，安装不会写入 `.agents/skills/` 下的六个岗位技能。`factory install dsh` 默认调用 `dsh plugin --profile web add link:<项目/.factory/tools/dsh>` 做原生注册，需要 `dsh` 命令，可能重启 profile，目录须保留。同名包重装时链接到当前项目。`--profile headless` 可改 profile，`--project-only` 只安装项目包不调用 DSH，`--dry-run` 不调用 DSH。DSH 默认使用当前用户模型，`dshPatches` 可按岗位覆盖。
-- Codex 插件在 `.codex/agents/` 下生成六个岗位 TOML，并写入项目 `.agents/plugins/marketplace.json`（已存在则保留），插件目录 `.factory/tools/codex` 含 `plugin.json`、`.codex-plugin/plugin.json` 和 `skills/`。用户在 Codex 原生插件市场中选择启用。
-- Orca 插件写入项目 `orca.yaml`、`.factory/tools/orca/bots/` 下六份岗位定义和原生侧栏文件 `orca-plugin.json` 与 `panel/index.html`。执行 `factory install orca` 后在项目运行 `orca plugin install ./.factory/tools/orca`，批准指纹后启用静态岗位与流程侧栏。该侧栏不显示实时状态，实时看板改用 `factory web`。
+- DSH 插件包含 `package.json`，其中声明 `dsh.bundle.patch` 指向 `cordis.patch.yml`，还包含 `cordis.patch.yml` 和 `skills/<team>-dsh-<role>/` 技能目录。角色技能只放在插件包内，安装不会写入 `.agents/skills/` 下的七个岗位技能。`factory install dsh` 默认调用 `dsh plugin --profile web add link:<项目/.factory/tools/dsh>` 做原生注册，需要 `dsh` 命令，可能重启 profile，目录须保留。同名包重装时链接到当前项目。`--profile headless` 可改 profile，`--project-only` 只安装项目包不调用 DSH，`--dry-run` 不调用 DSH。DSH 默认使用当前用户模型，`dshPatches` 可按岗位覆盖。
+- Codex 插件在 `.codex/agents/` 下生成七个岗位 TOML，并写入项目 `.agents/plugins/marketplace.json`（已存在则保留），插件目录 `.factory/tools/codex` 含 `plugin.json`、`.codex-plugin/plugin.json` 和 `skills/`。用户在 Codex 原生插件市场中选择启用。
+- Orca 插件写入项目 `orca.yaml`、`.factory/tools/orca/bots/` 下七份岗位定义和原生侧栏文件 `orca-plugin.json` 与 `panel/index.html`。执行 `factory install orca` 后在项目运行 `orca plugin install ./.factory/tools/orca`，批准指纹后启用静态岗位与流程侧栏。该侧栏不显示实时状态，实时看板改用 `factory web`。
 
 ## 阶段与权限
 
-1. `queued → start → spec → clarify → spec-check → spec-gate → issue → build → check`。机器核对交付工件、文档配对及项目检查。检查失败且额度允许时走 `repair → check`。
+1. `queued → start → spec → clarify → tech → spec-check → spec-gate → issue → build → check`。机器核对交付工件、文档配对及项目检查。检查失败且额度允许时走 `repair → check`。
 2. 通过后执行 `review → policy`。评审只记录证据和疑点。策略允许自动入队的候选进入 `merge-queued`，其余转 `needs-human`。操作员在[本机终端](operations.md#合并门禁与人工批准)批准后入队，拒绝则进入终态 `rejected`。
 3. `merge-queued → integrate → integration-check`。引擎按入队时间排序，时间相同按工单 ID 排序。逐个基于最新基线合并，再检查变更范围、风险、集成结果和入队依据。之后按 `delivery.mode` 分流：`local`（默认）确认基线未移动后 `fast-forward → merged`；`pull-request` 禁止直接快进，进入 `pr-ready`，保留原始候选提交且基线不动，操作员执行 `factory pr open <ID>` 后进入 `pr-open`，待 GitHub 合并、本地 `git pull --ff-only` 且 `factory pr sync <ID>` 核对通过才标 `merged`，详见[交付方式](operations.md#交付方式)。`retro` 按需运行。
 
-- `spec`、`review` 只读。`approve` 仅供人工按需调用，保留原 ID 和名称，只读整理证据，没有审批权。代码阶段的 `build`、`repair` 拥有 `workspace-write`，只能改获派工作树，不得提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，并要求只读岗位的工作树干净。
+- `spec`、`tech`、`review` 只读。`approve` 仅供人工按需调用，保留原 ID 和名称，只读整理证据，没有审批权。代码阶段的 `build`、`repair` 拥有 `workspace-write`，只能改获派工作树，不得提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，并要求只读岗位的工作树干净。
 - 提交前，引擎按工单基线检查整个候选的变更范围。`repair` 还要对照本轮开始时的 HEAD 确认修复有实际变更。空实现、空修复或还原全部交付会触发 `NO_CHANGES`，工单进入 `held`，保留工作树与已有候选，不创建空提交。
 - `protectedPaths` 与 `merge.humanPaths` 匹配时都按 NFC 规范化并忽略大小写。保护规则先执行，人工无权绕过。
 
