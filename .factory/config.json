@@ -18,6 +18,17 @@
     "AGENTS.md",
     "orca.yaml",
     "src/engine.mjs",
+    "src/backlog.mjs",
+    "src/pipelines.mjs",
+    "src/pipeline-cli.mjs",
+    "src/delivery.mjs",
+    "src/repair.mjs",
+    "src/worker.mjs",
+    "src/candidate.mjs",
+    "src/scheduler.mjs",
+    "src/telemetry.mjs",
+    "src/prometheus.mjs",
+    "src/knowledge.mjs",
     "src/issues.mjs",
     "src/planning.mjs",
     "src/clarification.mjs",
@@ -56,6 +67,14 @@
   ],
   "knowledge": [],
   "issues": {"provider":"gh"},
+  "pipelines": {
+    "provider": "gh",
+    "repository": "zlink-cloudtech/software-factory",
+    "operators": ["Homqyy"],
+    "readiness": "manual",
+    "pollSeconds": 60,
+    "delivery": {"escalation":"decision","threshold":0.5}
+  },
   "docs": {
     "languages": [
       "zh",

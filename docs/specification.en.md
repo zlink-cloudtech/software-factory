@@ -1,5 +1,7 @@
 # Specification ticket operations reference
 
+> With `pipelines` enabled, `factory run` stops after Issue publication. Follow [the three pipelines](pipelines.en.md) for manual readiness, development and delivery. The single-queue flow below applies to projects without this setting.
+
 <a href="specification.md">简体中文</a> · <a href="specification.en.md">English</a>
 
 The specification workflow turns a request into a verifiable, acceptable ticket; see the [runbook](operations.en.md#build-and-install) for entry points and [documentation types, ownership and references](documentation.en.md) for documentation rules.

@@ -7,6 +7,7 @@
 | 文件 | 类型 | 负责内容 |
 |---|---|---|
 | [operations.md](operations.md) | 参考 | 命令、配置、安装与运行行为 |
+| [pipelines.md](pipelines.md) | 参考 | 流水线交接契约和里程碑验收 |
 | [storage.md](storage.md) | 参考 | 项目标识、状态迁移、备份与统计 |
 | [architecture.md](architecture.md) | 参考 | 面向扩展者的模块结构与平台适配 |
 | [evolution.md](evolution.md) | 参考 | 复盘流程与知识晋升门槛 |

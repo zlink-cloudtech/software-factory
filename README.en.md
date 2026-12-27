@@ -2,6 +2,8 @@
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
+> With `pipelines` enabled, `factory run` stops after Issue publication. Follow [the three pipelines](docs/pipelines.en.md) for manual readiness, development and delivery. The single-queue flow below applies to projects without this setting.
+
 A verifiable local delivery pipeline for software projects. After you submit tickets with acceptance criteria, the factory processes independent tasks in parallel, checks and reviews each candidate independently, and merges them into the current project's base branch one by one.
 
 The factory borrows the approach of [AI Software Factory](https://github.com/patchy631/ai-software-factory). Different tickets are developed in parallel in isolated worktrees; machines check and integrate them serially according to project rules. Models only provide changes, evidence and suggestions; `PASS`, `FAIL`, `MERGE` or `HOLD` in their replies never decides a transition.

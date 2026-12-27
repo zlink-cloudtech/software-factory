@@ -1,5 +1,7 @@
 # Software Factory Operations Manual
 
+> With `pipelines` enabled, `factory run` stops after Issue publication. Follow [the three pipelines](pipelines.en.md) for manual readiness, development and delivery. The single-queue flow below applies to projects without this setting.
+
 Run `factory storage status` to find the `dir` represented by `<state>` below. See [storage and migration](storage.en.md).
 
 Run the commands below from the Git root of the target project. The `standard` team is used by default; roles and default bot names follow `src/contract.mjs` and `teams/standard.json`. For first-time setup and commit steps, see the [README](../README.en.md).

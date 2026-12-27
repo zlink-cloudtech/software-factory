@@ -1,5 +1,7 @@
 # 规格工单操作参考
 
+> 启用 `pipelines` 后，`factory run` 在发布 Issue 后停止。人工就绪、开发与交付请按[三条生产线](pipelines.md)操作。下文的单队列流程适用于未启用此配置的项目。
+
 <a href="specification.md">简体中文</a> · <a href="specification.en.md">English</a>
 
 规格流程把需求变成可核对、可接受的工单；运行入口见[运行手册](operations.md#构建与安装)，文档规则见[文档类型、归属与引用](documentation.md)。

@@ -78,7 +78,7 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   const { stats, tickets } = JSON.parse(body)
   assert.deepEqual(stats, {
     total: 2, queued: 1, running: 0, merged: 0, failed: 0, held: 1,
-    'needs-clarification': 0, 'needs-human': 0, 'merge-queued': 0, 'pr-ready': 0, 'pr-open': 0, rejected: 0,
+    planned: 0, candidate: 0, 'needs-clarification': 0, 'needs-human': 0, 'merge-queued': 0, 'pr-ready': 0, 'pr-open': 0, rejected: 0,
     repairs: 1, reviews: 2, approvalHolds: 1, firstPass: 0
   })
   assert.equal(tickets[0].review, 'PASS')

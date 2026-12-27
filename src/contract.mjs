@@ -12,7 +12,7 @@ export function withTechRole(team) {
 }
 
 export const TICKET_STATES = Object.freeze([
-  'queued', 'running', 'needs-clarification', 'needs-human', 'merge-queued', 'pr-ready', 'pr-open', 'rejected', 'merged', 'held', 'failed'
+  'queued', 'running', 'planned', 'candidate', 'needs-clarification', 'needs-human', 'merge-queued', 'pr-ready', 'pr-open', 'rejected', 'merged', 'held', 'failed'
 ])
 
 export const WORKER_BOUNDARY = '所有机器人只提供证据或建议，无权裁定门禁。禁止执行 factory approve 或 factory reject，禁止代替操作员执行 factory pr open、factory pr sync 或自行推送和合并，禁止读写审批凭证、修改工单状态或自身规则。'
