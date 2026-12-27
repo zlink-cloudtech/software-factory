@@ -9,7 +9,7 @@
 // the builder never overwrites or deletes a file it did not generate itself
 // (tracked through manifest.json in every package).
 
-import { ROLES, WORKFLOW, botMap, orcaTeam, orcaGroupName } from './contract.mjs';
+import { ROLES, WORKFLOW, EVIDENCE_ROLE, botMap, orcaTeam, orcaGroupName } from './contract.mjs';
 import { nativeFiles, nativePackage } from './adapters/native.mjs';
 import { sharedSkillFiles, skillGuide } from './shared-skills.mjs';
 import { TARGETS, adapters, cliUsage, renderBotSkill, rolesTable, workflowTable, yamlString } from './adapters/targets.mjs';
@@ -96,7 +96,7 @@ function loadTeam(source, teamName) {
   };
   if (names.includes('coordinator')) throw new Error('coordinator belongs at team.coordinator');
   const roles = ordered.map((name) => roleFrom(name, team.roles[name],
-    WORKFLOW.find(stage => stage.role === name)?.output));
+    name === 'approve' ? EVIDENCE_ROLE : WORKFLOW.find(stage => stage.role === name)?.output));
   return {
     id: teamName,
     bots: team.bots,
@@ -167,7 +167,7 @@ export function renderAgentsMd(ctx) {
       '- Each role uses its own bot and persistent group session. Check the assigned ticket and worktree on every turn.',
       '- Only schedule once in owner Home. Execute and reply in the assigned group seat. Never switch to private chat.',
     ] : []),
-    '- Record progress through the factory CLI instead of editing factory state by hand.',
+    '- Only the engine and authorized human operators may change ticket state.',
     '- Files listed in `manifest.json` are generated. Rebuild instead of editing them.',
     '',
   ].join('\n');
@@ -182,7 +182,7 @@ export function renderSkill(ctx) {
   return [
     '---',
     `name: ${skillName(ctx)}`,
-    `description: ${yamlString(`Drive the ${team.name} software factory: queue work items and move them through ${team.roles.map((r) => r.name).join(', ')}. ${team.description}`)}`,
+    `description: ${yamlString(`Operator reference for the ${team.name} software factory. ${team.description}`)}`,
     '---',
     '',
     `# ${team.name} factory`,
@@ -197,6 +197,7 @@ export function renderSkill(ctx) {
     '',
     skillGuide(ctx),
     '',
+    'For the human operator:',
     `1. Queue work with \`add\`, then check \`status\`.`,
     '2. Use `run` to process tickets. The engine controls hand-offs and integration.',
     '3. Use `context <query>` before acting on unfamiliar code.',

@@ -2,9 +2,9 @@
 
 给软件项目一条可复核的本地交付流程。提交带验收条件的工单后，工厂并发处理无依赖的任务，独立检查和评审每个候选版本，再逐个合入当前项目的基线分支。
 
-工厂借鉴 [AI Software Factory](https://github.com/patchy631/ai-software-factory) 的做法。每张工单使用隔离工作树，规划、实现、评审和审批由不同岗位负责。团队根据检查与评审证据决定能否合入，再通过复盘把问题变成改进工单。
+工厂借鉴 [AI Software Factory](https://github.com/patchy631/ai-software-factory) 的做法。不同工单在独立工作树中并行开发，机器按项目规则检查并串行集成。模型只能提供变更、证据和建议，回复中的 `PASS`、`FAIL`、`MERGE` 或 `HOLD` 都不决定流转。
 
-标准团队定义在 [teams/standard.json](teams/standard.json)，阶段与权限由 [src/contract.mjs](src/contract.mjs) 给出。默认岗位名称来自 `src/contract.mjs` 的 `botMap`。所有岗位只交证据，提交、检查、合并与快进由运行器完成。
+[标准团队](teams/standard.json) 定义岗位职责，[流程契约](src/contract.mjs) 定义阶段、权限和默认名称。引擎负责 Git 提交、检查及本地合并。
 
 ## 首次接入
 
@@ -56,7 +56,9 @@ factory install orca --team-name MyName --setup
 factory init --runner codex
 ```
 
-`--runner` 可选 `codex`、`dsh` 或 `orca`。打开 `.factory/config.json`，把 `check` 设成适合该项目语言的检查命令，例如 `["cargo", "test"]` 或 `["go", "test", "./..."]`，默认命令为 `npm test`。设置好 Git 提交身份后提交配置。
+`--runner` 可选 `codex`、`dsh` 或 `orca`。在 `.factory/config.json` 中设置 `check`（默认 `npm test`），例如 `["cargo", "test"]` 或 `["go", "test", "./..."]`。设置好 Git 提交身份后提交配置。
+
+**只在可信环境运行。** 工厂在人工批准前就可能执行候选代码。工作树不隔离系统权限，请先配置[检查环境与保护路径](docs/operations.md#配置与权限)。
 
 工厂默认只写英文文档。要用中文起草、英文作为译本，在 `.factory/config.json` 中设置 `"docs": {"languages":["en","zh"],"primary":"zh"}`，用 `factory docs check` 核对[文档语言与配对](docs/operations.md#文档语言)。
 
@@ -83,19 +85,32 @@ factory add T-2 "补充回归测试" "覆盖空输入与正常输入。" --after
 factory run --watch
 ```
 
-`--kind` 可选 `software`、`skill`、`mcp` 或 `readme`，省略时为 `software`；它只改变验收证据和岗位提示，不改变审批流程。详见[复盘与演进](docs/evolution.md#生产力分支与文档交付)。
+`--kind` 可选 `software`、`skill`、`mcp` 或 `readme`，省略时为 `software`；它只改变验收证据和岗位提示，不改变合并门禁。详见[复盘与演进](docs/evolution.md#生产力分支与文档交付)。
 
-在另一个终端执行下面的命令，可以用只读看板查看阶段与证据：
+在另一个终端启动只读看板查看进度。
 
 ```sh
 factory web --port 0
 ```
 
+## 合并门禁与人工批准
+
+机器检查通过、独立评审完成后，引擎按 `.factory/config.json` 的 `merge` 规则分流。默认 `risk-based` 在命中 `humanPaths` 或增删行数之和超过 400 时转人工。`manual` 全部转人工，`auto` 跳过常规风险分流。无法统计行数或添加工单时指定 `--require-human`，任何模式都要人工确认。人工批准不能绕过保护规则。
+
+运行 `factory status`，找到 `state` 为 `needs-human` 的工单，复制它的完整 `head`。请亲自按[运行手册](docs/operations.md#合并门禁与人工批准)核对 `git diff <base> <head>`、检查记录和评审证据。以下命令选一条，替换工单号、完整提交和理由，按本机终端提示回输确认。
+
+```sh
+factory approve T-1 --head "完整候选SHA" --reason "已核对差异与检查证据"
+factory reject T-1 --head "完整候选SHA" --reason "改动范围超出需求"
+```
+
+批准仅让候选进入持久化队列 `merge-queued`。`factory run` 或正在运行的 `factory run --watch` 会在最新基线上复验，仅快进本地分支。拒绝后进入终态 `rejected`。
+
 批量完成后执行 `factory retro` 生成复盘报告，加 `--write` 写入笔记目录，人工筛选后再开改进工单。
 
 ## 文档
 
-- [运行手册](docs/operations.md)：构建、安装、升级、Orca 团队、运行器、检查环境、知识库、失败处理与下游恢复。
+- [运行手册](docs/operations.md)：构建、安装、升级、Orca 团队、合并门禁与人工批准、运行器、检查环境、知识库、失败处理与下游恢复。
 - [架构说明](docs/architecture.md)：流程核心、平台适配面与扩展方式。
 - [复盘与演进](docs/evolution.md)：每周复盘、技能/MCP/README 交付分支与知识晋升门槛。
 - [产品入口示例](docs/product/index.md)：用户目标与验收边界示例。

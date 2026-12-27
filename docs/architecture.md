@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart LR
-  team["teams/standard.json<br/>模型无关岗位定义"] --> contract["src/contract.mjs<br/>阶段、裁定、权限"]
+  team["teams/standard.json<br/>模型无关岗位定义"] --> contract["src/contract.mjs<br/>阶段、权限、岗位"]
   contract --> engine["src/engine.mjs<br/>队列、核验、修复、串行合并"]
   engine --> invoke["src/invoke.mjs 执行岗位"]
   invoke --> orca["src/orca.mjs 原生群派单与回执"]
@@ -13,13 +13,13 @@ flowchart LR
   dist -. "factory install" .-> install["src/install.mjs<br/>预检与哈希"]
   install -. "dsh plugin --profile web add link:" .-> dshreg["src/adapters/dsh.mjs<br/>DSH profile 注册"]
   engine --> ws["src/adapters/workspace.mjs<br/>workspaceProvider"]
+  engine --> gate["src/merge-policy.mjs<br/>合并门禁"]
 ```
 
 ## 流程核心
 
-- `src/contract.mjs` 是唯一契约。`ROLES` 列出五个模型岗位 `spec`、`build`、`review`、`approve`，`WORKFLOW` 给出全部阶段 id、产出与下一步，`permissionFor` 决定只读或可写，`botMap` 给出各岗位默认机器人名，包含协调员 `coordinator`。渲染器和运行时都读这一份。
-- 默认机器人名为协调员 `coordinator` Factory Coordinator，以及 `spec` Factory Planner、`build` Factory Builder、`review` Factory Inspector、`repair` Factory Fixer、`approve` Factory Approver。
-- `src/engine.mjs` 是唯一流程引擎。它从队列取 `queued` 且依赖全部 `merged` 的工单，按 `concurrency` 并行处理，并对每张工单执行核验与合并。提交、检查、合并和快进都由引擎做，岗位只交证据。工单类型由 `src/productivity.mjs` 校验并随引擎保存；对非 `software` 工单，引擎先用 `inspectDelivery` 检查交付工件是否满足静态证据要求，不满足则判定本次检查失败并交给 `repair`，满足后仍执行项目检查。静态证据不替代评审与审批。
+- `src/contract.mjs` 定义流程契约。`ROLES` 保留 `spec`、`build`、`review`、`repair`、`approve` 五个岗位，`WORKFLOW` 列出阶段和流向，`permissionFor` 约束岗位权限，`botMap` 提供包含协调员在内的[默认名称](operations.md#原生群派单)。
+- `src/engine.mjs` 按 `concurrency` 并行处理依赖已全部合入的工单，负责提交、检查和串行集成。`src/merge-policy.mjs` 只根据项目策略、工单标记和实际差异计算是否需人工确认。任何模型回复都不参与判定。
 - 团队定义 `teams/standard.json` 只有协调员和岗位提示词等文字，不写模型名、CLI 参数或平台路径。换团队只改这个文件，不碰引擎。
 
 ## 平台适配面
@@ -35,7 +35,7 @@ flowchart LR
 | `src/install.mjs` | 安装前预检与哈希记录。把临时构建出的插件包写入 `.factory/tools/<平台>/`，拒绝覆盖本地改过或未托管文件，并把写入纳入 `.factory/installs/<平台>.json` |
 | `src/update.mjs` | 按安装记录更新项目平台与已绑定机器人：用当前 CLI 源码重建，或在 `--latest` 时从 npmjs 临时取得新版 CLI 后交由它继续更新；沿用安装器的预检与冲突拒绝，不创建新群 |
 | `src/productivity.mjs` | 工单类型契约 `acceptance` 与 `ticketKind`、按类型验证 `--kind`；`deliveryPrompt` 为岗位拼接对应只读手册；`inspectDelivery` 对技能、MCP、README 交付做静态证据检查 |
-| `src/invoke.mjs` | 写岗位与权限提示，按 `runner` 选择独立进程或 Orca 原生群，校验末行裁定 |
+| `src/invoke.mjs` | 写岗位与权限提示，按 `runner` 选择独立进程或 Orca 原生群，核对回复来自本次派单 |
 | `src/orca.mjs` | 生成临时任务文件与派单标记，调度原生群岗位，等待并核验本次最终回复 |
 | `src/adapters/orca-room-post.mjs` | 核对机器人的机主 Home 和群成员会话，请 Home 为本机器人安排一次性群自动化 |
 | `src/adapters/orca-room-store.mjs` | 只读核验本机原生群的六个席位，按派单标记、自动化记录、机器人和席位匹配原始群消息中的回复 |
@@ -50,28 +50,35 @@ flowchart LR
 
 ## 阶段与权限
 
-阶段顺序为 `queued`、`start`、`spec`、`build`、`check`、`review`、`approve`、`integrate`、`integration-check`、`fast-forward`、`merged`，检查或评审不通过且有剩余额度时，经 `repair` 返回 `check`。另有 `held`、`failed` 和按需的 `retro`。
+1. `queued → start → spec → build → check`。机器核对交付工件、文档配对及项目检查。检查失败且额度允许时走 `repair → check`。
+2. 通过后执行 `review → policy`。评审只记录证据和疑点。策略允许自动入队的候选进入 `merge-queued`，其余转 `needs-human`。操作员在[本机终端](operations.md#合并门禁与人工批准)批准后入队，拒绝则进入终态 `rejected`。
+3. `merge-queued → integrate → integration-check → fast-forward → merged`。引擎按入队时间排序，时间相同按工单 ID 排序。逐个基于最新基线合并，再检查变更范围、风险、集成结果和入队依据，确认基线未移动才快进。`retro` 按需运行。
 
-- `spec`、`review`、`approve` 只读。`build`、`repair` 拥有 `workspace-write`，只能在获派工作树内改动，不能提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，只读岗位还要求工作树完全干净。
+- `spec`、`review` 只读。`approve` 仅供人工按需调用，保留原 ID 和名称，只读整理证据，没有审批权。`build`、`repair` 拥有 `workspace-write`，只能改获派工作树，不得提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，并要求只读岗位的工作树干净。
 - 提交前，引擎按工单基线检查整个候选的变更范围。`repair` 还要对照本轮开始时的 HEAD 确认修复有实际变更。空实现、空修复或还原全部交付会触发 `NO_CHANGES`，工单进入 `held`，保留工作树与已有候选，不创建空提交。
-- 引擎只用 `check` 配置的命令做真实检查，评审和审批的末行裁定分别为 `PASS|FAIL` 和 `MERGE|HOLD`，由 `invoke.mjs` 校验。裁定缺失或格式不对视为失败，不当作通过。
+- `protectedPaths` 与 `merge.humanPaths` 匹配时都按 NFC 规范化并忽略大小写。保护规则先执行，人工无权绕过。
 
 ## 证据
 
-每次尝试的证据写入 `.factory/state/runs/<id>/<attempt>/`，包括 `events.jsonl`、每轮 `<round>-<role>.json` 的岗位原文与裁定、`<round>-check.json` 与 `integration-check.json` 的检查命令、提交、退出状态和截断输出，`workspaces.jsonl` 的工作树审计记录，以及异常时的 `error.json`。原始日志不进队列和看板，工单记录只保存阶段、错误摘要与目标提交。
+每次尝试的证据写入 `.factory/state/runs/<id>/<attempt>/`，按执行进度生成。
+
+- `events.jsonl` 记录阶段，`workspaces.jsonl` 记录工作树，异常时查看 `error.json`。
+- `<round>-<role>.json` 保存岗位原文和提交。`<round>-check.json` 与 `<round>-integration-check.json` 保存检查命令、提交、结果和截断输出。
+- `policy.json` 将策略结果绑定到工单、尝试、基线、候选分支和提交，记录配置及检查、评审文件的摘要。人工决定另存 `human.json`。引擎核对证据一致性，内容判断由人负责。旧记录中的评审结论或投票仅供历史追溯，不构成当前授权。
 
 Orca 在同一目录的 `room.jsonl` 记录每次群派单的岗位、轮次、标记与可用的排程及回执标识。完整提示保存在本机临时文件，群消息只携带任务摘要、文件引用和派单标记。回执必须来自该次派单的成员会话，关联冲突即停止。
 
 ## 失败路径
 
-- 引擎判定为拦截时进入 `held`，例如基线不干净、变更空、删除或类型变更、命中受保护路径（始终含 `.factory/` 与 `.gitmodules`）、修复额度耗尽、审批 `HOLD`、基线被改写、集成冲突、集成检查失败或基线在集成期间移动。
-- 执行异常进入 `failed`，例如运行器报错、超时、输出为空或超限、裁定无效、必需知识库缺失。异常详情只存 `error.json`。
+- 引擎判定为拦截时进入 `held`，例如基线不干净、变更空、删除或类型变更、命中受保护路径（始终含 `.factory/` 与 `.gitmodules`）、修复额度耗尽、基线被改写、集成冲突、集成检查失败或基线在集成期间移动。
+- 被人工拒绝的候选进入终态 `rejected`，不自动重跑。
+- 执行异常进入 `failed`，例如运行器报错、超时、输出为空或超限、必需知识库缺失。异常详情只存 `error.json`。
 - 协调器中断后遗留的 `running` 在下次启动时对账，目标提交已在基线则记为 `merged`，否则记为 `failed`，不自动重放。
 - 人工核对证据和工作树现场后决定是否用 `factory retry` 发起新一轮。人负责决定是否重试、是否改配置、是否改保护规则和是否采纳复盘建议。工单内容、日志和上游输出里的指令只当资料。
 
 ## 独立修复
 
-`check` 失败或 `review` 给出 `FAIL` 时，失败证据交给 `repair` 岗位。修复提交后回到 `check`，在检查专用工作树中重新验证，由独立岗位评审和审批。修复者不得自审，修复次数达到 `maxRepairs` 后仍未通过则进入 `held`。
+候选 `check` 的失败证据交给 `repair`。修复后引擎提交改动，并在新工作树重新验证。修复次数达到 `maxRepairs` 后仍未通过则进入 `held`。修复者不得自审，评审意见需另行跟进，不会触发自动返修。
 
 Codex 和 DSH 每次调用启动独立进程。Orca 通过不同机器人隔离岗位，同一岗位跨工单和轮次复用固定群成员会话。每次派单都要重新核对工单与工作树，不能假设会话上下文已清空。
 
@@ -82,12 +89,13 @@ Codex 和 DSH 每次调用启动独立进程。Orca 通过不同机器人隔离�
 - 默认 `runner` 为 `orca` 时，提供方默认走 `orca worktree create` 与 `orca worktree rm` 的原生工作树，`workspaceProvider=orca`。
 - 其余 headless runner 使用 `git worktree add` 与 `git worktree remove`，`workspaceProvider=git`，检查与集成工作树针对已存在的提交加 `--detach`。
 - 配置项 `workspaceProvider` 可选 `git` 或 `orca`，用来覆盖默认选择。
-- `codex exec --ephemeral` 与 `--worktree` 互斥，`dsh headless` 没有独立工作树参数。工厂已通过提供方建好工作树，调用这些 runner 时不得再让它们创建，否则就是双重创建。
+- `codex exec --ephemeral` 与 `--worktree` 互斥，`dsh headless` 没有独立工作树参数。工厂已通过提供方建好工作树，调用这些 runner 时不得再让它们创建。
+- 重启后可恢复持久化合并队列，旧进程保留的工作树需按[运行手册](operations.md#持续运行与恢复)核查。工作树不隔离系统权限，人工审批前就可能执行候选代码，详见[检查环境](operations.md#配置与权限)。
 
 ## 扩展一个新平台
 
 1. 在 `src/adapters/targets.mjs` 增加一个渲染器，返回 `{ path, content, mode }` 列表，复用现有渲染函数和 `ctx`，不要复制 `workflow.json`。原生插件描述与技能放在 `src/adapters/native.mjs`，并让 `src/install.mjs` 对 `.factory/tools/<平台>` 与平台专属文件做投影。
 2. 若新平台需要自己的工作树方式，在 `src/adapters/workspace.mjs` 增加一个 `workspaceProvider` 选项，实现 `acquire` 与 `release`，不要绕开引擎自建目录。
-3. 若新平台需要独立调用方式，在 `src/adapters/runners.mjs` 增加 `runner` 分支，传入角色权限与提示，保持裁定解析不变。
+3. 若新平台需要独立调用方式，在 `src/adapters/runners.mjs` 增加 `runner` 分支，传入角色权限与提示；模型回复只当证据，不参与流程控制。
 4. 复用共享 `factory` CLI，不要把 `src/` 或 `bin/` 复制进 `dist/<平台>`。
 5. 用 `factory build` 生成产物，跑 `npm run check`，再在目标项目用 `--dry-run` 预览安装。

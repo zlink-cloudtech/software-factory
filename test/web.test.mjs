@@ -58,6 +58,7 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   const { stats, tickets } = JSON.parse(body)
   assert.deepEqual(stats, {
     total: 2, queued: 1, running: 0, merged: 0, failed: 0, held: 1,
+    'needs-human': 0, 'merge-queued': 0, rejected: 0,
     repairs: 1, reviews: 2, approvalHolds: 1, firstPass: 0
   })
   assert.equal(tickets[0].review, 'PASS')
@@ -232,4 +233,32 @@ test('board page labels ticket kinds in Chinese without changing privacy boundar
   const body = await (await fetch(url + '/api/board')).text()
   assert.ok(!body.includes(root))
   assert.equal(JSON.parse(body).tickets[0].kind, 'mcp')
+})
+
+test('board shows safe candidate and human decision metadata without granting web approval', async t => {
+  const root = workspace(t)
+  const api = await start(t, root, { merge: { mode:'manual' } }) + '/api/board'
+  const head = 'c'.repeat(40)
+  const at = '2026-12-17T09:58:31.000Z'
+  for (const [i, state] of ['needs-human', 'merge-queued', 'rejected'].entries()) {
+    const ticket = enqueue(root, { id:'M' + i, title:'merge', body:'SECRET', needsHuman: true })
+    const decision = i ? {action:i === 1 ? 'approve' : 'reject', at, actor:'SECRET', reason:'SECRET'} : null
+    const merge = {mode:'manual', reasons:['manual-mode','SECRET',root,{path:root}], queuedAt:i === 1 ? at : null, decision}
+    writeFileSync(join(root, '.factory/state/queue', ticket.id + '.json'), JSON.stringify({
+      ...ticket, state, stage:state, attempt:1, head, merge
+    }))
+  }
+  const raw = await (await fetch(api)).text()
+  assert.ok(!raw.includes(root) && !raw.includes('SECRET'))
+  const board = JSON.parse(raw)
+  assert.equal(board.mergeMode, 'manual')
+  for (const key of ['needs-human', 'merge-queued', 'rejected']) assert.equal(board.stats[key], 1)
+  const [wait, queued, rejected] = board.tickets
+  assert.deepEqual(wait.merge, {mode:'manual', reasons:['manual-mode'], head, queuedAt:null, decision:null})
+  assert.equal(wait.needsHuman, true)
+  assert.deepEqual(queued.merge.decision, {action:'approve',at})
+  assert.equal(queued.merge.queuedAt, at)
+  assert.deepEqual(rejected.merge.decision, {action:'reject',at})
+  assert.equal((await fetch(api, {method:'POST',body:'approve'})).status,405)
+  assert.equal((await (await fetch(api)).json()).tickets[0].state,'needs-human')
 })

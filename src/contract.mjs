@@ -1,5 +1,8 @@
-// Shared by distribution renderers and the runtime. Only these roles call a model.
+// Installed roles stay stable. Only stages with a role in WORKFLOW invoke a worker.
 export const ROLES = Object.freeze(['spec', 'build', 'review', 'repair', 'approve'])
+
+export const WORKER_BOUNDARY = '所有机器人只提供证据或建议，无权裁定门禁。禁止执行 factory approve 或 factory reject，禁止读写审批凭证、修改工单状态或自身规则。'
+export const EVIDENCE_ROLE = '仅供人工按需调用，整理候选提交、检查记录、评审意见及证据缺口，不参与自动流程，无审批权。'
 
 export function permissionFor(role) {
   return role === 'build' || role === 'repair' ? 'workspace-write' : 'read-only'
@@ -13,9 +16,12 @@ export const WORKFLOW = Object.freeze([
   { id: 'spec', role: 'spec', output: '给出需求边界、可逐项核验的验收条件、依据及缺口、预期结果和验证步骤。', next: '将规格交给 build。' },
   { id: 'build', role: 'build', output: '在获派工作树实现需求、补充测试，列出变更文件、验收条件对应的自测命令、结果与局限。', next: '引擎检查变更范围并提交，再进入 check。触发保护规则则 held。' },
   { id: 'check', role: null, output: '在全新工作树检出候选提交，记录检查命令、提交、退出状态与输出。', next: '通过则 review，未通过且仍有修复额度则 repair，额度耗尽则 held。' },
-  { id: 'review', role: 'review', output: '独立对照规格和候选差异，逐项列出文件位置、复核命令、实际与预期结果。缺陷需附复现步骤和风险，末行裁定 PASS 或 FAIL。', next: 'PASS 进入 approve，FAIL 且仍有修复额度则 repair，额度耗尽则 held。' },
-  { id: 'repair', role: 'repair', output: '依据失败检查或独立评审证据修复缺陷，说明复现方法、修改位置、回归命令、结果和未解决项。', next: '引擎重新检查变更范围并提交，回到 check。触发保护规则则 held。' },
-  { id: 'approve', role: 'approve', output: '独立核对规格、候选提交、检查记录与评审结论，列明通过依据、未闭环风险与证据缺口，末行裁定 MERGE 或 HOLD。', next: 'MERGE 进入串行 integrate，HOLD 转 held。' },
+  { id: 'review', role: 'review', output: '只读核对规格和候选差异，逐项记录证据、复现步骤、预期与实际结果，列出未验证项。', next: '评审意见仅供参考。引擎进入 policy，不根据回复内容决定返修、放行或拦截。' },
+  { id: 'repair', role: 'repair', output: '复现机器检查报告的失败，最小化修复并记录回归验证、未解决项。', next: '引擎重新检查变更范围并提交，回到 check。触发保护规则则 held。' },
+  { id: 'policy', role: null, output: '引擎根据项目策略、工单人工确认标记和实际 Git 差异记录处理依据。', next: '需要人工确认时进入 needs-human，否则进入 merge-queued。' },
+  { id: 'needs-human', role: null, output: '等待人工核实工单、候选提交和检查证据。机器人不能代签。', next: '人工批准进入 merge-queued，人工拒绝进入 rejected。' },
+  { id: 'rejected', role: null, output: '保留人工拒绝记录。', next: '该候选不进入合并队列。' },
+  { id: 'merge-queued', role: null, output: '持久化已通过门禁的候选，等待串行合并。', next: '轮到本候选时进入 integrate，仍须通过集成检查。' },
   { id: 'integrate', role: null, output: '基于最新干净基线在临时工作树合并候选，再次检查变更范围。', next: '通过后进入 integration-check，基线历史被改写、合并冲突或触发保护规则则 held。' },
   { id: 'integration-check', role: null, output: '在临时合并提交上重新执行检查并记录证据，核对基线未变化。', next: '检查通过且基线稳定则 fast-forward，否则 held。' },
   { id: 'fast-forward', role: null, output: '记录目标提交，仅允许快进更新基线分支。', next: '成功后进入 merged。' },

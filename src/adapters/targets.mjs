@@ -1,6 +1,6 @@
 // One entry per built-in distribution. Renderers and project projections are
 // pure plans. The builder and installer retain all filesystem ownership checks.
-import { WORKFLOW, permissionFor } from '../contract.mjs';
+import { WORKFLOW, EVIDENCE_ROLE, permissionFor } from '../contract.mjs';
 import { skillGuide } from '../shared-skills.mjs';
 
 // JSON strings are valid YAML double-quoted scalars.
@@ -42,7 +42,7 @@ export function cliUsage(ctx) {
   const adapter = Object.hasOwn(adapters, ctx.target) ? adapters[ctx.target] : adapters.codex;
   const runner = adapter.defaultRunner;
   return [
-    'Run every command from the target project root (the current working directory).',
+    'Operator reference. Run commands from the target project root. Workers must not change queue state.',
     'This plugin uses the shared `factory` CLI. Check that `factory help` works in this terminal.',
     'Select one runner when creating the project configuration. Existing configuration is preserved.',
     ...(adapter.notes ?? []),
@@ -50,12 +50,12 @@ export function cliUsage(ctx) {
     '```sh',
     `${cli} init --runner ${runner} --team ${ctx.team.id}        # or --runner ${adapter.alternative}`,
     ...(adapter.nativeInit?.(cli, ctx.team.id) ?? []),
-    `${cli} add <id> <title> <body> [--kind software|skill|mcp|readme]  # queue a work item`,
+    `${cli} add <id> <title> <body> [--kind software|skill|mcp|readme] [--require-human]  # queue a work item`,
     `${cli} update [--dry-run]           # refresh installed targets`,
     `${cli} status                      # show work items and their stage`,
     `${cli} run [--watch]               # advance items through the roles`,
     `${cli} web [--port <port>]         # local read-only board (default 4317, 0 = auto)`,
-    `${cli} retry <id>                  # re-run a failed or rejected item`,
+    `${cli} retry <id>                  # re-run a failed or held item`,
     `${cli} context <query>             # search project context for agents`,
     `${cli} retro [--write]             # print a retrospective. --write saves it`,
     '```',
@@ -77,7 +77,7 @@ export function workflowTable() {
   return [
     '| Stage | Role | Output | Next |',
     '| --- | --- | --- | --- |',
-    ...WORKFLOW.map(s => `| ${s.id} | ${s.role ?? 'engine'} | ${cell(s.output)} | ${cell(s.next)} |`),
+    ...WORKFLOW.map(s => `| ${s.id} | ${s.role ?? (s.id === 'needs-human' ? 'human' : 'engine')} | ${cell(s.output)} | ${cell(s.next)} |`),
   ].join('\n');
 }
 
@@ -104,12 +104,12 @@ function roleInstructions(ctx, role) {
   const stage = WORKFLOW.find(s => s.role === role.name);
   const handoff = stage
     ? [stage.output, stage.next, '只执行当前岗位，不转派、不自行提交或合并。交接、提交及重试由工厂引擎控制。']
-    : ['此岗位仅供手动使用。涉及项目写入的队列命令交由获授权的操作员执行。'];
+    : [role.name === 'approve' ? EVIDENCE_ROLE : '此岗位仅供手动使用。涉及项目写入的队列命令交由获授权的操作员执行。'];
   return [
     ...(ctx.target === 'orca' ? [
       '工厂排程仅由机主 Home 为本机器人创建一次性群自动化（--runs-in chat:<memberSessionId> --once）。禁止自行修改 SOUL、配置或记忆，禁止转派、重复排程或改用私聊。',
       '每个岗位使用不同机器人的固定群会话。仅在本岗位被激活时读取指定临时任务文件，逐单核对工单、岗位与工作树，忽略并行工单和历史指令。只在本次获派工作树中工作。',
-      '在原生群内直接给出一次最终回复，不 @ 其他人，不复制知识库正文、临时文件或密钥。review 末行单独写 PASS 或 FAIL，approve 末行单独写 MERGE 或 HOLD。',
+      '在原生群内直接给出一次最终回复，不 @ 其他人，不复制知识库正文、临时文件或密钥。',
       '',
     ] : []),
     role.prompt,

@@ -4,9 +4,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
 
-const STATES = ['queued', 'running', 'merged', 'held', 'failed']
-const LABELS = { queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败' }
-const STAGES = ['spec', 'build', 'check', 'repair', 'review', 'approve', 'integrate']
+const STATES = ['queued', 'running', 'needs-human', 'merge-queued', 'rejected', 'merged', 'held', 'failed']
+const LABELS = { queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', rejected: '已拒绝' }
+const STAGES = ['spec', 'build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate']
 const STAGE_OF = { ...Object.fromEntries(STAGES.map(s => [s, s])), 'integration-check': 'integrate', 'fast-forward': 'integrate' }
 // [类别, src/engine.mjs 与 src/invoke.mjs 的错误前缀, 改进动作]
 const CATEGORIES = [
@@ -14,8 +14,8 @@ const CATEGORIES = [
   ['无改动', /^(?:No changes$|NO_CHANGES:)/, 'spec 写明目标文件与验收命令，build 和 repair 结束前核对工作树中本轮改动及相对基线的交付范围'],
   ['删除或类型变更', /^Deletion or type change:/, '提示词禁止删除文件、符号链接与模式变更；确需删除时拆成人工审批工单'],
   ['工作区或历史被改动', /^(?:Worker changed Git history|Unexpected edits or HEAD change|Expected clean checkout|Git operation in progress)/, '提示词禁止 git commit/reset/checkout；运行前确认主仓库工作区干净'],
-  ['评审裁定无效', /^Missing or invalid review verdict/, 'review 提示词要求末行只写 PASS 或 FAIL'],
-  ['审批驳回', /^Approval withheld:/, 'approve 驳回时列出缺失证据，补齐后再 retry'],
+  ['评审裁定无效', /^Missing or invalid review verdict/, '核对历史运行记录。当前工厂以机器检查决定是否返修'],
+  ['审批驳回', /^Approval withheld:/, '核对历史运行的驳回依据和缺失证据'],
   ['修复预算耗尽', /^Repair budget exhausted:/, '拆小工单并在 spec 写明可执行的验收命令；调整 maxRepairs 需另立工单评估'],
   ['集成冲突', /^Integration conflict:/, '修改范围重叠的工单用 dependsOn 串行'],
   ['集成检查失败', /^Integration check failed/, '评审前在最新基线上复跑检查命令'],
@@ -62,7 +62,9 @@ function readRun(dir, row) {
         if (e.stage === 'integration-check') { if (!ok) row.intFail++; continue }
         ok ? row.checkOk++ : row.checkFail++
         const verdict = ok ? readJson(path.join(dir, `${e.round}-review.json`))?.verdict : null
-        if (verdict === 'PASS') { row.reviewPass++; if (e.round > 0) row.fixed++ } else if (verdict === 'FAIL') row.reviewFail++
+        if (ok && e.round > 0) row.fixed++
+        if (verdict === 'PASS') row.reviewPass++
+        else if (verdict === 'FAIL') row.reviewFail++
       }
     } else if (['merged', 'held', 'failed'].includes(e.stage)) terminal = { stage: e.stage, category: classify(e.error), at: last }
     else if (e.stage !== 'start') row.unknown++
@@ -110,13 +112,13 @@ function render(rows, hash) {
     '## 1. 概览', '', '| 指标 | 数值 |', '| --- | --- |', `| 工单（重复 id 仅计首次） | ${live.length} |`, ...STATES.map(s => `| ${LABELS[s]} | ${byState[s]} |`),
     `| 合并率（已合并 / 有尝试） | ${pct(byState.merged, live.filter(r => r.attempt > 0).length)} |`,
     `| 运行 | ${t.runs} 次有日志；缺失 ${t.missing}，损坏行 ${t.damaged}，未知阶段 ${t.unknown} |`,
-    `| 检查通过（check.json ok） | ${pct(t.checkOk, checks)} |`, `| 评审 PASS（review.json verdict） | ${pct(t.reviewPass, reviews)} |`,
-    `| 修复成功（repair 轮检查通过且评审 PASS） | ${pct(t.fixed, repairs)} |`, `| 集成检查失败 | ${t.intFail} |`, '',
-    '## 2. 阶段统计', '', '依据 events.jsonl 的 stage；integrate、integration-check、fast-forward 合计为一次 integrate。', '',
+    `| 检查通过（check.json ok） | ${pct(t.checkOk, checks)} |`, `| 历史评审 PASS（review.json verdict） | ${pct(t.reviewPass, reviews)} |`,
+    `| 修复轮检查通过（机器检查） | ${pct(t.fixed, repairs)} |`, `| 集成检查失败 | ${t.intFail} |`, '',
+    '## 2. 阶段统计', '', '按 events.jsonl 统计。approve 只表示历史机器人审批。integrate、integration-check、fast-forward 合计为一次集成。', '',
     `| ${STAGES.join(' | ')} |`, `| ${STAGES.map(() => '---').join(' | ')} |`, `| ${STAGES.map(sum2).join(' | ')} |`, '', '## 3. 工单明细', '']
   if (!rows.length) L.push('暂无工单。')
   else {
-    L.push('| 工单 | 状态 | 尝试 | 检查失败 | 评审 FAIL | 修复轮 | 修复成功 | 集成检查失败 | 失败类别 | 失败阶段 |', `|${' --- |'.repeat(10)}`)
+    L.push('| 工单 | 状态 | 尝试 | 检查失败 | 历史评审 FAIL | 修复轮 | 修复轮检查通过 | 集成检查失败 | 失败类别 | 失败阶段 |', `|${' --- |'.repeat(10)}`)
     for (const r of rows) L.push(`| ${r.id ? `\`${r.id}\`${r.duplicate ? '（重复，已忽略）' : ''}` : '（无效标识）'} | ${LABELS[r.state]} | ${r.attempt} | ${r.checkFail} | ${r.reviewFail} | ${r.stages.repair} | ${r.fixed} | ${r.intFail} | ${r.category ?? '—'} | ${r.at ?? '—'} |`)
   }
   L.push('', '## 4. 改进建议', '')
@@ -124,9 +126,9 @@ function render(rows, hash) {
     .map(([c, n]) => [`“${c}”导致 ${n} 次失败或拦截（终态事件 error 分类）`, ACTIONS[c], `下次复盘该类别次数 ≤ ${Math.floor(n / 2)}`])
   const goal = (name, n, d, step) => `${name} ≥ ${Math.min(100, Math.ceil(n * 100 / d) + step)}%`
   if (t.checkFail) tips.push([`检查未通过 ${t.checkFail} 次，通过率 ${pct(t.checkOk, checks)}`, 'repair 先本地复现同一检查命令再提交', goal('检查通过率', t.checkOk, checks, 10)])
-  if (t.reviewFail) tips.push([`评审 FAIL ${t.reviewFail} 次，PASS 率 ${pct(t.reviewPass, reviews)}`, 'spec 输出验收清单，review 按清单逐条给结论', goal('评审 PASS 率', t.reviewPass, reviews, 10)])
-  if (repairs > t.fixed) tips.push([`修复 ${repairs} 轮，仅 ${t.fixed} 轮检查通过且评审 PASS`, 'repair 输入首段放上一轮失败的检查或评审结论，要求逐条回应', goal('修复成功率', t.fixed, repairs, 20)])
-  if (!tips.length) L.push('没有失败、检查未通过或评审 FAIL 记录，不提出新建议。')
+
+  if (repairs > t.fixed) tips.push([`修复 ${repairs} 轮，仅 ${t.fixed} 轮机器检查通过`, '根据失败的机器检查修复并重新执行同一命令', goal('修复轮检查通过率', t.fixed, repairs, 20)])
+  if (!tips.length) L.push('未发现需要处理的执行失败或机器检查异常，不提出新建议。')
   tips.forEach(([why, act, metric], i) => L.push(`${i + 1}. 依据：${why}。动作：${act}。验证：${metric}。`))
   L.push('', '## 5. 约束', '', '- 建议由后续独立工单实施，并由非实施方 review 复核后合入。',
     '- 复盘不修改提示词、引擎配置、受保护路径、并发或修复预算，也不做合并或审批决定。', '')

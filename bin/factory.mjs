@@ -5,10 +5,12 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { orcaTeam, botMap, orcaGroupName } from '../src/contract.mjs'
 import { docPolicy } from '../src/doc-policy.mjs'
+import { mergePolicy } from '../src/merge-policy.mjs'
 import { TARGETS } from '../src/adapters/targets.mjs'
 
 const source = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
@@ -45,14 +47,17 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory init [--runner <orca|codex|dsh>] [--team <团队>]   生成 .factory/config.json（不覆盖已有配置）
   factory docs check                                    只读核对文档语言配置和译本配对
   factory context [查询词...]                           打印项目知识上下文
-  factory add <id> <标题> <正文> [--after <id,id>] [--kind software|skill|mcp|readme]
+  factory add <id> <标题> <正文> [--after <id,id>] [--kind software|skill|mcp|readme] [--require-human]
+                                                        --require-human 强制人工确认本工单，不接受模型裁定
                                                         默认 software。skill 交付 <name>/SKILL.md，readme 交付 README.md
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
   factory web [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
+  factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
+  factory reject <id> --head <完整提交> --reason <理由>     本机终端拒绝待审候选，保留记录
   factory retry <id>                                    重试 failed/held 工单
   factory bots                                          只读离线检查本机 Orca 机器人的身份与技能是否与安装记录一致
-  factory run [--watch]                                 执行工单队列；存在 held/failed 时退出码非零
+  factory run [--watch]                                 执行工单队列；存在 held/failed/needs-human 时退出码非零
   factory retro [--write]                               生成复盘；--write 写入文件
   factory help | -h | --help                            显示本帮助
 
@@ -119,6 +124,7 @@ function loadConfig({ required = true } = {}) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label}必须是 JSON 对象`)
   const result = { ...config, ...local }
   result.docs = docPolicy(result)
+  result.merge = mergePolicy(result)
   const record = installedOrca()
   if (record?.orcaTeam && record.teamName === checkTeam(result.team)) {
     // An installed instance never inherits unrelated legacy role assignments.
@@ -217,7 +223,44 @@ async function doBuild(team, out, target, instance) {
   return build(source, out, team, { targets: { [target]: targets[target] }, orcaTeam: instance })
 }
 
+// A human decision can queue one previously checked candidate. It never merges
+// directly. The engine rechecks the attempt, head and status under its own lock.
+async function humanDecision(action, args) {
+  const { values, positionals: [id] } = parse(args, {
+    head: { type: 'string', multiple: true }, reason: { type: 'string', multiple: true }
+  }, { min: 1, max: 1 })
+  if (!TICKET_RE.test(id)) fail('工单 id 不合法')
+  const head = values.head?.[0], reason = values.reason?.[0]?.trim()
+  if (values.head?.length !== 1 || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) fail('请用 --head 指定一个完整的候选提交')
+  if (values.reason?.length !== 1 || !reason || reason.length > 2000 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(reason)) fail('请用 --reason 提供一条非空单行理由（最长 2000 个字符）')
+  if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) throw Error('工厂工作进程无权执行人工审批')
+  if (!process.stdin.isTTY || !process.stderr.isTTY) throw Error('人工审批需要本机交互终端，无法通过管道确认')
+  const { status, decide } = await load('engine.mjs')
+  const item = status(root).find(ticket => ticket.id === id)
+  if (item?.state !== 'needs-human' || item.head !== head) throw Error('工单未待审或候选已变更，请核对 factory status')
+  const attempt = item.attempt
+  const safe = value => JSON.stringify(value).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ')
+  const confirm = action + ' ' + id + ' ' + head.slice(0, 12)
+  const terminal = createInterface({ input: process.stdin, output: process.stderr })
+  try {
+    const answer = await terminal.question([
+      action === 'approve' ? '批准后候选将排队集成和复测' : '拒绝后工单终止',
+      '工单 ' + id + ' · 第 ' + attempt + ' 次 · ' + safe(item.title),
+      '候选 ' + head,
+      '风险 ' + safe(item.merge.reasons),
+      '理由 ' + safe(reason),
+      '确认请输入 ' + confirm + '，其他输入取消\n> '
+    ].join('\n'))
+    if (answer !== confirm) throw Error('已取消，未更改工单')
+  } finally { terminal.close() }
+  const updated = await decide(root, id, action, { head, reason, attempt, config: loadConfig() })
+  print({ id, attempt, head, state: updated.state })
+}
+
 const commands = {
+  approve: args => humanDecision('approve', args),
+  reject: args => humanDecision('reject', args),
+
   async build(args) {
     const { values, positionals } = parse(args, { ...naming, team: { type: 'string' }, out: { type: 'string' } }, { max: 1 })
     const target = positionals.length ? checkTarget(positionals[0], '构建目标') : undefined
@@ -385,7 +428,7 @@ const commands = {
       loadTeam(team)
       const config = {
         team, runner: values.runner, baseBranch: currentBranch(), concurrency: 2, maxRepairs: 1,
-        check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [], docs: docPolicy(),
+        check: ['npm', 'test'], protectedPaths: ['.github/', '.env*'], knowledge: [], docs: docPolicy(), merge: mergePolicy(),
       }
       if (!hasDir) mkdirSync(dir)
       regularPath(dir, true)
@@ -421,7 +464,7 @@ const commands = {
   },
 
   async add(args) {
-    const { values, positionals } = parse(args, { after: { type: 'string' }, kind: { type: 'string' } }, { min: 3, max: 3 })
+    const { values, positionals } = parse(args, { after: { type: 'string' }, kind: { type: 'string' }, 'require-human': { type: 'boolean' } }, { min: 3, max: 3 })
     const [id, title, body] = positionals
     if (!TICKET_RE.test(id)) fail(`工单 id 不合法：${id}`)
     if (!title.trim()) fail('标题不能为空')
@@ -432,7 +475,7 @@ const commands = {
     const { acceptance, ticketKind } = await load('productivity.mjs')
     let kind
     try { kind = ticketKind(values.kind) } catch (error) { fail(error.message) }
-    const ticket = enqueue(root, { id, title, body, dependsOn, kind })
+    const ticket = enqueue(root, { id, title, body, dependsOn, kind, needsHuman: !!values['require-human'] })
     if (ticket.kind !== 'software') console.error(acceptance[ticket.kind])
     print(ticket)
   },
@@ -486,12 +529,14 @@ const commands = {
       console.error('\n收到中断信号，正在停止（再按一次 Ctrl+C 强制退出）…')
       ctrl.abort()
     }
-    const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal })
+    const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig })
     print(tickets)
-    const bad = (Array.isArray(tickets) ? tickets : []).filter(t => ['held', 'failed'].includes(t?.state ?? t?.status))
-    if (bad.length && !ctrl.signal.aborted) {
-      console.error(`有 ${bad.length} 个工单处于 held/failed：${bad.map(t => t.id).join(', ')}`)
-      process.exitCode = 1
+    if (ctrl.signal.aborted) return
+    for (const state of ['held', 'failed', 'needs-human', 'rejected']) {
+      const ids = tickets.filter(item => item.state === state).map(item => item.id)
+      if (!ids.length) continue
+      console.error(`${state} 工单（${ids.length}）：${ids.join(', ')}`)
+      if (state !== 'rejected') process.exitCode = 1
     }
   },
 

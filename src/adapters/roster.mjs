@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { botMap, orcaNameKey, orcaTeam, ROLES, WORKFLOW } from '../contract.mjs'
+import { botMap, orcaNameKey, orcaTeam, ROLES, WORKFLOW, EVIDENCE_ROLE } from '../contract.mjs'
 
 const roles = ['coordinator', ...ROLES]
 
@@ -46,7 +46,8 @@ export function inspectRoster(team, instance, expectedIds) {
 
 export function purpose(team, role) {
   const definition = role === 'coordinator' ? team?.coordinator : team?.roles?.[role]
-  const fallback = WORKFLOW.find(stage => stage.role === role)?.output ?? '整理验收条件、协调工单队列并汇总复盘。'
+  const fallback = WORKFLOW.find(stage => stage.role === role)?.output ??
+    (role === 'approve' ? EVIDENCE_ROLE : '整理验收条件、跟踪工单并汇总复盘。')
   const summary = typeof definition?.description === 'string' && definition.description.trim()
     ? definition.description : fallback
   return '软件工厂 ' + role + ' 岗位，' + summary.replace(/\s+/g, ' ').trim().slice(0, 180)

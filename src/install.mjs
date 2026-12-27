@@ -140,8 +140,8 @@ function addBotSkills({ botsDir, root, record, get, plan, identity, roster, skil
       '## 以下仅供手动使用',
       '目标项目 ' + root + '。从该项目根目录执行 factory 命令。',
       '~~~sh\ncd ' + shellQuote(root) + ' && factory status\n~~~',
-      '只执行本次指定的岗位。通过工单和证据交接。使用 factory context 查询产品与技术知识，factory add 入队，factory run 消费，factory retro 复盘。只有获得授权的协调员才能操作队列。',
-      '原生群中 repair 和 approve 由不同机器人负责。修复后再次独立评审，开发或修复者禁止自审自批。遵守各岗位权限和项目边界。'
+      '只执行本次指定的岗位。通过工单和证据交接。使用 factory context 查询产品与技术知识。队列写操作由引擎和获授权的人工操作员执行。',
+      '原生群中 repair 和 approve 由不同机器人负责。repair 只根据机器检查修复，approve 仅供人工按需整理证据，无审批权。'
     ].join('\n\n')
     plan('skills/' + skillName + '/SKILL.md', skill(skillName, duty + ' 的软件工厂协作流程。', body),
       { base: homes.get(name), key: 'bot/' + name + '/SKILL.md' })

@@ -1,6 +1,8 @@
 // Local, one coordinator per repository. Producers may enqueue during a run.
 import { spawn, execFileSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import {userInfo} from 'node:os'
+import {mergePolicy, assessMerge} from './merge-policy.mjs'
+import {createHash, randomUUID} from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
 import { workspaceProvider } from './adapters/workspace.mjs'
@@ -42,16 +44,16 @@ function save(root, item, create = false) {
   return item
 }
 
-export function enqueue(root, {id, title, body = '', dependsOn = [], kind}) {
+export function enqueue(root, {id, title, body = '', dependsOn = [], kind, needsHuman = false}) {
   validId(id)
   if (typeof title !== 'string' || !title.trim() || typeof body !== 'string' ||
-      !Array.isArray(dependsOn)) throw Error('Invalid ticket')
+      typeof needsHuman !== 'boolean' || !Array.isArray(dependsOn)) throw Error('Invalid ticket')
   // Edges point strictly backwards in creation order, so cycles are impossible.
   for (const dep of dependsOn) {
     if (dep === id || !fs.existsSync(record(root, dep)) || read(record(root, dep)).id !== dep)
       throw Error('Unknown dependency: ' + dep)
   }
-  return save(root, {id,title,body,kind:ticketKind(kind),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
+  return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
 }
 export function status(root) {
   const q = queue(root)
@@ -92,12 +94,107 @@ export function retry(root, id) {
   try {
     const item = read(record(root,id))
     if (item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
-    const {title,body,dependsOn,createdAt,attempt} = item
-    return save(root, {id,title,body,kind:ticketKind(item.kind),dependsOn,createdAt,attempt,state:'queued'})
+    const {title,body,dependsOn,createdAt,attempt,needsHuman} = item
+    return save(root, {id,title,body,needsHuman,kind:ticketKind(item.kind),dependsOn,createdAt,attempt,state:'queued'})
   } finally { release() }
 }
 
 class Hold extends Error {}
+const oid = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)
+const digest = text => createHash('sha256').update(text).digest('hex')
+const signature = config => digest(JSON.stringify([
+  config.baseBranch, mergePolicy(config), docPolicy(config), config.protectedPaths ?? [],
+  config.check, config.checkEnv ?? [], config.checkTimeoutMs ?? 300000
+]))
+
+function evidenceDir(root, item) {
+  if (!Number.isSafeInteger(item.attempt) || item.attempt < 1) throw new Hold('Invalid attempt')
+  return dir(stateDir(root), 'runs', validId(item.id), String(item.attempt))
+}
+
+function transition(root, item, stage, data = {}) {
+  item.stage = stage
+  const out = evidenceDir(root, item)
+  fs.appendFileSync(path.join(out,'events.jsonl'), JSON.stringify({at:now(),stage,...data}) + '\n')
+  return save(root,item)
+}
+
+// Decisions apply to a specific checked candidate and never authorize moving
+// a branch reference instead. The snapshot is private evidence, not a token.
+function validateSnapshot(root, item) {
+  const out = evidenceDir(root,item)
+  const bytes = fs.readFileSync(path.join(out,'policy.json'))
+  if (digest(bytes) !== item.merge?.snapshot) throw new Hold('Policy evidence changed')
+  const candidate = JSON.parse(bytes)
+  const {id,head,base,attempt,kind,branch,needsHuman} = item
+  const {round} = candidate
+  if (!oid(head) || !oid(base) || !Number.isSafeInteger(round) || round < 0 ||
+      candidate.id !== id || candidate.attempt !== attempt || candidate.kind !== kind ||
+      candidate.head !== head || candidate.base !== base || candidate.branch !== branch ||
+      candidate.requested !== !!needsHuman || !branch ||
+      git(root,'rev-parse','--verify','refs/heads/'+branch).trim() !== head ||
+      digest(fs.readFileSync(path.join(out,round+'-check.json'))) !== candidate.check ||
+      digest(fs.readFileSync(path.join(out,round+'-review.json'))) !== candidate.review)
+    throw new Hold('Candidate or evidence changed')
+  return candidate
+}
+
+// Trusted local API, not an identity boundary. The operator CLI requires a TTY.
+export function decide(root, id, action, {head,reason,attempt,config} = {}) {
+  if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env)
+    throw Error('Factory workers cannot decide tickets')
+  if (action === 'approve' && (!config || !Number.isSafeInteger(attempt)))
+    throw Error('Approval requires the expected attempt and current configuration')
+  if (!['approve','reject'].includes(action) || !oid(head) ||
+      typeof reason !== 'string' || !reason.trim() || reason.length > 2000 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(reason))
+    throw Error('Expected approve/reject, full candidate head and a reason')
+  const release = acquire(root,'decision-'+validId(id))
+  try {
+    const item = read(record(root,id))
+    if (item.id !== id || item.state !== 'needs-human' || item.head !== head ||
+        (attempt !== undefined && attempt !== item.attempt) || item.merge?.decision)
+      throw Error('Decision requires the current needs-human ticket, attempt and head')
+    // Rejecting can safely retire a stale candidate even when evidence is missing.
+    if (action === 'approve') {
+      const candidate = validateSnapshot(root,item)
+      if (!candidate.needsHuman) throw Error('Unexpected human decision')
+      if (candidate.config !== signature(config)) throw Error('Merge policy or checks changed')
+    }
+    const receipt = path.join(evidenceDir(root,item),'human.json')
+    const actor = userInfo().username
+    const intent = {action,head,attempt:item.attempt,reason:reason.trim(),actor}
+    // A crash after publishing the private receipt can only resume that exact decision.
+    if (!fs.existsSync(receipt)) fs.writeFileSync(receipt,JSON.stringify({...intent,at:now()}),
+      {flag:'wx',mode:0o600,flush:true})
+    const decision = read(receipt)
+    if (!decision.at || Object.entries(intent).some(([key,value]) => decision[key] !== value))
+      throw Error('Another decision has already been recorded')
+    item.merge.decision = decision
+    if (action === 'approve') item.merge.queuedAt = decision.at
+    item.state = action === 'approve' ? 'merge-queued' : 'rejected'
+    return transition(root,item,item.state,{action,head,attempt:item.attempt})
+  } finally { release() }
+}
+
+// --no-renames and -z make paths unambiguous even when names contain tabs.
+// A binary or unreadable count must not be misclassified as zero lines.
+function assess(root, config, item, base, head) {
+  const rows = git(root,'diff','--numstat','--no-renames','--no-ext-diff','--no-textconv','-z',base,head,'--')
+  const files = []
+  let lines = 0
+  for (const row of rows.split('\0')) {
+    if (!row) continue
+    const match = /^([^\t]+)\t([^\t]+)\t(.+)$/s.exec(row)
+    if (!match) throw new Hold('Invalid change statistics')
+    files.push(match[3])
+    lines += Number(match[1]) + Number(match[2])
+  }
+  if (!files.length) throw new Hold('No changes')
+  const stats = {files,lines:Number.isSafeInteger(lines) ? lines : null,needsHuman:!!item.needsHuman}
+  const result = assessMerge(config.merge,stats)
+  return {...result,lines:stats.lines}
+}
+
 function clean(cwd, expected) {
   if (head(cwd) !== expected || git(cwd,'status','--porcelain','--untracked-files=all'))
     throw new Hold('Unexpected edits or HEAD change in workspace')
@@ -116,11 +213,11 @@ function preflight(root, branch) {
   return head(root)
 }
 function protectedPattern(pattern) {
-  const value = pattern.replace(/^\.\//, '').replace(/^\//, '').replace(/\/+$/, '')
+  const value = pattern.normalize('NFC').replace(/^\.\//, '').replace(/^\//, '').replace(/\/+$/, '')
   const escaped = value.split(/(\*\*\/|\*\*|\*)/).map(part =>
     part === '**/' ? '(?:.*/)?' : part === '**' ? '.*' : part === '*' ? '[^/]*' :
       part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('')
-  return new RegExp('^' + escaped + '(?:/|$)', 'i')
+  return new RegExp('^' + escaped + '(?:/|$)', 'iu')
 }
 function gate(cwd, paths, refs, noChanges = 'No changes') {
   const rules = ['.factory','.gitmodules', ...paths].map(protectedPattern)
@@ -132,7 +229,7 @@ function gate(cwd, paths, refs, noChanges = 'No changes') {
     const file = rows[i+1]
     // No symlinks or gitlinks: inspecting a path must not follow a link outside the tree.
     if (!['A','M'].includes(code) || !['100644','100755'].includes(mode)) throw new Hold('Deletion or type change: ' + file)
-    if (rules.some(re => re.test(file))) throw new Hold('Protected path: ' + file)
+    if (rules.some(re => re.test(file.normalize('NFC')))) throw new Hold('Protected path: ' + file)
     if (blob !== previous) changed.push({file,blob,previous:code === 'M' ? previous : undefined})
   }
   return changed
@@ -168,7 +265,7 @@ function checkDocuments(cwd, revision, policy, changed, kind) {
 function checkEnvironment(names) {
   const keys = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'SystemRoot', 'USERPROFILE', 'PATHEXT', ...names]
-  return Object.fromEntries(keys.filter(key => Object.hasOwn(process.env, key)).map(key => [key, process.env[key]]))
+  return {...Object.fromEntries(keys.filter(key => Object.hasOwn(process.env, key)).map(key => [key, process.env[key]])),FACTORY_WORKER:'1'}
 }
 
 // No shell interpolation. Cap captured output and kill the process group on timeout.
@@ -265,21 +362,25 @@ function workspacePool(root, baseBranch, provider) {
   }
 }
 
-async function processTicket(root, config, invoke, item, serialize, signal, allocate) {
+async function processTicket(root, config, invoke, item, serialize, signal, allocate, leases, readConfig) {
   const {baseBranch, maxRepairs = 1} = config
   const protectedPaths = config.protectedPaths ?? []
-  item.attempt++
-  item.state = 'running'
-  const out = dir(stateDir(root), 'runs', item.id, String(item.attempt))
-  const event = (stage, data = {}) => {
-    item.stage = stage
-    fs.appendFileSync(path.join(out,'events.jsonl'), JSON.stringify({at:now(),stage,...data}) + '\n')
-    save(root,item)
+  const integrating = item.state === 'merge-queued'
+  if (!integrating) {
+    item.attempt++
+    item.state = 'running'
   }
+  const out = evidenceDir(root,item)
+  const event = (stage, data) => transition(root,item,stage,data)
   const {id,title,body,kind,dependsOn,attempt} = item
   const request = (purpose,ref) => allocate({purpose,ref,id,attempt,out})
   let work
-  let spec = '', feedback = '', checks = '', diff = '', round = 0
+  let spec = '', feedback = '', checks = '', diff = '', round = 0, review
+  const policyKey = signature(config)
+  function verifyConfig() {
+    if (readConfig && signature(readConfig()) !== policyKey)
+      throw new Hold('Merge policy or checks changed. Restart the coordinator.')
+  }
   async function stage(role,{cwd,branch}) {
     signal?.throwIfAborted()
     event(role, {round})
@@ -287,10 +388,12 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     const recordDispatch = receipt => fs.appendFileSync(path.join(out,'room.jsonl'),
       JSON.stringify({ at:now(), ...receipt }) + '\n', {mode:0o600})
     const result = await invoke({role,cwd,attempt,recordDispatch,ticket:{id,title,body,kind,dependsOn:[...dependsOn]},spec,
-      feedback: role === 'repair' || role === 'approve' ? feedback : '',
+      feedback: role === 'repair' ? feedback : '',
       base:item.base,head:before,diff,checks,round,signal})
     if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('Empty ' + role + ' result')
-    fs.writeFileSync(path.join(out, round + '-' + role + '.json'), JSON.stringify({head:before,text:result.text,verdict:result.verdict},null,2))
+    const evidence = JSON.stringify({head:before,text:result.text},null,2)
+    fs.writeFileSync(path.join(out, round + '-' + role + '.json'), evidence)
+    if (role === 'review') review = evidence
     signal?.throwIfAborted()
     if (head(cwd) !== before || git(cwd,'branch','--show-current').trim() !== branch)
       throw new Hold('Worker changed Git history')
@@ -316,8 +419,9 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     if (git(cwd,'branch','--show-current').trim() !== branch) throw new Hold('Worker changed Git history')
     return result.ok
   }
-  try {
+  async function prepare() {
     event('start')
+    verifyConfig()
     // A late arrival must snapshot the base after any in-flight integration.
     item.base = await serialize(() => {
       signal?.throwIfAborted()
@@ -346,51 +450,99 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       const inspection = await request('inspection-' + round,item.head)
       try {
         if (await test(inspection,'check',changed)) {
-          const review = await stage('review',inspection)
-          if (review.verdict === 'PASS') {
-            feedback = review.text
-            const approval = await stage('approve',inspection)
-            if (approval.verdict !== 'MERGE') throw new Hold('Approval withheld: see ' + round + '-approve.json')
-            break
-          }
-          if (review.verdict !== 'FAIL') throw new Hold('Missing or invalid review verdict')
-          feedback = review.text
+          // The reviewer supplies observations, never a branch decision.
+          await stage('review',inspection)
+          break
         } else feedback = 'Check failed: ' + checks
         if (round >= maxRepairs) throw new Hold('Repair budget exhausted: see ' + round + '-' + item.stage + '.json')
         round++
       } finally { await inspection.release(item.head) }
     }
+    event('policy',{round})
+    verifyConfig()
+    const result = assess(root,config,item,item.base,item.head)
+    const candidate = {
+      ...result,id,attempt,round,kind,base:item.base,head:item.head,branch:item.branch,
+      requested:!!item.needsHuman, config:policyKey, check:digest(checks), review:digest(review)
+    }
+    const snapshot = JSON.stringify(candidate,null,2)
+    fs.writeFileSync(path.join(out,'policy.json'),snapshot,
+      {flag:'wx',mode:0o600,flush:true})
+    item.merge = {mode:result.mode,reasons:result.reasons,lines:result.lines,snapshot:digest(snapshot)}
+    validateSnapshot(root,item)
+    if (!result.needsHuman) item.merge.queuedAt = now()
+    item.state = result.needsHuman ? 'needs-human' : 'merge-queued'
+    event(item.state,{round,head:item.head})
+    leases.set(id,work)
+  }
+
+  function verifyAdmission() {
+    verifyConfig()
+    const candidate = validateSnapshot(root,item)
+    const decision = item.merge.decision
+    if (candidate.config !== policyKey) throw new Hold('Merge policy or checks changed')
+    if (candidate.needsHuman && (decision?.action !== 'approve' || decision.head !== item.head ||
+        decision.attempt !== attempt || !decision.reason || !decision.at || !decision.actor ||
+        JSON.stringify(read(path.join(out,'human.json'))) !== JSON.stringify(decision)))
+      throw new Hold('Human approval required for this candidate')
+    return candidate
+  }
+
+  async function integrate() {
+    const candidate = verifyAdmission()
+    round = candidate.round
+    const latest = preflight(root,baseBranch)
+    try { git(root,'merge-base','--is-ancestor',item.base,latest) }
+    catch { throw new Hold('Base moved during integration: history rewritten') }
+    gate(root,protectedPaths,[item.base,item.head])
+    const verified = assess(root,config,item,item.base,item.head)
+    if (verified.needsHuman !== candidate.needsHuman || candidate.mode !== verified.mode ||
+        JSON.stringify(verified.reasons) !== JSON.stringify(candidate.reasons))
+      throw new Hold('Candidate risk assessment changed')
+    item.state = 'running'
+    event('integrate',{latest,round})
+    const staging = await request('integration',latest)
+    let target = latest
+    try {
+      try { git(staging.cwd,'merge','--no-gpg-sign','--no-ff','--no-edit',item.head) }
+      catch (err) {
+        if (git(staging.cwd,'ls-files','--unmerged')) throw new Hold('Integration conflict: see workspaces.jsonl')
+        throw err
+      }
+      target = head(staging.cwd)
+      const changed = gate(staging.cwd,protectedPaths,[latest,target])
+      const final = assess(root,config,item,latest,target)
+      if (final.needsHuman && (!candidate.needsHuman || final.reasons.some(r=>!candidate.reasons.includes(r))))
+        throw new Hold('New risk during integration')
+      if (!await test(staging,'integration-check',changed)) throw new Hold('Integration check failed')
+      if (preflight(root,baseBranch) !== latest) throw new Hold('Base moved during integration')
+      verifyAdmission()
+      const current = read(record(root,id))
+      if (JSON.stringify(current) !== JSON.stringify(item))
+        throw new Hold('Decision changed during integration')
+      signal?.throwIfAborted()
+      item.target = target
+      event('fast-forward',{target})
+      git(root,'merge','--ff-only','--no-overwrite-ignore',target)
+      item.state = 'merged'
+      event('merged',{target})
+    } finally { await staging.release(target) }
+  }
+
+  try {
+    if (!integrating) return await prepare()
+    work = leases.get(id)
+    leases.delete(id)
     await serialize(async () => {
       signal?.throwIfAborted()
-      const latest = preflight(root,baseBranch)
-      try { git(root,'merge-base','--is-ancestor',item.base,latest) }
-      catch { throw new Hold('Base moved during integration: history rewritten') }
-      const staging = await request('integration',latest)
-      let target = latest
-      try {
-        event('integrate',{latest})
-        try { git(staging.cwd,'merge','--no-gpg-sign','--no-ff','--no-edit',item.head) }
-        catch (err) {
-          if (git(staging.cwd,'ls-files','--unmerged')) throw new Hold('Integration conflict: see workspaces.jsonl')
-          throw err
-        }
-        target = head(staging.cwd)
-        const changed = gate(staging.cwd,protectedPaths,[latest,target])
-        if (!await test(staging,'integration-check',changed)) throw new Hold('Integration check failed')
-        if (preflight(root,baseBranch) !== latest) throw new Hold('Base moved during integration')
-        signal?.throwIfAborted()
-        item.target = target
-        event('fast-forward',{target})
-        git(root,'merge','--ff-only','--no-overwrite-ignore',target)
-        item.state = 'merged'
-        event('merged',{target})
-      } finally { await staging.release(target) }
+      await integrate()
     })
-    await work.release(item.head)
+    await work?.release(item.head)
   } catch (err) {
     // If recording success failed after fast-forward, keep the durable checkpoint
     // in 'running'. The next coordinator reconciles it against Git before retry.
     if (item.state === 'merged') throw err
+    if (signal?.aborted && item.state === 'merge-queued') return
     work?.retain()
     item.state = err instanceof Hold ? 'held' : 'failed'
     if (err instanceof Hold) {
@@ -406,9 +558,9 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
   }
 }
 
-export async function run(root, config, invoke, {watch=false,signal,workspaces=workspaceProvider(root,config)}={}) {
+export async function run(root, config, invoke, {watch=false,signal,readConfig,workspaces=workspaceProvider(root,config)}={}) {
   root = fs.realpathSync(root)
-  config = {...config, docs:docPolicy(config)}
+  config = {...config, docs:docPolicy(config), merge:mergePolicy(config)}
   const {baseBranch,concurrency=2,maxRepairs=1,check:argv,pollMs=1000,checkTimeoutMs=300000} = config
   if (fs.realpathSync(git(root,'rev-parse','--show-toplevel').trim()) !== root) throw Error('Expected repository root')
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64 ||
@@ -423,11 +575,12 @@ export async function run(root, config, invoke, {watch=false,signal,workspaces=w
     throw Error('Invalid workspace provider')
   const allocate = workspacePool(root,baseBranch,workspaces)
   const release = acquire(root,'coordinator')
-  const active = new Set()
+  const active = new Map()
+  const leases = new Map()
   let tail = Promise.resolve()
   let wake, fatal
-  function finished(job, error) {
-    active.delete(job)
+  function finished(id, error) {
+    active.delete(id)
     if (error) fatal = error
     wake?.()
   }
@@ -466,18 +619,28 @@ export async function run(root, config, invoke, {watch=false,signal,workspaces=w
     while (!signal?.aborted && !fatal) {
       const items = status(root)
       const done = new Set(items.filter(t=>t.state === 'merged').map(t=>t.id))
-      for (const item of items) {
+      // Durable admission order survives restarts. Human waits occupy no worker slot.
+      const ready = items.filter(t=>t.state === 'merge-queued')
+        .sort((a,b)=>String(a.merge?.queuedAt).localeCompare(String(b.merge?.queuedAt)) || a.id.localeCompare(b.id))
+      for (const item of items) if (item.state === 'rejected' && leases.has(item.id)) {
+        leases.get(item.id).retain()
+        leases.delete(item.id)
+      }
+      for (const item of [...ready,...items.filter(t=>t.state === 'queued')]) {
         if (active.size >= concurrency || signal?.aborted) break
-        if (item.state !== 'queued' || !item.dependsOn.every(id=>done.has(id))) continue
-        const job = processTicket(root,config,invoke,item,serialize,signal,allocate)
-        active.add(job)
-        job.then(() => finished(job), err => finished(job,err))
+        if (active.has(item.id) || !item.dependsOn.every(id=>done.has(id))) continue
+        const job = processTicket(root,config,invoke,item,serialize,signal,allocate,leases,readConfig)
+        active.set(item.id,job)
+        job.then(() => finished(item.id), err => finished(item.id,err))
       }
       if (!active.size && !watch) break
       await waitForWork()
     }
-    await Promise.all(active)
+    await Promise.all(active.values())
     if (fatal) throw fatal
     return status(root)
-  } finally { await Promise.allSettled(active); release() }
+  } finally {
+    await Promise.allSettled(active.values())
+    try { for (const work of leases.values()) work.retain() } finally { release() }
+  }
 }

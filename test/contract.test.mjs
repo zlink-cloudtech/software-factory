@@ -4,9 +4,9 @@ import { ROLES, WORKFLOW, botMap, permissionFor } from '../src/contract.mjs'
 
 test('the workflow distinguishes agent handoffs from engine stages and manual actions', () => {
   assert.deepEqual(ROLES, ['spec', 'build', 'review', 'repair', 'approve'])
-  assert.deepEqual(WORKFLOW.filter(step => step.role !== null).map(step => step.role), ROLES)
+  assert.deepEqual(WORKFLOW.filter(step => step.role !== null).map(step => step.role), ['spec', 'build', 'review', 'repair'])
   assert.deepEqual(WORKFLOW.map(step => step.id), [
-    'queued', 'start', 'spec', 'build', 'check', 'review', 'repair', 'approve', 'integrate',
+    'queued', 'start', 'spec', 'build', 'check', 'review', 'repair', 'policy', 'needs-human', 'rejected', 'merge-queued', 'integrate',
     'integration-check', 'fast-forward', 'merged', 'held', 'failed', 'retro'
   ])
   for (const step of WORKFLOW) {
@@ -14,9 +14,13 @@ test('the workflow distinguishes agent handoffs from engine stages and manual ac
     assert.ok(Object.isFrozen(step))
   }
   const stages = Object.fromEntries(WORKFLOW.map(step => [step.id, step]))
-  for (const id of ['check', 'review']) assert.match(stages[id].next, /repair.*held/)
+  assert.match(stages.check.next, /repair.*held/)
+  assert.match(stages.review.next, /仅供参考.*policy/)
+  assert.equal(stages.approve, undefined)
   assert.match(stages.repair.next, /check/)
-  assert.match(stages.approve.next, /MERGE.*integrate.*HOLD.*held/)
+  assert.match(stages.policy.next, /needs-human.*merge-queued/)
+  assert.match(stages['needs-human'].next, /人工批准.*merge-queued.*人工拒绝.*rejected/)
+  assert.match(stages['merge-queued'].next, /integrate/)
   assert.match(stages['integration-check'].next, /fast-forward.*held/)
   assert.match(stages.held.next, /retry/)
   assert.match(stages.retro.next, /人工/)
