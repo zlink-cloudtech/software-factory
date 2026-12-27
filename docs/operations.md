@@ -1,5 +1,7 @@
 # 软件工厂运行手册
 
+运行 `factory storage status` 查看 `dir`，下文以 `<state>` 表示该目录。详见[存储与迁移](storage.md)。
+
 以下命令在目标项目的 Git 根目录执行。默认使用 `standard` 团队，岗位和默认机器人名称以 `src/contract.mjs` 与 `teams/standard.json` 为准。首次接入和提交步骤见 [README](../README.md)。
 
 ## 构建与安装
@@ -130,7 +132,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 2. 原生群消息激活该岗位，指向本机临时任务文件。并行工单可能共享同一岗位会话，须逐次核对工单、轮次、岗位、权限与获派工作树。文件缺失时停止并报告。仅在该工作树执行，实际权限由 Orca 控制，只用于可信项目。
 3. 岗位在群内直接给出最终回复，不 @ 其他成员，不复制知识库正文、临时任务内容或敏感资料。`review` 的回复只是证据，不决定流转；工厂读取本次群消息的回执。
 
-排程失败、超时或回执不明时，先对照 `.factory/state/runs/<id>/<attempt>/room.jsonl`、Orca 原生自动化记录和原生群消息。确认旧排程不会再执行、机器人已停且工作树现场已核查，再决定是否重试，避免重复派单。
+排程失败、超时或回执不明时，先对照 `<state>/runs/<id>/<attempt>/room.jsonl`、Orca 原生自动化记录和原生群消息。确认旧排程不会再执行、机器人已停且工作树现场已核查，再决定是否重试，避免重复派单。
 
 ## 配置与权限
 
@@ -180,7 +182,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 待审工单不占开发并发槽位。请在项目根目录按以下步骤处理。
 
 1. 执行 `factory status`，在 JSON 中找到对应 `id` 且 `state` 为 `needs-human` 的工单。记录 `attempt`、`base`、完整 `head` 和 `merge.reasons`。请使用工单的候选 `head`，不要用当前检出分支的 HEAD。
-2. 将实际提交代入 `git diff <base> <head>`，亲自核对范围与风险。打开 `.factory/state/runs/<id>/<attempt>/policy.json`，按其中的 `round` 查阅同目录下 `<round>-check.json` 和 `<round>-review.json`，逐项核实验收条件、检查结果与评审疑点。CLI 不会代替人判断内容是否正确。
+2. 将实际提交代入 `git diff <base> <head>`，亲自核对范围与风险。打开 `<state>/runs/<id>/<attempt>/policy.json`，按其中的 `round` 查阅同目录下 `<round>-check.json` 和 `<round>-review.json`，逐项核实验收条件、检查结果与评审疑点。CLI 不会代替人判断内容是否正确。
 3. 在本机交互终端选择上方清单中的 `factory approve` 或 `factory reject`，指定 `--head`（完整 40 或 64 位小写提交 ID）及 `--reason`（非空单行理由，最多 2000 字符）。按提示逐字回输动作、工单 ID 和提交前 12 位，例如 `approve T-1 0123456789ab`。其他输入取消。标准输入和标准错误都须连接 TTY。Web 看板只读，Orca 安装用的 `--approve` 指纹与工单无关。
 4. 批准时引擎核验本次尝试、候选分支、检查与评审记录摘要及配置。通过后进入 `merge-queued`，由 `factory run` 或常驻进程串行集成。拒绝则进入 `rejected`。人工决定在该次尝试的 `human.json` 留档，包含本机用户名、动作、提交、理由和时间，理由中不要填写秘密。
 
@@ -214,7 +216,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 - [Decisions API](https://decisions-api.dev/docs) 要求 `code` 为数值 `0`。工厂从 `data.result.model` 读取模型名，从 `data.result.answers.escalate.noul` 读取概率，详见[快速入门](https://decisions-api.dev/docs/quickstart?model=typesafe%2Fjev-1.13)。
 - [System One](https://docs.system-one.dev/en/docs/api) 直接在根对象返回 `model` 和 `answers.escalate.noul`。
 
-只读看板显示建议。每次尝试的回执写入 `.factory/state/runs/<id>/<attempt>/approval-advice.json`，仍可读取旧的 `system-one.json`。候选、策略摘要、提供商和请求模型均相同时，工厂复用成功回执。
+只读看板显示建议。每次尝试的回执写入 `<state>/runs/<id>/<attempt>/approval-advice.json`，仍可读取旧的 `system-one.json`。候选、策略摘要、提供商和请求模型均相同时，工厂复用成功回执。
 
 - **成功** — 回执分别显示请求模型（`requestedModel`）和服务实际返回的模型名（`model`）。两者不同时，`status` 仍为 `ok`，但不能据此确认服务使用了请求的版本。
 - **失败** — 缺少密钥、超时、服务报错或响应无效时，`status` 为 `unavailable`。工单仍待人工确认，可手动重试。
@@ -350,12 +352,12 @@ factory web --port 4317
 | `pr-open` | PR 已创建或复用，等待 GitHub 审查合并。合并后在本地 `git pull --ff-only` 并执行 `factory pr sync <ID>`；未合并时依赖不释放，PR 被关闭且未合并时转为 `rejected` |
 | `rejected` | 终态，不自动重跑，也不能 `retry`。仍需交付时用新 ID 建单，并检查依赖旧工单的任务 |
 | `held` | 核查保护路径、修复预算、候选证据、基线变化或集成冲突，解决原因后再重试 |
-| `failed` | 检查运行器、超时或必需资料。查看 `.factory/state/runs/<id>/<attempt>/` 的阶段证据 |
+| `failed` | 检查运行器、超时或必需资料。查看 `<state>/runs/<id>/<attempt>/` 的阶段证据 |
 | 异常退出后遗留的 `running` | 重启协调器时核对已记录的集成提交。已合入则记为 `merged`，否则记为 `failed`，不会自动重放 |
 
 `NO_CHANGES` 会让工单进入 `held`。若实现为空，检查获派目录、目标文件和忽略规则。若修复为空或撤销了全部交付，核对上一轮候选和检查反馈。引擎保留现场与已有候选，不创建空提交。
 
-队列保存在 `.factory/state/queue/`。确认旧进程退出后再启动，不要手动删锁或改写状态。`--watch` 退出时，待审或已入队的开发工作树可能保留。重启能恢复队列，但不会自动接管和清理旧工作树。对照该次尝试的 `workspaces.jsonl` 和 `git worktree list` 或 Orca 工作树列表，确认候选已处理、无进程使用、无需保留现场后再由原提供方清理。
+队列保存在 SQLite 中，旧项目迁移前沿用 `.factory/state/queue/`。确认旧进程退出后再启动，不要手动删锁或改写状态。`--watch` 退出时，待审或已入队的开发工作树可能保留。重启能恢复队列，但不会自动接管和清理旧工作树。对照该次尝试的 `workspaces.jsonl` 和 `git worktree list` 或 Orca 工作树列表，确认候选已处理、无进程使用、无需保留现场后再由原提供方清理。
 
 `factory retry GW-1` 只适用于 `held` 或 `failed`。它会发起新尝试，在新的分支和工作树重新开发，不能沿用旧批准。
 

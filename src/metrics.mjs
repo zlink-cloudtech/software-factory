@@ -1,4 +1,5 @@
 import * as fs from 'node:fs'
+import { storage } from './storage.mjs'
 import path from 'node:path'
 
 const stages = new Set(['spec','clarify','tech','spec-fix','spec-check','build','review','repair',
@@ -9,10 +10,11 @@ const validId = /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i
 
 // As in retro, only inspect real attempt directories for known tickets.
 function* evidence(root,tickets) {
-  let runs = path.resolve(root)
+  let runs
   try {
+    runs = typeof root === 'string' ? storage(root).dir : root.dir
     if (!fs.lstatSync(runs).isDirectory()) return
-    for (const part of ['.factory','state','runs']) {
+    for (const part of ['runs']) {
       runs = path.join(runs,part)
       if (!fs.lstatSync(runs).isDirectory()) return
     }
@@ -59,12 +61,16 @@ function summarize(from,to,groups) {
   return {from:new Date(from).toISOString(),to:new Date(to).toISOString(),stages:result}
 }
 
-export function metrics(root,tickets,{hours=48,now=Date.now()}={}) {
-  if (typeof root !== 'string' || !root || !Array.isArray(tickets)) throw TypeError('请提供项目路径和工单数组')
+export function metrics(root,tickets,options) {
+  if ((typeof root !== 'string' && !root?.dir) || !root || !Array.isArray(tickets)) throw TypeError('请提供项目路径和工单数组')
+  return metricsForProjects([{store:root,tickets}],options)
+}
+
+export function metricsForProjects(projects,{hours=48,now=Date.now()}={}) {
   if (!Number.isFinite(hours) || hours <= 0 || !Number.isSafeInteger(now)) throw RangeError('无效的统计窗口')
   const span = hours * 3600000, split = now - span, start = split - span
   const current = {}, previous = {}
-  for (const row of evidence(root,tickets)) {
+  for (const {store,tickets} of projects) for (const row of evidence(store,tickets)) {
     if (!stages.has(row?.stage) || typeof row.ok !== 'boolean' ||
         !Number.isFinite(row.durationMs) || row.durationMs < 0 || row.durationMs > Number.MAX_SAFE_INTEGER ||
         typeof row.at !== 'string' || !timestamp.test(row.at)) continue

@@ -181,6 +181,7 @@ test('dotted dependencies appear on the board, SIGTERM closes the server', { tim
 
 test('SIGTERM stops the detached runner before exiting watch mode', { timeout: 15000 }, async t => {
   const cwd = tmp()
+  mkdirSync(join(cwd, '.factory/state'), { recursive: true }) // Check legacy on-disk state.
   const pidFile = join(tmp(), 'runner.pid')
   const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' })
   git('init', '-b', 'work')
@@ -208,6 +209,7 @@ test('SIGTERM stops the detached runner before exiting watch mode', { timeout: 1
 
 test('必需库缺口阻止领取与模型调用，context 保留诊断，每个岗位重新核对入口', t => {
   const cwd = tmp(), lib = tmp(), marker = join(tmp(), 'calls')
+  mkdirSync(join(cwd, '.factory/state'), { recursive: true }) // Check legacy on-disk state.
   const alias = mkdtempSync('/tmp/factory-kb-')
   t.after(() => rmSync(alias, { recursive: true, force: true }))
   const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' })

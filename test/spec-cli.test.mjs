@@ -264,6 +264,7 @@ test('规格通过后先创建 Issue 再开发，重试复核同一回执且不�
     else process.exit(1)
   `, { mode: 0o700 })
   git('remote', 'add', 'origin', 'https://github.com/Example/demo.git')
+  mkdirSync(join(cwd, '.factory/state'), { recursive: true }) // Read legacy events.jsonl below.
   json('add', 'ORDER', '提交草稿', '私有工单正文')
 
   // Exercise the retry command after a real post-Issue build hold.

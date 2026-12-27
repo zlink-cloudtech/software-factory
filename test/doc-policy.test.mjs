@@ -84,6 +84,7 @@ function repo(t, withReadme = true) {
   git('config','user.email','test@example.invalid')
   git('config','commit.gpgsign','false')
   git('config','core.hooksPath','/dev/null')
+  mkdirSync(join(root,'.factory/state'),{recursive:true}) // Legacy file-backed evidence.
   writeFileSync(join(root,'.gitignore'),'.factory/state/\n')
   if (withReadme) {
     writeFileSync(join(root,'README.md'),'# 旧版\n\n正文。')

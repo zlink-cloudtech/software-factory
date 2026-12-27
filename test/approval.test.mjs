@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync,spawnSync} from 'node:child_process'
-import {mkdtempSync,realpathSync,readFileSync,writeFileSync,rmSync,existsSync,statSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,realpathSync,readFileSync,writeFileSync,rmSync,existsSync,statSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
@@ -38,6 +38,7 @@ function repo(t) {
   for (const [key,value] of Object.entries({
     'user.name':'Factory test','user.email':'test@example.invalid','commit.gpgsign':'false','core.hooksPath':'/dev/null'
   })) git(root,'config',key,value)
+  mkdirSync(join(root,'.factory/state'),{recursive:true}) // Legacy file-backed evidence.
   writeFileSync(join(root,'.gitignore'),'.factory/\n')
   git(root,'add','.')
   git(root,'commit','-m','seed')

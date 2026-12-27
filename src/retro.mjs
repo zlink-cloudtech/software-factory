@@ -1,5 +1,6 @@
 // 仅使用阶段计数、机器检查、历史评审判词与白名单数值指标。
 // 错误详情、检查输出、评审正文、工单标题等原始内容一律不进入报告。
+import { storage, readEvents } from './storage.mjs'
 import { metrics } from './metrics.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
@@ -47,8 +48,11 @@ function readJson(file) {
 }
 
 // 累计单次运行；返回终态事件（merged/held/failed）或 null。
-function readRun(dir, row) {
-  const raw = readFile(path.join(dir, 'events.jsonl'))
+function readRun(dir, row, events) {
+  const attempts = [dir,path.dirname(dir),path.dirname(path.dirname(dir))]
+  const safe = attempts.every(d=>fs.lstatSync(d,{throwIfNoEntry:false})?.isDirectory())
+  if (!safe && events === undefined) { row.missing++; return null }
+  const raw = events ?? readFile(path.join(dir, 'events.jsonl'))
   if (raw == null) { row.missing++; return null }
   row.runs++
   let terminal = null, last = null
@@ -61,7 +65,7 @@ function readRun(dir, row) {
     if (stage) {
       if (stage !== 'integrate' || last !== 'integrate') row.stages[stage]++ // 一次集成的三个事件只计一次
       last = stage
-      if ((e.stage === 'check' || e.stage === 'integration-check') && Number.isInteger(e.round) && e.round >= 0) {
+      if (safe && (e.stage === 'check' || e.stage === 'integration-check') && Number.isInteger(e.round) && e.round >= 0) {
         const ok = readJson(path.join(dir, `${e.round}-${e.stage}.json`))?.ok
         if (typeof ok !== 'boolean') continue
         if (e.stage === 'integration-check') { if (!ok) row.intFail++; continue }
@@ -77,7 +81,7 @@ function readRun(dir, row) {
   return terminal
 }
 
-function summarize(root, ticket, seen) {
+function summarize(store, ticket, seen) {
   const state = STATES.includes(ticket?.state) ? ticket.state : 'failed'
   const attempt = Number.isInteger(ticket?.attempt) && ticket.attempt > 0 ? ticket.attempt : 0
   const id = safeId(ticket?.id)
@@ -86,15 +90,24 @@ function summarize(root, ticket, seen) {
   if (row.duplicate) return row
   if (!id) { if (state === 'held' || state === 'failed') row.failures.push(row.category = '无效工单标识'); return row }
   seen.add(id)
-  const base = path.join(root, '.factory', 'state', 'runs', id)
+  const base = path.join(store.dir, 'runs', id)
   let dirs = []
-  try { // Dirent 不跟随符号链接：链接形式的运行目录不读取
-    if (fs.lstatSync(base).isDirectory()) dirs = fs.readdirSync(base, { withFileTypes: true })
+  const history = new Map()
+  if (store.provider === 'sqlite') {
+    for (const e of readEvents(store,id)) {
+      if (e.attempt < 1) continue
+      const key = String(e.attempt)
+      if (!history.has(key)) history.set(key,[])
+      history.get(key).push(JSON.stringify(e))
+    }
+    dirs = [...history.keys()]
+  } else try {
+    if (fs.lstatSync(path.dirname(base)).isDirectory() && fs.lstatSync(base).isDirectory()) dirs = fs.readdirSync(base, { withFileTypes: true })
       .filter(d => d.isDirectory() && /^[1-9]\d*$/.test(d.name)).map(d => d.name).sort((a, b) => a - b)
   } catch { /* 无运行记录 */ }
   let end = null
   for (const n of dirs) {
-    end = readRun(path.join(base, n), row)
+    end = readRun(path.join(base, n), row, history.get(n)?.join('\n'))
     if (end && end.stage !== 'merged') row.failures.push(end.category ?? '未记录原因')
   }
   if (state === 'held' || state === 'failed') {
@@ -186,10 +199,15 @@ export function retro(root, tickets, { write = false } = {}) {
   if (!Array.isArray(tickets)) throw TypeError('tickets 必须是数组')
   if (typeof write !== 'boolean') throw TypeError('write 必须是布尔值')
   const realRoot = fs.existsSync(root) ? fs.realpathSync(root) : path.resolve(root)
+  const store = fs.existsSync(root) ? storage(realRoot) : {dir:path.join(realRoot,'.factory','state')}
+  return retroProject(store,tickets,write ? realRoot : null)
+}
+
+export function retroProject(store,tickets,realRoot=null) {
   const seen = new Set()
-  const body = render(tickets.map(t => summarize(realRoot, t, seen)), '{{hash}}', metrics(realRoot,tickets))
+  const body = render(tickets.map(t => summarize(store, t, seen)), '{{hash}}', metrics(store,tickets))
   const hash = sha(body)
   const report = body.replace('{{hash}}', hash)
-  if (!write) return report
+  if (!realRoot) return report
   return `${report}\n> 已写入 \`${writeReport(realRoot, hash, report)}\`（按内容摘要命名，重复写入不覆盖）。审核后可由人工晋升到 \`docs/\`。\n`
 }

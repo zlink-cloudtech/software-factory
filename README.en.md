@@ -10,7 +10,7 @@ The factory borrows the approach of [AI Software Factory](https://github.com/pat
 
 ## Getting started
 
-Prepare Node.js 22 or later and Git. Depending on the runner, you also need a logged-in Codex, DSH or Orca that can run in a terminal. The core CLI `factory` exists only in the factory source and in the distribution package produced by `npm pack`; `dist/<平台>` is a native plugin artifact without `src/` or `bin/` and cannot run on its own. All platforms call the shared `factory` CLI on PATH.
+Prepare Node.js 22.13 or later and Git. Depending on the runner, you also need a logged-in Codex, DSH or Orca that can run in a terminal. The core CLI `factory` exists only in the factory source and in the distribution package produced by `npm pack`; `dist/<平台>` is a native plugin artifact without `src/` or `bin/` and cannot run on its own. All platforms call the shared `factory` CLI on PATH.
 
 Install the command from npm:
 

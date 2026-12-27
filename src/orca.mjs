@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { storage, withWriter } from './storage.mjs'
+import { recordActivity } from './activity.mjs'
 import { inspectRoster } from './adapters/roster.mjs'
 import { resolveSeat, readTurn } from './adapters/orca-room-store.mjs'
 import { scheduleTurn, inspectSchedule, remaining } from './adapters/orca-room-post.mjs'
@@ -27,7 +29,7 @@ export function roomSeat(config, team, role) {
   return resolveSeat({ team: instance, bots: roster.bots, role })
 }
 
-export async function roomTask({ config, team, task, prompt, permission, timeout }, {
+export async function roomTask({ root, config, team, task, prompt, permission, timeout }, {
   locate = roomSeat, post = scheduleTurn, inspect = inspectSchedule, read = readTurn,
   wait = (signal, ms) => delay(Math.min(ms, 4000), undefined, { signal })
 } = {}) {
@@ -43,6 +45,14 @@ export async function roomTask({ config, team, task, prompt, permission, timeout
   const planning = {tech:'技术任务规划',spec:'一次起草',clarify:'逐轮澄清','spec-check':'独立规格检查','spec-fix':'只读修订规格'}[task.phase]
   const subject = ticket.id + ' · ' + (planning ?? labels[role]) + ' · ' + ticket.kind
   const receipt = { token, ...seat, role, ticket:ticket.id, attempt, round, ...(planning ? {phase:task.phase} : {}) }
+  let store, started
+  function observe(state) {
+    if (!root) return
+    try {
+      store ??= storage(root,{create:true})
+      withWriter(store,()=>recordActivity(store,receipt,state,started))
+    } catch { /* Activity is optional. Do not expose storage details or retry a turn. */ }
+  }
   function record(fields) {
     Object.assign(receipt, fields)
     recordDispatch?.({ ...receipt })
@@ -64,6 +74,9 @@ export async function roomTask({ config, team, task, prompt, permission, timeout
     writeFileSync(file, instruction, { flag:'wx', mode:0o600 })
     writeFileSync(promptFile, summary, { flag:'wx', mode:0o600 })
     record({ state:'requesting' })
+    remaining(budget)
+    started = Date.now()
+    observe('unknown')
     remaining(budget)
     record({ ...post(seat, { token, subject, prompt:summary, promptFile, ...budget }), state:'requested' })
     for (;;) {
@@ -87,6 +100,7 @@ export async function roomTask({ config, team, task, prompt, permission, timeout
           remaining(budget)
           record({ state:'answered' })
           remaining(budget)
+          observe(answer ? 'answered' : 'failed')
           return answer
         }
       } else if (receipt.messageId) throw Error('原生派单已不可见，停止等待')
@@ -97,6 +111,9 @@ export async function roomTask({ config, team, task, prompt, permission, timeout
       }
       await wait(signal, remaining(budget))
     }
+  } catch (error) {
+    if (started !== undefined) observe('failed')
+    throw error
   } finally {
     rmSync(dir, { recursive:true, force:true })
   }

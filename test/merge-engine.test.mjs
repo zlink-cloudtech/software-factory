@@ -1,3 +1,4 @@
+import './isolated-home.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -10,7 +11,7 @@ import { specReply } from './worker-fixture.mjs'
 
 const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
 const file = (dir,name) => readFileSync(join(dir,name),'utf8')
-function repo(t) {
+function repo(t,{legacy=false}={}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(),'factory-engine-')))
   t.after(() => rmSync(root,{recursive:true,force:true}))
   git(root,'init','-b','main')
@@ -18,6 +19,7 @@ function repo(t) {
   git(root,'config','user.email','test@example.invalid')
   git(root,'config','commit.gpgsign','false')
   git(root,'config','core.hooksPath','/dev/null')
+  if (legacy) mkdirSync(join(root,'.factory/state'),{recursive:true})
   writeFileSync(join(root,'.gitignore'),'.factory/state/\n')
   writeFileSync(join(root,'existing'),'unchanged')
   git(root,'add','.')
@@ -53,7 +55,7 @@ test.beforeEach(t=>{
 })
 
 test('manual decision is one-shot, bound to the full candidate and audited across restart',async t=>{
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   const initial = git(root,'rev-parse','HEAD')
   enqueue(root,ticket('one'))
   const [item] = await run(root,manual,worker)
@@ -129,6 +131,7 @@ test('approved queue resumes in approval order and retests against the latest br
   const root=repo(t)
   for (const id of ['a','z']) enqueue(root,ticket(id))
   const [first,second] = byId(await run(root,manual,worker),'a','z')
+  for (const item of [first,second]) assert.equal(item.state,'needs-human',item.error)
   decide(root,'z','approve',owner(second))
   decide(root,'a','approve',owner(first))
   const [a,z] = byId(await run(root,manual,refuse),'a','z')
@@ -138,7 +141,7 @@ test('approved queue resumes in approval order and retests against the latest br
 })
 
 test('approved queue cannot bypass policy drift, head drift or a missing human receipt',async t=>{
-  const root=repo(t)
+  const root=repo(t,{legacy:true})
   for (const id of ['config','moved','missing','forged']) enqueue(root,ticket(id))
   for (const item of await run(root,manual,worker)) decide(root,item.id,'approve',owner(item))
   const rows=status(root)
@@ -169,7 +172,7 @@ test('approval requires an unchanged candidate, rejection can retire a stale one
 })
 
 test('candidate checks cannot be changed during review', async t=>{
-  const root=repo(t)
+  const root=repo(t,{legacy:true})
   enqueue(root,ticket('changed'))
   const [item]=await run(root,config,input=>{
     if ((input.phase ?? input.role) === 'review') writeFileSync(join(root,'.factory/state/runs/changed/1/0-check.json'),'{"ok":false}')
@@ -180,7 +183,7 @@ test('candidate checks cannot be changed during review', async t=>{
 })
 
 test('removing the operator receipt during integration prevents fast-forward', async t=>{
-  const root=repo(t)
+  const root=repo(t,{legacy:true})
   enqueue(root,ticket('lost'))
   const receipt = join(root,'.factory/state/runs/lost/1/human.json')
   const cfg = {...manual,check:[process.execPath,'-e',
@@ -238,7 +241,7 @@ test('PR delivery mode is explicit, strictly parsed and part of approval evidenc
   assert.deepEqual(deliveryPolicy(),{mode:'local'})
   for (const delivery of [{},null,undefined,'pull-request',[],{mode:'local',skip:true},{mode:'pr'}])
     assert.throws(()=>deliveryPolicy({delivery}),/delivery/)
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   enqueue(root,{...ticket('one'),needsHuman:true})
   const [waiting] = await run(root,pr,worker)
   assert.throws(()=>decide(root,'one','approve',owner(waiting,{config})),/policy/)
@@ -321,7 +324,7 @@ test('PR opening requeues if the base advanced. Closed PRs never release depende
 })
 
 test('PR open rejects changed pinned head, policy, and integration evidence',async t=>{
-  const root=repo(t)
+  const root=repo(t,{legacy:true})
   enqueue(root,ticket('one'))
   const [ready]=await run(root,pr,worker)
   const pin='refs/factory/pr/one/1/head'
@@ -374,7 +377,7 @@ test('PR repair checks progress but never publishes the failed tree as history',
 })
 
 test('PR restart cannot infer a merge from a stale fast-forward checkpoint',async t=>{
-  const root=repo(t)
+  const root=repo(t,{legacy:true})
   const row=enqueue(root,ticket('one'))
   enqueue(root,ticket('child','one'))
   writeFileSync(join(root,'.factory/state/queue/one.json'),JSON.stringify({...row,state:'running',target:git(root,'rev-parse','HEAD')}))
@@ -463,7 +466,7 @@ test('human path approval authorizes PR creation only, never automatic remote me
 })
 
 test('auto-merge skips stale bases and rejects tampered evidence without calling the driver',async t=>{
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   await openCandidate(root)
   let calls = 0
   const autoMerge = ()=>{calls++;return {status:'merged'}}

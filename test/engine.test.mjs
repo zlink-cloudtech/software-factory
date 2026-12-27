@@ -1,7 +1,8 @@
+import './isolated-home.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync,existsSync,symlinkSync } from 'node:fs'
+import { mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync,existsSync,symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { enqueue, run, status, retry } from '../src/engine.mjs'
@@ -10,7 +11,7 @@ import { specReply } from './worker-fixture.mjs'
 
 const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
 const file = (dir,name) => readFileSync(join(dir,name),'utf8')
-function repo(t) {
+function repo(t,{legacy=false}={}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(),'factory-engine-')))
   t.after(() => rmSync(root,{recursive:true,force:true}))
   git(root,'init','-b','main')
@@ -18,6 +19,7 @@ function repo(t) {
   git(root,'config','user.email','test@example.invalid')
   git(root,'config','commit.gpgsign','false')
   git(root,'config','core.hooksPath','/dev/null')
+  if (legacy) mkdirSync(join(root,'.factory/state'),{recursive:true})
   writeFileSync(join(root,'.gitignore'),'.factory/state/\n')
   writeFileSync(join(root,'existing'),'unchanged')
   git(root,'add','.')
@@ -48,7 +50,7 @@ test('DAG validates inputs and publishes jobs exactly once',t => {
 })
 
 test('independent worktrees overlap, serial integration checks and dependent work see both results',async t => {
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   for (const job of [ticket('one'),ticket('two'),ticket('child','one','two')]) enqueue(root,job)
   const started = new Set()
   const both = Promise.withResolvers()
@@ -89,7 +91,7 @@ test('independent worktrees overlap, serial integration checks and dependent wor
 })
 
 test('review is advisory even if a mock worker emits a verdict',async t => {
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   enqueue(root,ticket('advice'))
   const roles = []
   const [item] = await run(root,config,async input => {
@@ -128,7 +130,7 @@ test('held changes never land, dependent jobs wait, retry uses a fresh attempt',
 })
 
 test('protected paths, missing review evidence, red checks and worker errors fail closed',async t => {
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   for (const id of ['secret','ungraded','red','broke']) enqueue(root,ticket(id))
   const cfg = {...config,maxRepairs:0,protectedPaths:['**/secr*'],
     check:[process.execPath,'-e','if(require("node:fs").existsSync("red")){console.log("private_check");process.exit(1)}']}
@@ -196,7 +198,7 @@ test('watch accepts late jobs, rejects competing coordinator, then releases lock
 })
 
 test('dead coordinator recovery reconciles the fast-forward checkpoint without replay',async t => {
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   const state = join(root,'.factory/state')
   for (const id of ['interrupted','landed']) {
     const item = enqueue(root,ticket(id))
@@ -215,7 +217,7 @@ test('dead coordinator recovery reconciles the fast-forward checkpoint without r
 })
 
 test('timeout kills checks and never sends failing changes for approval',async t => {
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   enqueue(root,ticket('slow'))
   const roles = []
   const [item] = await run(root,{...config,maxRepairs:0,checkTimeoutMs:100,
@@ -246,7 +248,7 @@ test('reviewer edits and symlink additions cannot reach main',async t => {
 })
 
 test('empty build holds the original workspace before committing or checking',async t => {
-  const root = repo(t)
+  const root = repo(t,{legacy:true})
   enqueue(root,ticket('empty'))
   const roles = []
   let work
@@ -270,7 +272,7 @@ test('empty build holds the original workspace before committing or checking',as
 for (const revert of [false,true]) {
   test('failed check then repair ' + (revert ? 'reverting the entire delivery' : 'with no changes') +
     ' holds the first candidate without another commit or inspection',async t => {
-    const root = repo(t)
+    const root = repo(t,{legacy:true})
     enqueue(root,ticket('red'))
     const roles = []
     let work, candidate

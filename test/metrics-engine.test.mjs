@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +20,7 @@ function project(t) {
   git('config','user.name','Factory test')
   git('config','core.hooksPath','/dev/null')
   git('config','commit.gpgsign','false')
+  mkdirSync(join(root,'.factory/state'),{recursive:true}) // Legacy file-backed evidence.
   writeFileSync(join(root,'.gitignore'),'.factory/state/\n')
   git('add','.gitignore')
   git('commit','-m','seed')

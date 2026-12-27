@@ -1,3 +1,4 @@
+import {storage} from './storage.mjs'
 import {execFile} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import * as fs from 'node:fs'
@@ -84,12 +85,12 @@ function publication({id,type,spec,digest}) {
 }
 
 function receiptFile(root,id) {
-  let dir = fs.realpathSync(root)
-  for (const part of ['.factory','state','issues']) {
-    dir = join(dir,part)
-    try { fs.mkdirSync(dir,{mode:0o700}) } catch (error) { if (error.code !== 'EEXIST') throw error }
-    if (!fs.lstatSync(dir).isDirectory()) throw new IssueError('Issue 回执目录无效')
-  }
+  let dir
+  try {
+    dir = join(storage(root,{create:true}).dir,'issues')
+    fs.mkdirSync(dir,{recursive:true,mode:0o700})
+    if (!fs.lstatSync(dir).isDirectory()) throw Error()
+  } catch { throw new IssueError('Issue 回执目录无效') }
   return join(dir,id+'.json')
 }
 

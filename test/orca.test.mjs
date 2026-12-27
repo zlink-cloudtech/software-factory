@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { roomActivity, importActivity } from '../src/activity.mjs'
+import { readTickets, storage } from '../src/storage.mjs'
 import { roomTask, roomSeat } from '../src/orca.mjs'
 import { createInvoker } from '../src/invoke.mjs'
 
@@ -12,12 +16,12 @@ const task = {
 }
 const entry = { config:{}, team:{}, task, timeout:2000, permission:'read-only', prompt:'PRIVATE_BODY' }
 
-function fixture() {
+function fixture(root) {
   const evidence = []
   const sends = []
   let polls = 0
   const run = (overrides={}, options={}) => roomTask({
-    ...entry, task:{ ...task, recordDispatch:receipt=>evidence.push(receipt), ...options }
+    ...entry, root, task:{ ...task, recordDispatch:receipt=>evidence.push(receipt), ...options }
   }, {
     locate: () => seat,
     post: (target, request) => {
@@ -131,4 +135,66 @@ test('Orca requires six pinned identities and refuses direct or per-role legacy 
   const invoke = createInvoker(process.cwd(),{runner:'codex',runners:{review:'orca'},orcaBots:{review:'Bot'}},
     {name:'team',roles:{review:'review'}})
   await assert.rejects(invoke(task),/完整岗位/)
+})
+
+function workspace(t) {
+  const home = mkdtempSync(join(tmpdir(),'factory-orca-'))
+  const root = join(home,'project')
+  const env = {HOME:process.env.HOME,FACTORY_HOME:process.env.FACTORY_HOME}
+  process.env.HOME = home
+  process.env.FACTORY_HOME = join(home,'factory')
+  t.after(() => {
+    for (const [key,value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(home,{recursive:true,force:true})
+  })
+  mkdirSync(root)
+  return root
+}
+
+test('a room dispatch is persisted at the coordinator, without leaking evidence or counting its later import',async t => {
+  const root = workspace(t)
+  mkdirSync(join(root,'.git'))
+  const {run,evidence,clean} = fixture(root)
+  const answer = await run({
+    read: () => {
+      const pending = roomActivity(storage(root))
+      assert.equal(pending.length,1)
+      assert.equal(pending[0].state,'unknown')
+      return {...ids,text:'PRIVATE_REPLY'}
+    }
+  })
+  assert.equal(answer,'PRIVATE_REPLY')
+  clean()
+  const store = storage(root)
+  assert.equal(store.provider,'sqlite')
+  assert.deepEqual(readTickets(store),[])
+  assert.equal(existsSync(join(root,'.factory','state')),false)
+  const log = readFileSync(join(store.dir,'activity.jsonl'),'utf8')
+  assert.doesNotMatch(log,/PRIVATE|SF_|member|groupId|reviewer|My Team|messageId|token|evidence|assignment.txt/)
+  const [result] = roomActivity(store)
+  assert.equal(result.state,'answered')
+  assert.equal(result.ticket,task.ticket.id)
+  assert.equal(result.phase,task.role)
+  assert.ok(result.durationMs >= 0)
+  writeFileSync(join(root,'room.jsonl'),evidence.map(row=>JSON.stringify(row)).join('\n'))
+  assert.deepEqual(importActivity(store,root),{imported:0,skipped:1})
+  await assert.rejects(fixture(root).run({read:()=>({...ids,failure:'PRIVATE_ERROR'})}),/PRIVATE_ERROR/)
+  assert.deepEqual(roomActivity(store).map(row=>row.state),['answered','failed'])
+  assert.doesNotMatch(readFileSync(join(store.dir,'activity.jsonl'),'utf8'),/PRIVATE_ERROR/)
+})
+
+test('an unsafe activity file never blocks or resends a room task',async t => {
+  const root = workspace(t)
+  const store = storage(root,{create:true})
+  assert.equal(store.provider,'files')
+  const victim = join(root,'outside')
+  writeFileSync(victim,'untouched')
+  symlinkSync(victim,join(store.dir,'activity.jsonl'))
+  const {run,clean} = fixture(root)
+  assert.equal(await run(),'evidence\nPASS')
+  clean()
+  assert.equal(readFileSync(victim,'utf8'),'untouched')
 })

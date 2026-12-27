@@ -1,3 +1,4 @@
+import {storage,withWriter,readTickets,saveTicket,getTicket,validId} from './storage.mjs'
 // Local, one coordinator per repository. Producers may enqueue during a run.
 import { spawn, execFileSync } from 'node:child_process'
 import {userInfo} from 'node:os'
@@ -22,10 +23,6 @@ const git = (cwd, ...args) => execFileSync('git', args, {
 })
 const head = cwd => git(cwd, 'rev-parse', 'HEAD').trim()
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'))
-const validId = id => {
-  if (typeof id !== 'string' || !/^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)) throw Error('Invalid ticket id')
-  return id
-}
 function dir(base, ...names) {
   for (const name of names) {
     base = path.join(base, name)
@@ -34,19 +31,15 @@ function dir(base, ...names) {
   }
   return base
 }
-const stateDir = root => dir(fs.realpathSync(root), '.factory', 'state')
-const queue = root => dir(stateDir(root), 'queue')
-const record = (root, id) => path.join(queue(root), validId(id) + '.json')
-function save(root, item, create = false) {
-  const file = record(root, item.id)
+const stateDir = root => storage(root,{create:true}).dir
+const ticket = (root,id) => getTicket(storage(root),id)
+function known(root,id) {
+  try { return ticket(root,id).id === id }
+  catch (e) { if (e.code === 'ENOENT') return false; throw e }
+}
+function save(root, item, create = false, event) {
   item.updatedAt = now()
-  const tmp = file + '.' + randomUUID()
-  fs.writeFileSync(tmp, JSON.stringify(item, null, 2) + '\n', { flag:'wx', mode:0o600, flush:true })
-  try {
-    if (create) fs.linkSync(tmp, file) // publish a complete record without replacing an existing id
-    else fs.renameSync(tmp, file)
-  } finally { fs.rmSync(tmp, {force:true}) }
-  return item
+  return saveTicket(storage(root,{create:true}),item,create,event ?? {at:item.updatedAt,stage:item.state})
 }
 
 export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type, entry, needsHuman = false}) {
@@ -55,17 +48,14 @@ export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type,
       typeof needsHuman !== 'boolean' || !Array.isArray(dependsOn)) throw Error('Invalid ticket')
   // Edges point strictly backwards in creation order, so cycles are impossible.
   for (const dep of dependsOn) {
-    if (dep === id || !fs.existsSync(record(root, dep)) || read(record(root, dep)).id !== dep)
+    if (dep === id || !known(root, dep))
       throw Error('Unknown dependency: ' + dep)
   }
   type = requirementType(type,kind)
   return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),type,entry:planningEntry(type,entry),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
 }
 export function status(root) {
-  const q = queue(root)
-  return fs.readdirSync(q).filter(f => f.endsWith('.json')).map(f => {
-    const item = read(path.join(q, f))
-    if (validId(item.id) + '.json' !== f) throw Error('Invalid queue record ' + f)
+  return readTickets(storage(root)).map(item => {
     item.kind = ticketKind(item.kind)
     item.type = requirementType(item.type,item.kind)
     item.entry = planningEntry(item.type,item.entry)
@@ -75,7 +65,10 @@ export function status(root) {
 
 // Publish PID and nonce in one syscall. Only reclaim a dead coordinator.
 function acquire(root, name) {
-  const file = path.join(stateDir(root), name + '.lock')
+  const store = storage(root,{create:true})
+  return withWriter(store,()=>claim(path.join(store.dir,name+'.lock')))
+}
+function claim(file) {
   const token = process.pid + '-' + randomUUID()
   try { fs.symlinkSync(token, file) }
   catch (e) {
@@ -100,7 +93,7 @@ function acquire(root, name) {
 export function retry(root, id) {
   const release = acquire(root, 'retry-' + validId(id))
   try {
-    const item = read(record(root,id))
+    const item = ticket(root,id)
     if (item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
     const {title,body,dependsOn,createdAt,attempt,needsHuman} = item
     return save(root, {id,title,body,needsHuman,kind:ticketKind(item.kind),type:requirementType(item.type,item.kind),
@@ -112,7 +105,7 @@ export function answerSpec(root,id,questionId,value) {
   if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) throw Error('工人不能代答澄清问题')
   const release = acquire(root,'retry-' + validId(id))
   try {
-    const item = read(record(root,id))
+    const item = ticket(root,id)
     if (item.id !== id || item.state !== 'needs-clarification') throw Error('工单未等待澄清')
     answer(item.planning,questionId,value)
     if (item.planning.pending) return transition(root,item,item.state,{questionId:item.planning.pending.questionId})
@@ -150,8 +143,9 @@ function evidenceDir(root, item) {
 function transition(root, item, stage, data = {}) {
   item.stage = stage
   const out = evidenceDir(root, item)
-  fs.appendFileSync(path.join(out,'events.jsonl'), JSON.stringify({at:now(),stage,...data}) + '\n')
-  return save(root,item)
+  const event = {at:now(),stage,...data}
+  fs.appendFileSync(path.join(out,'events.jsonl'), JSON.stringify(event) + '\n')
+  return save(root,item,false,event)
 }
 
 // Decisions apply to a specific checked candidate and never authorize moving
@@ -186,7 +180,7 @@ export function decide(root, id, action, {head,reason,attempt,config} = {}) {
     throw Error('Expected approve/reject, full candidate head and a reason')
   const release = acquire(root,'decision-'+validId(id))
   try {
-    const item = read(record(root,id))
+    const item = ticket(root,id)
     if (item.id !== id || item.state !== 'needs-human' || item.head !== head ||
         (attempt !== undefined && attempt !== item.attempt) || item.merge?.decision)
       throw Error('Decision requires the current needs-human ticket, attempt and head')
@@ -301,7 +295,7 @@ export async function advise(root,config,id) {
   // Never hold the human decision lock during a network operation.
   const release = acquire(root,'advice-'+validId(id))
   try {
-    const current = () => read(record(root,id))
+    const current = () => ticket(root,id)
     const item = current()
     if (item.id !== id || item.state !== 'needs-human' || item.merge?.decision)
       throw Error('Approval advice requires a needs-human ticket')
@@ -515,7 +509,7 @@ export function deliver(root,config,id,action,driver) {
     throw Error('Expected open/sync and delivery.mode pull-request')
   const release = acquire(root,'delivery-'+validId(id))
   try {
-    const item = read(record(root,id))
+    const item = ticket(root,id)
     const opening = action === 'open'
     if (item.id !== id || item.state !== (opening ? 'pr-ready' : 'pr-open') ||
         (opening ? item.pr !== undefined : !validPR(item.pr))) throw Error('Unexpected pull request state')
@@ -813,7 +807,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       if (!await test(staging,'integration-check',changed,latest)) throw new Hold('Integration check failed')
       if (preflight(root,baseBranch) !== latest) throw new Hold('Base moved during integration')
       verifyAdmission()
-      const current = read(record(root,id))
+      const current = ticket(root,id)
       if (JSON.stringify(current) !== JSON.stringify(item))
         throw new Hold('Decision changed during integration')
       signal?.throwIfAborted()

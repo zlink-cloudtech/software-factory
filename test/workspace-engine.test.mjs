@@ -24,6 +24,7 @@ function fixture(t) {
   git(root,'config','user.name','Test')
   git(root,'config','user.email','test@example.invalid')
   git(root,'config','core.hooksPath','/dev/null')
+  mkdirSync(join(root,'.factory/state'),{recursive:true}) // Legacy file-backed evidence.
   writeFileSync(join(root,'.gitignore'),'.factory/state/\n')
   git(root,'add','.')
   git(root,'commit','--no-gpg-sign','-m','initial')
