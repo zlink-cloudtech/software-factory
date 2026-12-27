@@ -52,6 +52,7 @@ const states={queued:'排队中',running:'执行中',merged:'已合入',held:'�
 const stages={...states,start:'开始',spec:'编写规格',build:'开发',check:'自动检查',review:'独立评审',repair:'缺陷修复',approve:'历史审批',policy:'规则检查',integrate:'集成','integration-check':'集成复测','fast-forward':'更新基线'}
 const modes={auto:'自动',manual:'人工确认','risk-based':'按风险确认'}
 const risk={'explicit-human':'工单指定人工确认','unknown-lines':'二进制或行数未知','manual-mode':'项目要求人工确认','human-path':'匹配人工复核路径','diff-limit':'变更行数超限'}
+const autoMergeLabels={merged:'远端已合并，待本地同步',waiting:'等待 GitHub 检查',blocked:'合并条件未满足',unavailable:'暂时无法核验'}
 const roomStates={requesting:'派单请求中',requested:'已请求',scheduled:'已排程',posted:'已进群',answered:'已回执'}
 const roomName=e=>Object.hasOwn(roomStates,e?.room)?roomStates[e.room]:''
 const kinds={software:'软件',skill:'技能',mcp:'MCP 服务',readme:'说明文档'}
@@ -87,6 +88,10 @@ function detail(t){
   const {mode,head,reasons,queuedAt,decision}=t.merge
   box.append(field('合并策略',modes[mode]))
   if(reasons.length)box.append(field('转人工原因',reasons.map(r=>risk[r]+' ('+r+')').join(' · ')))
+  if(t.systemOne?.status==='ok'){
+   const percent=t.systemOne.probability.toLocaleString('zh-CN',{style:'percent',maximumFractionDigits:2})
+   box.append(field('System One 建议','需追加专家复核的概率 '+percent),small('仅供人工参考，不改变审批或合并状态。'))
+  }else if(t.systemOne?.status==='unavailable')box.append(field('System One 建议','暂不可用，仍可人工核查'))
   if(queuedAt)box.append(field('入队时间',new Date(queuedAt).toLocaleString('zh-CN')))
   if(decision)box.append(field('人工决定',(decision.action==='approve'?'批准':'拒绝')+' · '+time(decision.at)))
   if(head)box.append(div('decision',small('候选提交'),node('code',head,'candidate')))
@@ -102,6 +107,7 @@ function detail(t){
   box.append(node('p','集成复测已通过，本地基线未快进。请操作员核对候选和目标仓库后，在项目根目录推送候选并创建或复用 PR。若本地基线前进，候选将重新排队复测。'),
    node('code','factory pr open '+t.id,'candidate'))
  }else if(t.state==='pr-open'){
+  if(t.autoMerge)box.append(field('自动合并',autoMergeLabels[t.autoMerge]))
   box.append(node('p','请操作员确认 GitHub 已合并，先同步本地基线，再在项目根目录执行以下命令。核验通过后才解除工单依赖。若 PR 已关闭但未合并，请用同一命令同步为已拒绝。'),
    node('code','factory pr sync '+t.id,'candidate'))
  }
@@ -119,7 +125,7 @@ function ticket(t){
  const b=node('button',null,'ticket'+(selected===t.id?' active':'')),summary=node('span')
  const last=t.events.at(-1),room=t.state==='running'&&last?.stage===t.stage&&roomName(last)
  summary.append(node('code',t.id+' · '+kindName(t.kind)+(room?' · 群派单 '+room:'')),node('strong',t.title));b.title=t.title
- b.append(summary,node('span',stages[t.stage],'stage muted'),badge(states[t.state],t.state),small('›'))
+ b.append(summary,node('span',stages[t.stage],'stage muted'),badge(t.autoMerge==='merged'?'待本地同步':states[t.state],t.state),small('›'))
  b.onclick=()=>{selected=selected===t.id?'':t.id;render();if(selected&&innerWidth<=760)$('side').scrollIntoView({block:'start'})};return b
 }
 function render(){

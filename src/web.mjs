@@ -70,11 +70,28 @@ function mergeSummary(item) {
   }
 }
 
+// Advisory evidence stays private apart from a candidate-bound probability.
+function adviceSummary(directory, item, head) {
+  const snapshot = item.merge?.snapshot
+  if (!head || typeof snapshot !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot)) return null
+  try {
+    const data = JSON.parse(evidence(directory, 'system-one.json'))
+    if (data.provider !== 'systemOne' || data.id !== item.id || data.attempt !== item.attempt ||
+        data.head !== head || data.snapshot !== snapshot) return null
+    if (data.status === 'unavailable') return { status:'unavailable' }
+    const p = data.probability
+    if (data.status === 'ok' && Number.isFinite(p) && p >= 0 && p <= 1)
+      return { status:'ok', probability:p }
+  } catch { /* A missing or unreadable receipt gives no advice. */ }
+  return null
+}
+
 function summarize(root, item) {
   const { id, state } = item
   if (!states.includes(state)) throw new Error('Invalid state')
   const attempt = count(item.attempt)
   const directory = join(root, '.factory/state/runs', id, String(attempt))
+  const merge = mergeSummary(item)
   const events = []
   let round = 0
   let review = null
@@ -103,7 +120,10 @@ function summarize(root, item) {
     // Never expose URLs or other remote metadata from a queue record.
     prNumber: ['pr-open', 'merged', 'rejected'].includes(state) && Number.isSafeInteger(item.pr?.number) && item.pr.number > 0
       ? item.pr.number : null,
-    merge: mergeSummary(item), needsHuman: item.needsHuman === true,
+    merge, needsHuman: item.needsHuman === true,
+    systemOne: attempt && state !== 'queued' ? adviceSummary(directory, item, merge?.head) : null,
+    autoMerge: state === 'pr-open' && ['merged','waiting','blocked','unavailable'].includes(item.autoMerge)
+      ? item.autoMerge : null,
     stage: stages.has(item.stage) ? item.stage : events.at(-1)?.stage ?? state,
     dependsOn: item.dependsOn.filter(id =>
       typeof id === 'string' && /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id)),

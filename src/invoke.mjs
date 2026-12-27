@@ -32,9 +32,11 @@ function execute([file, ...args], prompt, { cwd, role, signal }, permission, tim
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
     const grouped = process.platform !== 'win32'
+    const env = { ...process.env, FACTORY_WORKER: '1', FACTORY_ROLE: role, FACTORY_PERMISSION: permission }
+    delete env.SYSTEM_ONE_API_KEY
     const child = spawn(file, args, {
       cwd, detached: grouped, stdio: ['pipe', 'pipe', 'ignore'],
-      env: { ...process.env, FACTORY_WORKER: '1', FACTORY_ROLE: role, FACTORY_PERMISSION: permission }
+      env
     })
     const chunks = []
     let bytes = 0

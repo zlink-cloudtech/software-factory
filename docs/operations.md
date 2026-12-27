@@ -5,35 +5,35 @@
 ## 构建与安装
 
 ```sh
-factory build [orca|codex|dsh] [--team 团队] [--out 路径]
-factory install <orca|codex|dsh> [--dry-run] [--team 团队] [--bots] [--takeover]
-factory install orca [--team 模板] [--team-name "显示名"] [--bot-prefix 前缀] [--project-only] [--dry-run]
+factory build [orca|codex|dsh] [--team team] [--out path]
+factory install <orca|codex|dsh> [--dry-run] [--team team] [--bots] [--takeover]
+factory install orca [--team template] [--team-name "display name"] [--bot-prefix prefix] [--project-only] [--dry-run]
 factory install orca --team-name MyName --setup [--dry-run]
 factory install orca --bots --wait
 factory group [--dry-run | --wait]
-factory install dsh [--profile 名称 | --project-only] [--dry-run] [--team 团队]
+factory install dsh [--profile name | --project-only] [--dry-run] [--team team]
 factory install codex --activate
-factory install orca --activate [--approve 指纹]
+factory install orca --activate [--approve fingerprint]
 factory update agents [orca|codex|dsh] [--dry-run] [--latest]
-factory update agents orca [--team-name 名称] [--bot-prefix 前缀]
+factory update agents orca [--team-name name] [--bot-prefix prefix]
 factory update agents codex [--activate]
-factory init --runner <orca|codex|dsh> [--team 团队]
-factory workflow [--team 团队]
+factory init --runner <orca|codex|dsh> [--team team]
+factory workflow [--team team]
 factory bots [--native]
 factory bots --offer [--agent dsh] [--dry-run]
-factory add <id> <标题> <正文> [--after <id,id>] [--kind software|skill|mcp|readme] [--require-human]
+factory add <id> <title> <body> [--after <id,id>] [--kind software|skill|mcp|readme] [--require-human]
 factory run [--watch]
 factory status
-factory approve <id> --head <完整候选SHA> --reason <理由>
-factory reject <id> --head <完整候选SHA> --reason <理由>
+factory approve <id> --head <full candidate SHA> --reason <reason>
+factory reject <id> --head <full candidate SHA> --reason <reason>
 factory pr open <id>
 factory pr sync <id>
 factory retry <id>
 ```
 
-核心 CLI `factory` 只在工厂源码和 `npm pack` 生成的发行包里。`factory build` 根据 `teams/<团队>.json` 渲染原生插件包，默认构建 `orca`、`codex`、`dsh` 全部平台到当前目录的 `dist/`，可只构建一个平台，并用 `--out` 指定输出目录。`dist/<平台>` 只是原生插件包，不含 `src/` 与 `bin/`，不能自举运行，各平台插件都复用 PATH 中的 `factory` CLI。
+核心 CLI `factory` 只在工厂源码和 `npm pack` 生成的发行包里。`factory build` 根据 `teams/<team>.json` 渲染原生插件包，默认构建 `orca`、`codex`、`dsh` 全部平台到当前目录的 `dist/`，可只构建一个平台，并用 `--out` 指定输出目录。`dist/<platform>` 只是原生插件包，不含 `src/` 与 `bin/`，不能自举运行，各平台插件都复用 PATH 中的 `factory` CLI。
 
-`factory install` 先在临时目录构建目标平台，再安装到目标项目，不改动任何 `dist/`。平台包位于 `.factory/tools/<平台>/`，项目技能入口 `.agents/skills/<team>-factory-<平台>/SKILL.md`，安装记录位于 `.factory/installs/<平台>.json`。多个平台可共存。先用 `--dry-run` 预览。安装器保留项目已有的非托管 `AGENTS.md`、`orca.yaml` 与 `.agents/plugins/marketplace.json`，拒绝覆盖本地改过的托管文件。升级适配时重跑对应安装命令。
+`factory install` 先在临时目录构建目标平台，再安装到目标项目，不改动任何 `dist/`。平台包位于 `.factory/tools/<platform>/`，项目技能入口 `.agents/skills/<team>-factory-<platform>/SKILL.md`，安装记录位于 `.factory/installs/<platform>.json`。多个平台可共存。先用 `--dry-run` 预览。安装器保留项目已有的非托管 `AGENTS.md`、`orca.yaml` 与 `.agents/plugins/marketplace.json`，拒绝覆盖本地改过的托管文件。升级适配时重跑对应安装命令。
 
 `standard` 包含协调员和五个岗位。`Factory Coordinator` 只建议拆单、跟踪进度和汇总复盘，由操作员决定入队与重试。其余[岗位及默认名称](#原生群派单)由 `src/contract.mjs` 的 `botMap` 给出。只有 `build` 和 `repair` 能在获派工作树内写文件。
 
@@ -65,9 +65,9 @@ factory update agents dsh
 
 ### 平台原生启用
 
-Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管理器，使用 `factory install codex --activate` 或 `factory install orca --activate`。Codex 将项目登记为本地市场并安装插件。Orca 如果要求审批，请核对来源、权限和内容，用它提供的指纹执行 `factory install orca --activate --approve <指纹>`。插件内容变化时旧指纹会失效。
+Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管理器，使用 `factory install codex --activate` 或 `factory install orca --activate`。Codex 将项目登记为本地市场并安装插件。Orca 如果要求审批，请核对来源、权限和内容，用它提供的指纹执行 `factory install orca --activate --approve <fingerprint>`。插件内容变化时旧指纹会失效。
 
-`factory install dsh` 默认把 `.factory/tools/dsh` 项目包通过 `dsh plugin --profile web add link:<项目/.factory/tools/dsh>` 原生注册到 DSH 的 `web` profile。该步骤需要本机 `dsh` 命令，可能触发 profile 重启，`.factory/tools/dsh` 目录须保留。同名包重装时链接到当前项目。可用 `--profile headless` 注册到其他 profile，`--project-only` 只安装项目包不调用 DSH，`--dry-run` 不调用 DSH。`factory install dsh` 的注册确认失败时项目文件已安装，修复后重试即可。
+`factory install dsh` 默认把 `.factory/tools/dsh` 项目包通过 `dsh plugin --profile web add link:<project/.factory/tools/dsh>` 原生注册到 DSH 的 `web` profile。该步骤需要本机 `dsh` 命令，可能触发 profile 重启，`.factory/tools/dsh` 目录须保留。同名包重装时链接到当前项目。可用 `--profile headless` 注册到其他 profile，`--project-only` 只安装项目包不调用 DSH，`--dry-run` 不调用 DSH。`factory install dsh` 的注册确认失败时项目文件已安装，修复后重试即可。
 
 `factory install codex` 生成的 `.factory/tools/codex` 是 Codex 原生插件目录，用户在 Codex 原生插件市场中选择启用。
 
@@ -183,6 +183,22 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 
 引擎在最新基线的独立工作树合并，再核对风险和保护规则、执行集成检查、复核基线与入队依据。通过后按 `delivery.mode` 决定去向：`local` 只快进本地分支；`pull-request` 不直接快进本地分支，而是进入 `pr-ready`，见[交付方式](#交付方式)。
 
+### System One 审批建议
+
+在 `.factory/local.json` 或项目配置中添加顶层配置，模型名从 [System One 的 API 目录](https://docs.system-one.dev/en/docs/api) 选择，须支持 `noul`。
+
+```json
+{
+  "approval": { "provider": "systemOne", "model": "jev", "auto": false }
+}
+```
+
+本仓库已按上例配置，只在操作员主动请求时调用模型。在启动工厂前，用密钥管理器将 `SYSTEM_ONE_API_KEY` 注入环境。不要将密钥写进项目、命令历史或机器人提示词。配置缺省时不会调用模型。操作员可对待人工确认的工单执行 `factory advise T-1`。设为 `"auto": true` 后，引擎还会在候选转入 `needs-human` 前请求一次建议。请求可能计费。
+
+工厂只向 `https://system-one.dev/v1/systemone` 发送模型名、固定问题、变更行数和文件数、二进制和风险标记、检查通过标记与人工确认方式。源码、路径、工单内容和评审原文均留在本地。返回值为需要额外专家复核的概率，范围从 0 到 1。它不能批准、否决、改变排队顺序或触发合并。
+
+本次尝试的 `system-one.json` 绑定具体候选和策略摘要。相同候选及模型复用成功记录。只读看板显示建议。缺失密钥、超时或响应无效时记录 `unavailable`，保留人工确认，可手动重试。工厂不会向机器人提供模型密钥。
+
 ### 交付方式
 
 `.factory/config.json` 顶层 `delivery` 对象决定集成检查通过后如何交付。默认 `{"mode":"local"}`：只快进本地基线分支，永不自动推送。工厂自身仓库显式开启 `pull-request`：
@@ -190,7 +206,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 ```json
 {
   "team": "standard",
-  "delivery": { "mode": "pull-request" }
+  "delivery": { "mode": "pull-request", "autoMerge": true }
 }
 ```
 
@@ -203,14 +219,22 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 1. 可信操作员在项目根目录执行 `factory pr open <ID>`，上传该工单的独立分支并创建或复用一个完全匹配的 PR，随后进入 `pr-open`。上传的只有原始候选（返修后的单一最终提交）及其已有历史，不推送临时集成提交。
 2. 多个待交付候选可以基于同一个基线，未合入的候选互不叠加。若远端基线已经前进，先在本地执行 `git pull --ff-only`，再重试 `factory pr open <ID>` 会让工单回到 `merge-queued`，随后用 `factory run` 按最新基线重新集成，完成后再次执行 `factory pr open <ID>`。
 3. 打开 PR 后基线仍可能继续变化。建议在 GitHub 启用规则集，要求通过 PR 和最新基线上的 CI 检查。工单绑定原候选 SHA，请勿点击 GitHub 的 “Update branch”、追加提交或变基。需要重新集成时，在候选 SHA 仍匹配时关闭旧 PR，执行 `factory pr sync <ID>` 将其标为 `rejected`，再从新基线创建新工单。若候选 SHA 已变，核验会中止，依赖继续阻塞，须由维护者核对远端历史。
-4. GitHub 上的评审与合并独立完成，不等同于本地的 `factory approve`。工厂不会自动合并 GitHub PR。
+4. GitHub 上的评审与合并独立完成，不等同于本地的 `factory approve`。仅符合下方自动合并规则的 PR 可由工厂合并。
 5. PR 合并后在本地执行 `git pull --ff-only`，再执行 `factory pr sync <ID>`。命令核对 PR 头 SHA，并要求 GitHub 返回的合并结果 SHA 已在本地基线中，两者无需相等，同时核对目标分支与合并状态；全部满足才把工单标为 `merged`，依赖它的工单才会继续。PR 已关闭但未合并时转为 `rejected`；尚未合并时不会释放依赖。
 
 GitHub 仓库的 `origin` 是唯一发布目标；本地 `approve`/`reject` 只决定候选能否进入 `merge-queued`，不触发推送或 PR。本工厂仓库发版时，只允许给已合入 `main` 的 PR 合并结果打对应版本标签，`release` 会验证这种关联。
 
+#### 低风险 PR 自动合并
+
+本项目在 `delivery` 中启用 `"autoMerge": true`，其他项目默认关闭。仅适用于 `pull-request`。本地配置不能单独打开自动合并，也不能在自动合并开启时弱化检查、保护路径、文档语言或合并策略。
+
+操作员执行 `factory pr open <ID>` 后，引擎尝试合并无需人工确认的工单。`factory run` 在空闲时再次检查，`factory run --watch` 空闲时对同一工单最多每分钟检查一次。曾要求人工确认的候选即使已在本地获批，仍需在 GitHub 上人工合并。外部创建的 PR 不受工单调度器管理。
+
+自动合并要求同仓库、同候选提交、基线未移动、非草稿且可合并。GitHub 生效的规则集必须强制 PR 和最新基线检查，无绕过者、无额外审批要求，每个必需检查都须由指定应用成功完成。检查未结束、证据缺失或无法确认时保留 `pr-open`。远端成功后仍须同步本地基线并执行 `factory pr sync <ID>`。
+
 ### 文档语言
 
-`factory init` 为新项目设置英文单语。旧项目省略 `docs` 时也只用英文。工厂仓库自身显式选择中文。对话语言、运行器和列表顺序不决定主语言。
+`factory init` 为新项目设置英文单语。旧项目省略 `docs` 时也只用英文。工厂仓库以中文为主文，英语为附属语言。对话语言、运行器和列表顺序不决定主语言。
 
 在 `.factory/config.json` 中设置顶层 `docs` 对象。下表给出该对象的完整取值。在 `.factory/local.json` 覆盖时也要给出整个对象。
 
@@ -221,7 +245,7 @@ GitHub 仓库的 `origin` 是唯一发布目标；本地 `approve`/`reject` 只�
 | 中文主文 | `{"languages":["en","zh"],"primary":"zh"}` | 中文 `guide.md`，英文 `guide.en.md` |
 | 增加法语 | `{"languages":["en","zh","fr"],"primary":"zh"}` | 中文 `guide.md`，英文 `guide.en.md`，法文 `guide.fr.md` |
 
-`languages` 必须是非空列表。标签转为小写后不能重复，`primary` 必须在列表中。主文不带语言后缀。每个译本都从主文翻译，使用同目录的 `X.<语言>.md`。切换主语言前先安排主文与译本的迁移和入链修复。修改配置不会翻译、重命名或删除已有文件。
+`languages` 必须是非空列表。标签转为小写后不能重复，`primary` 必须在列表中。主文不带语言后缀。每个译本都从主文翻译，使用同目录的 `X.<language>.md`。切换主语言前先安排主文与译本的迁移和入链修复。修改配置不会翻译、重命名或删除已有文件。
 
 #### 检查配对
 
@@ -250,7 +274,7 @@ Codex 和 DSH 对 `spec`、`review`、`approve` 使用只读权限，对 `build`
 
 ## 产品与架构知识库示例
 
-`factory context "查询词"` 只读取本机文件并打印有来源的摘要和缺口，不调用模型。`factory run` 会按工单标题与正文检索。每个 `root` 均可能扫描入口以外的相关 Markdown，请把根目录限制在获准使用的资料范围内。
+`factory context "query"` 只读取本机文件并打印有来源的摘要和缺口，不调用模型。`factory run` 会按工单标题与正文检索。每个 `root` 均可能扫描入口以外的相关 Markdown，请把根目录限制在获准使用的资料范围内。
 
 以下为可选的通用产品和架构知识库示例，适用于任意项目。L0 为跨系统总览，L1 为子系统边界，L2 为实现细节，未建成的层级可保持 `required: false` 或不登记。
 
@@ -304,9 +328,9 @@ factory web --port 4317
 
 ## 自动化交付工单
 
-`factory add <id> <标题> <正文> --kind skill|mcp|readme` 登记按工件验收的工单类型；省略 `--kind` 即 `software`。类型只影响交付要求和静态证据检查，阶段、权限、检查流程与合并门禁不变。可用示例、证据要求和复核要点见 [复盘与演进](evolution.md#生产力分支与文档交付)。
+`factory add <id> <title> <body> --kind skill|mcp|readme` 登记按工件验收的工单类型；省略 `--kind` 即 `software`。类型只影响交付要求和静态证据检查，阶段、权限、检查流程与合并门禁不变。可用示例、证据要求和复核要点见 [复盘与演进](evolution.md#生产力分支与文档交付)。
 
-按需读取岗位手册。安装目录为 `.factory/tools/<平台>/skills/<名称>/SKILL.md`，缺失时回退到 CLI 随包的技能。完整清单见 [共享技能定义](../src/shared-skills.mjs)。
+按需读取岗位手册。安装目录为 `.factory/tools/<platform>/skills/<name>/SKILL.md`，缺失时回退到 CLI 随包的技能。完整清单见 [共享技能定义](../src/shared-skills.mjs)。
 
 ## 复盘与扩展
 

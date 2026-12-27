@@ -10,9 +10,14 @@ import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { orcaTeam, botMap, orcaGroupName } from '../src/contract.mjs'
 import { docPolicy } from '../src/doc-policy.mjs'
+import { tryAutoMerge } from '../src/auto-merge.mjs'
 import { deliveryPolicy } from '../src/engine.mjs'
 import { mergePolicy } from '../src/merge-policy.mjs'
 import { TARGETS } from '../src/adapters/targets.mjs'
+import { captureSystemOneKey } from '../src/system-one.mjs'
+
+// Keep the advisory credential out of all subprocesses, including Git hooks.
+captureSystemOneKey()
 
 const source = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
 const root = process.cwd()
@@ -54,6 +59,7 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
   factory web [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
+  factory advise <id>                                   获取待审候选需额外专家复核的 System One 概率，仅提供建议，不改变工单状态
   factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
   factory reject <id> --head <完整提交> --reason <理由>     本机终端拒绝待审候选，保留记录
   factory pr open <id>                                  将 pr-ready 候选推送到 origin 的独立分支并新建或复用 GitHub PR
@@ -129,6 +135,11 @@ function loadConfig({ required = true } = {}) {
   result.docs = docPolicy(result)
   result.merge = mergePolicy(result)
   result.delivery = deliveryPolicy(result)
+  if (result.delivery.autoMerge && (!deliveryPolicy(config).autoMerge ||
+      JSON.stringify(mergePolicy(config)) !== JSON.stringify(result.merge) ||
+      JSON.stringify(docPolicy(config)) !== JSON.stringify(result.docs) ||
+      ['protectedPaths','check','checkEnv','checkTimeoutMs'].some(k=>JSON.stringify(config[k])!==JSON.stringify(result[k]))))
+    throw Error('本地配置不能启用自动合并或改写自动合并门禁')
   if (deliveryPolicy(config).mode === 'pull-request') {
     if (result.delivery.mode !== 'pull-request') throw Error('本地配置不能取消项目的 PR 交付要求')
     if (result.baseBranch !== config.baseBranch) throw Error('本地配置不能更改项目的 PR 目标分支 baseBranch')
@@ -266,6 +277,18 @@ async function humanDecision(action, args) {
 }
 
 const commands = {
+  async advise(args) {
+    const { positionals: [id] } = parse(args, {}, { min: 1, max: 1 })
+    if (!TICKET_RE.test(id)) fail('工单 id 不合法')
+    const { advise } = await load('engine.mjs')
+    const result = await advise(root, loadConfig(), id)
+    print(result)
+    if (result.status === 'unavailable') {
+      console.error('System One 建议不可用，请核对 SYSTEM_ONE_API_KEY、模型及网络。工单仍需人工确认。')
+      process.exitCode = 1
+    }
+  },
+
   approve: args => humanDecision('approve', args),
   reject: args => humanDecision('reject', args),
 
@@ -511,8 +534,12 @@ const commands = {
     if (config.delivery.mode !== 'pull-request') throw Error('请先配置 delivery.mode 为 pull-request')
     const { deliver } = await load('engine.mjs')
     const { githubPR } = await load('pull-request.mjs')
-    const updated = deliver(root, config, id, action, githubPR)
-    print({ id, state: updated.state, head: updated.head, pr: updated.pr })
+    let updated = deliver(root, config, id, action, githubPR)
+    if (action === 'open' && updated.state === 'pr-open' && config.delivery.autoMerge && !updated.merge.decision) {
+      try { updated = deliver(root, loadConfig(), id, 'auto-merge', tryAutoMerge) }
+      catch { console.error('PR 已打开，自动合并预检未通过，请核对候选和当前基线') }
+    }
+    print({ id, state: updated.state, head: updated.head, pr: updated.pr, autoMerge: updated.autoMerge })
   },
 
   async retry(args) {
@@ -549,7 +576,7 @@ const commands = {
       console.error('\n收到中断信号，正在停止（再按一次 Ctrl+C 强制退出）…')
       ctrl.abort()
     }
-    const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig })
+    const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig, autoMerge: tryAutoMerge })
     print(tickets)
     if (ctrl.signal.aborted) return
     for (const {id,state} of tickets) {

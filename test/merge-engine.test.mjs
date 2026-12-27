@@ -364,3 +364,94 @@ test('PR restart cannot infer a merge from a stale fast-forward checkpoint',asyn
   writeFileSync(join(root,'.factory/state/queue/one.json'),JSON.stringify({...row,state:'running',target:git(root,'rev-parse','HEAD')}))
   assert.deepEqual((await run(root,pr,refuse)).map(i=>i.state),['failed','queued'])
 })
+
+const automatic = {...pr,delivery:{mode:'pull-request',autoMerge:true}}
+async function openCandidate(root,policy = automatic) {
+  enqueue(root,ticket('one'))
+  enqueue(root,ticket('child','one'))
+  const [item] = await run(root,policy,worker)
+  assert.equal(item.state,'pr-ready',item.error)
+  return deliver(root,policy,'one','open',()=>receipt)
+}
+
+test('PR auto-merge requires project opt-in before admission and strict boolean options',async t=>{
+  for (const delivery of [
+    {mode:'local',autoMerge:true},{mode:'pull-request',autoMerge:'yes'},
+    {mode:'pull-request',autoMerge:1},{mode:'pull-request',autoMerge:null}
+  ]) assert.throws(()=>deliveryPolicy({delivery}),/delivery/)
+  const root = repo(t)
+  await openCandidate(root,pr)
+  let calls = 0
+  const autoMerge = ()=>{calls++;return {status:'merged'}}
+  assert.equal(deliver(root,pr,'one','auto-merge',autoMerge).autoMerge,undefined)
+  assert.throws(()=>deliver(root,automatic,'one','auto-merge',autoMerge),/policy/)
+  await run(root,pr,refuse,{autoMerge})
+  assert.equal(calls,0)
+})
+
+test('auto-merge can retry a pending check, but GitHub success alone never releases dependents',async t=>{
+  const root = repo(t)
+  const opened = await openCandidate(root)
+  for (const invalid of [null,{status:'ok'},{status:'merged',merged:true}])
+    assert.throws(()=>deliver(root,automatic,'one','auto-merge',()=>invalid),/Invalid auto-merge/)
+  const waiting = deliver(root,automatic,'one','auto-merge',()=>({status:'waiting'}))
+  assert.equal(waiting.autoMerge,'waiting')
+  const calls = []
+  const autoMerge = ({action,cwd,item,baseBranch})=>{
+    calls.push([action,cwd,item.head,item.pr,baseBranch])
+    item.state='merged'
+    return {status:'merged'}
+  }
+  await run(root,automatic,refuse,{autoMerge,readConfig:()=>pr})
+  assert.equal(calls.length,0)
+  const [attempted,child] = await run(root,automatic,refuse,{autoMerge})
+  assert.equal(attempted.state,'pr-open')
+  assert.equal(attempted.autoMerge,'merged')
+  assert.equal(child.state,'queued')
+  assert.equal(git(root,'rev-parse','HEAD'),opened.prBase)
+  await run(root,automatic,refuse,{autoMerge})
+  deliver(root,automatic,'one','auto-merge',autoMerge)
+  assert.deepEqual(calls,[['auto-merge',root,opened.head,receipt,'main']])
+  const sync = ()=>deliver(root,automatic,'one','sync',()=>({mergeCommit:opened.prTested}))
+  assert.throws(sync,/local base/)
+  git(root,'merge','--ff-only',opened.prTested)
+  assert.equal(sync().state,'merged')
+  assert.equal((await run(root,automatic,worker))[1].state,'pr-ready')
+})
+
+test('human path approval authorizes PR creation only, never automatic remote merging',async t=>{
+  const root = repo(t)
+  const policy = {...automatic,merge:{mode:'risk-based',humanPaths:['one']}}
+  enqueue(root,ticket('one'))
+  enqueue(root,ticket('child','one'))
+  const [waiting] = await run(root,policy,worker)
+  assert.equal(waiting.state,'needs-human')
+  assert.deepEqual(waiting.merge.reasons,['human-path'])
+  decide(root,'one','approve',owner(waiting,{config:policy}))
+  assert.equal((await run(root,policy,refuse))[0].state,'pr-ready')
+  deliver(root,policy,'one','open',()=>receipt)
+  let calls = 0
+  const autoMerge = ()=>{calls++;return {status:'merged'}}
+  deliver(root,policy,'one','auto-merge',autoMerge)
+  await run(root,policy,refuse,{autoMerge})
+  assert.equal(deliver(root,policy,'one','sync',()=>({closed:true})).state,'rejected')
+  assert.throws(()=>deliver(root,policy,'one','auto-merge',autoMerge),/state/)
+  assert.deepEqual((await run(root,policy,refuse,{autoMerge})).map(i=>i.state),['rejected','queued'])
+  assert.equal(calls,0)
+})
+
+test('auto-merge skips stale bases and rejects tampered evidence without calling the driver',async t=>{
+  const root = repo(t)
+  await openCandidate(root)
+  let calls = 0
+  const autoMerge = ()=>{calls++;return {status:'merged'}}
+  const attempt = ()=>deliver(root,automatic,'one','auto-merge',autoMerge)
+  git(root,'commit','--allow-empty','-m','updated')
+  assert.equal(attempt().autoMerge,undefined)
+  writeFileSync(join(root,'.factory/state/runs/one/1/0-integration-check.json'),'{}')
+  assert.throws(attempt,/Integration evidence/)
+  writeFileSync(join(root,'.factory/state/runs/one/1/policy.json'),'{}')
+  assert.throws(attempt,/Policy evidence/)
+  assert.deepEqual((await run(root,automatic,refuse,{autoMerge})).map(i=>i.state),['pr-open','queued'])
+  assert.equal(calls,0)
+})

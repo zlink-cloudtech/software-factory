@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { checkDocs } from '../src/doc-check.mjs'
+import { docPolicy } from '../src/doc-policy.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const NOTES = '.agents/notes'
@@ -14,7 +16,8 @@ const DECISION_STATES = ['proposed', 'implemented', 'rejected', 'archived']
 const ACTIVE_STATES = ['proposed', 'implemented', 'rejected']
 const CATEGORIES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing']
 const NOTE_NAME = /^(\d{4})-(\d{2})-(\d{2})-(.+)\.md$/
-const STATUS_LINE = /^状态：\s*(proposed|implemented|rejected)(?:\s*[（(].+[）)])?\s*$/
+const ENTRY_FILES = ['README.md', 'README.en.md', 'AGENTS.md', 'AGENTS.en.md']
+const STATUS_VALUE = /^\s*(proposed|implemented|rejected)(?:\s*[（(].+[）)])?\s*$/
 
 const toPosix = path => path.split('\\').join('/')
 
@@ -30,7 +33,7 @@ function walk(dir, visit) {
 /** 受治理文档：README.md、AGENTS.md、docs/ 下 Markdown、.agents/notes/ 的 README/AGENTS 与活动决策笔记。 */
 function governedFiles(root) {
   const files = []
-  for (const name of ['README.md', 'AGENTS.md']) {
+  for (const name of ENTRY_FILES) {
     if (existsSync(join(root, name))) files.push(name)
   }
   const addMd = path => {
@@ -38,7 +41,7 @@ function governedFiles(root) {
     if (rel.endsWith('.md')) files.push(rel)
   }
   walk(join(root, 'docs'), addMd)
-  for (const name of ['README.md', 'AGENTS.md']) {
+  for (const name of ENTRY_FILES) {
     const path = join(root, NOTES, name)
     if (existsSync(path)) addMd(path)
   }
@@ -182,7 +185,8 @@ function checkDecisionNotes(root, now = new Date()) {
       }
       const [, category, name] = parts
       if (!CATEGORIES.includes(category)) problems.push(`${rel}: 分类 ${category} 不在六种分类内`)
-      const named = name.match(NOTE_NAME)
+      const english = name.endsWith('.en.md')
+      const named = name.replace(/\.en\.md$/, '.md').match(NOTE_NAME)
       if (!named) {
         problems.push(`${rel}: 文件名应为 yyyy-mm-dd-主题.md`)
       } else {
@@ -196,12 +200,15 @@ function checkDecisionNotes(root, now = new Date()) {
         }
       }
       const lines = readFileSync(path, 'utf8').split('\n')
-      if (!/^# 笔记：.+/.test(lines[0] || '')) problems.push(`${rel}: 首行应为 “# 笔记：<标题>”`)
-      const statusLine = lines.find(line => line.startsWith('状态：'))
+      const title = english ? '# Note: ' : '# 笔记：'
+      const prefix = english ? 'Status:' : '状态：'
+      if (!lines[0].startsWith(title) || !lines[0].slice(title.length).trim())
+        problems.push(`${rel}: 首行应为 “${title}<标题>”`)
+      const statusLine = lines.find(line => line.startsWith(prefix))
       if (!statusLine) {
         problems.push(`${rel}: 缺少状态行`)
       } else {
-        const match = statusLine.match(STATUS_LINE)
+        const match = statusLine.slice(prefix.length).match(STATUS_VALUE)
         if (!match) problems.push(`${rel}: 状态行格式不正确：${statusLine}`)
         else if (match[1] !== state) problems.push(`${rel}: 状态行 ${match[1]} 与所在目录 ${state} 不一致`)
       }
@@ -210,6 +217,13 @@ function checkDecisionNotes(root, now = new Date()) {
   visit(base)
   return problems
 }
+
+test('本项目以中文为主文，英文译本齐全且结构一致', () => {
+  const policy = docPolicy(JSON.parse(readFileSync(join(ROOT, '.factory/config.json'), 'utf8')))
+  assert.equal(policy.primary, 'zh')
+  assert.ok(policy.languages.includes('en'))
+  assert.deepEqual(checkDocs(ROOT, policy).issues, [])
+})
 
 test('受治理文档的相对 Markdown 链接目标存在', () => {
   assert.deepEqual(checkLinks(ROOT), [])
@@ -246,6 +260,8 @@ test('决策笔记校验报告分类、日期、命名与状态行问题', t => 
   }
   write(`${NOTES}/README.md`, '# 过程笔记\n\n[缺失](missing.md)\n')
   write(`${NOTES}/implemented/testing/2026-01-02-ok.md`, '# 笔记：ok\n\n状态：implemented\n')
+  write(`${NOTES}/implemented/testing/2026-01-02-ok.en.md`, '# Note: OK\n\nStatus: implemented\n')
+  write(`${NOTES}/proposed/testing/2026-01-02-bad.en.md`, '# 笔记：bad\n\nStatus: implemented\n')
   write(`${NOTES}/implemented/testing/2026-02-30-bad-date.md`, '# 笔记：bad\n\n状态：implemented\n')
   write(`${NOTES}/implemented/unknown/2026-01-02-bad-category.md`, '# 笔记：bad\n\n状态：implemented\n')
   write(`${NOTES}/proposed/testing/no-date.md`, '# 笔记：bad\n\n状态：implemented\n')
@@ -256,8 +272,19 @@ test('决策笔记校验报告分类、日期、命名与状态行问题', t => 
   assert.ok(problems.some(p => p.includes('bad-category.md') && p.includes('分类 unknown')))
   assert.ok(problems.some(p => p.includes('no-date.md') && p.includes('yyyy-mm-dd')))
   assert.ok(problems.some(p => p.includes('no-date.md') && p.includes('状态行 implemented 与所在目录 proposed 不一致')))
-  assert.ok(!problems.some(p => p.includes('ok.md')))
+  assert.ok(problems.some(p => p.includes('bad.en.md') && p.includes('首行')))
+  assert.ok(problems.some(p => p.includes('bad.en.md') && p.includes('状态行 implemented 与所在目录 proposed 不一致')))
+  assert.ok(!problems.some(p => p.includes('ok.md') || p.includes('ok.en.md')))
   assert.ok(!problems.some(p => p.includes('frozen.md')))
   assert.ok(!problems.some(p => p.includes('evidence.md')))
   assert.deepEqual(checkLinks(base), ['.agents/notes/README.md:3: 链接目标不存在 missing.md'])
+})
+
+test('英文根入口与笔记入口均参与链接检查', t => {
+  const root = mkdtempSync(join(tmpdir(), 'factory-english-links-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, NOTES), {recursive:true})
+  const pages = ['README.en.md', 'AGENTS.en.md', NOTES + '/README.en.md', NOTES + '/AGENTS.en.md']
+  for (const page of pages) writeFileSync(join(root, page), '[Missing](missing.md)\n')
+  assert.deepEqual(checkLinks(root), pages.sort().map(page => page + ':1: 链接目标不存在 missing.md'))
 })
