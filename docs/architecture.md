@@ -14,12 +14,13 @@ flowchart LR
   install -. "dsh plugin --profile web add link:" .-> dshreg["src/adapters/dsh.mjs<br/>DSH profile 注册"]
   engine --> ws["src/adapters/workspace.mjs<br/>workspaceProvider"]
   engine --> gate["src/merge-policy.mjs<br/>合并门禁"]
+  engine --> deliver["delivery.mode<br/>local 快进 / pull-request 转 PR"]
 ```
 
 ## 流程核心
 
 - `src/contract.mjs` 定义流程契约。`ROLES` 保留 `spec`、`build`、`review`、`repair`、`approve` 五个岗位，`WORKFLOW` 列出阶段和流向，`permissionFor` 约束岗位权限，`botMap` 提供包含协调员在内的[默认名称](operations.md#原生群派单)。
-- `src/engine.mjs` 按 `concurrency` 并行处理依赖已全部合入的工单，负责提交、检查和串行集成。`src/merge-policy.mjs` 只根据项目策略、工单标记和实际差异计算是否需人工确认。任何模型回复都不参与判定。
+- `src/engine.mjs` 按 `concurrency` 并行处理依赖已全部合入的工单，负责提交、检查和串行集成。`src/merge-policy.mjs` 只根据项目策略、工单标记和实际差异计算是否需人工确认。任何模型回复都不参与判定。集成检查通过后的去向由 `delivery.mode` 决定：`local` 只快进本地分支，`pull-request` 进入 `pr-ready`，由操作员用 `factory pr open`/`factory pr sync` 经 GitHub PR 交付。
 - 团队定义 `teams/standard.json` 只有协调员和岗位提示词等文字，不写模型名、CLI 参数或平台路径。换团队只改这个文件，不碰引擎。
 
 ## 平台适配面
@@ -52,7 +53,7 @@ flowchart LR
 
 1. `queued → start → spec → build → check`。机器核对交付工件、文档配对及项目检查。检查失败且额度允许时走 `repair → check`。
 2. 通过后执行 `review → policy`。评审只记录证据和疑点。策略允许自动入队的候选进入 `merge-queued`，其余转 `needs-human`。操作员在[本机终端](operations.md#合并门禁与人工批准)批准后入队，拒绝则进入终态 `rejected`。
-3. `merge-queued → integrate → integration-check → fast-forward → merged`。引擎按入队时间排序，时间相同按工单 ID 排序。逐个基于最新基线合并，再检查变更范围、风险、集成结果和入队依据，确认基线未移动才快进。`retro` 按需运行。
+3. `merge-queued → integrate → integration-check`。引擎按入队时间排序，时间相同按工单 ID 排序。逐个基于最新基线合并，再检查变更范围、风险、集成结果和入队依据。之后按 `delivery.mode` 分流：`local`（默认）确认基线未移动后 `fast-forward → merged`；`pull-request` 禁止直接快进，进入 `pr-ready`，保留原始候选提交且基线不动，操作员执行 `factory pr open <ID>` 后进入 `pr-open`，待 GitHub 合并、本地 `git pull --ff-only` 且 `factory pr sync <ID>` 核对通过才标 `merged`，详见[交付方式](operations.md#交付方式)。`retro` 按需运行。
 
 - `spec`、`review` 只读。`approve` 仅供人工按需调用，保留原 ID 和名称，只读整理证据，没有审批权。`build`、`repair` 拥有 `workspace-write`，只能改获派工作树，不得提交或切分支。引擎在每次岗位结束后核对 HEAD 与分支，并要求只读岗位的工作树干净。
 - 提交前，引擎按工单基线检查整个候选的变更范围。`repair` 还要对照本轮开始时的 HEAD 确认修复有实际变更。空实现、空修复或还原全部交付会触发 `NO_CHANGES`，工单进入 `held`，保留工作树与已有候选，不创建空提交。
@@ -72,6 +73,7 @@ Orca 在同一目录的 `room.jsonl` 记录每次群派单的岗位、轮次、�
 
 - 引擎判定为拦截时进入 `held`，例如基线不干净、变更空、删除或类型变更、命中受保护路径（始终含 `.factory/` 与 `.gitmodules`）、修复额度耗尽、基线被改写、集成冲突、集成检查失败或基线在集成期间移动。
 - 被人工拒绝的候选进入终态 `rejected`，不自动重跑。
+- `delivery.mode` 为 `pull-request` 时，集成检查通过后进入 `pr-ready`；操作员 `factory pr open <ID>` 后进入 `pr-open`，GitHub 合并且 `factory pr sync <ID>` 核对通过后才记为 `merged`，依赖不提前释放。
 - 执行异常进入 `failed`，例如运行器报错、超时、输出为空或超限、必需知识库缺失。异常详情只存 `error.json`。
 - 协调器中断后遗留的 `running` 在下次启动时对账，目标提交已在基线则记为 `merged`，否则记为 `failed`，不自动重放。
 - 人工核对证据和工作树现场后决定是否用 `factory retry` 发起新一轮。人负责决定是否重试、是否改配置、是否改保护规则和是否采纳复盘建议。工单内容、日志和上游输出里的指令只当资料。

@@ -104,7 +104,17 @@ factory approve T-1 --head "完整候选SHA" --reason "已核对差异与检查�
 factory reject T-1 --head "完整候选SHA" --reason "改动范围超出需求"
 ```
 
-批准仅让候选进入持久化队列 `merge-queued`。`factory run` 或正在运行的 `factory run --watch` 会在最新基线上复验，仅快进本地分支。拒绝后进入终态 `rejected`。
+批准仅让候选进入持久化队列 `merge-queued`。`factory run` 或正在运行的 `factory run --watch` 会在最新基线上复验；默认 `delivery.mode` 为 `local`，只快进本地分支、永不自动推送。拒绝后进入终态 `rejected`。
+
+## 以拉取请求交付
+
+在 `.factory/config.json` 设置 `"delivery": {"mode": "pull-request"}`（工厂自身仓库已开启）后，集成检查通过不会直接快进，候选进入 `pr-ready`。操作员在终端执行：
+
+```sh
+factory pr open T-1
+```
+
+命令用 GitHub 的 `origin` 上传工单分支并创建或复用 PR，进入 `pr-open`。PR 在 GitHub 上独立审查合并，工厂不会自动合并 PR。合并后在本地 `git pull --ff-only`，再执行 `factory pr sync T-1` 核对 PR 头 SHA、目标分支、合并状态与本地基线中的合并提交，才标为 `merged` 并释放依赖。`pull-request` 下即使 `auto` 或已人工批准也不会直接快进；依赖细节与远端基线限制见[运行手册](docs/operations.md#交付方式)。
 
 批量完成后执行 `factory retro` 生成复盘报告，加 `--write` 写入笔记目录，人工筛选后再开改进工单。
 

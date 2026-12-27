@@ -26,6 +26,8 @@ factory run [--watch]
 factory status
 factory approve <id> --head <完整候选SHA> --reason <理由>
 factory reject <id> --head <完整候选SHA> --reason <理由>
+factory pr open <id>
+factory pr sync <id>
 factory retry <id>
 ```
 
@@ -144,6 +146,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 | `protectedPaths` | `[".github/",".env*"]` | 按项目增加保护路径。引擎始终保护 `.factory/` 和 `.gitmodules`，并拦截删除与类型变更 |
 | `docs` | `{"languages":["en"],"primary":"en"}` | [文档语言](#文档语言)与译本配对 |
 | `merge` | `{"mode":"risk-based","maxDiffLines":400,"humanPaths":[".github/","package.json","package-lock.json","migrations/"]}` | 合并门禁，见[合并门禁与人工批准](#合并门禁与人工批准) |
+| `delivery` | `{"mode":"local"}` | 集成后的交付方式，见[交付方式](#交付方式) |
 
 检查进程默认只继承已有的 `PATH`、`HOME`、`TMPDIR`、`TMP`、`TEMP`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot`、`USERPROFILE` 和 `PATHEXT`。测试依赖 Java 时可追加 `"checkEnv": ["JAVA_HOME"]`。白名单只约束检查命令，岗位进程仍继承启动环境。
 
@@ -178,7 +181,32 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 3. 在本机交互终端选择上方清单中的 `factory approve` 或 `factory reject`，指定 `--head`（完整 40 或 64 位小写提交 ID）及 `--reason`（非空单行理由，最多 2000 字符）。按提示逐字回输动作、工单 ID 和提交前 12 位，例如 `approve T-1 0123456789ab`。其他输入取消。标准输入和标准错误都须连接 TTY。Web 看板只读，Orca 安装用的 `--approve` 指纹与工单无关。
 4. 批准时引擎核验本次尝试、候选分支、检查与评审记录摘要及配置。通过后进入 `merge-queued`，由 `factory run` 或常驻进程串行集成。拒绝则进入 `rejected`。人工决定在该次尝试的 `human.json` 留档，包含本机用户名、动作、提交、理由和时间，理由中不要填写秘密。
 
-引擎在最新基线的独立工作树合并，再核对风险和保护规则、执行集成检查、复核基线与入队依据。通过后只快进本地分支，不推送远端。
+引擎在最新基线的独立工作树合并，再核对风险和保护规则、执行集成检查、复核基线与入队依据。通过后按 `delivery.mode` 决定去向：`local` 只快进本地分支；`pull-request` 不直接快进本地分支，而是进入 `pr-ready`，见[交付方式](#交付方式)。
+
+### 交付方式
+
+`.factory/config.json` 顶层 `delivery` 对象决定集成检查通过后如何交付。默认 `{"mode":"local"}`：只快进本地基线分支，永不自动推送。工厂自身仓库显式开启 `pull-request`：
+
+```json
+{
+  "team": "standard",
+  "delivery": { "mode": "pull-request" }
+}
+```
+
+`pull-request` 下禁止直接快进，即使 `merge.mode` 为 `auto` 或候选已经人工批准也一样。集成检查通过后进入 `pr-ready`，原始候选提交保持不变，本地基线不动。
+
+`pull-request` 模式以 GitHub 为唯一发布目标，本机不得把该项目覆盖为 `local`，也不得改换基线：
+- 远端 `origin` 必须是唯一的 GitHub 仓库地址，使用 HTTPS 或 SSH，且 fetch 与 push 指向同一仓库；本机 `gh` 须已登录。
+- 工厂不会检测仓库私有内容，也不会自动把分离的私有仓库接到公共上游。操作员先核对发布目标与 `git` 署名，再执行 `factory pr open <ID>`。
+
+1. 可信操作员在项目根目录执行 `factory pr open <ID>`，上传该工单的独立分支并创建或复用一个完全匹配的 PR，随后进入 `pr-open`。上传的只有原始候选（返修后的单一最终提交）及其已有历史，不推送临时集成提交。
+2. 多个待交付候选可以基于同一个基线，未合入的候选互不叠加。若远端基线已经前进，先在本地执行 `git pull --ff-only`，再重试 `factory pr open <ID>` 会让工单回到 `merge-queued`，随后用 `factory run` 按最新基线重新集成，完成后再次执行 `factory pr open <ID>`。
+3. 打开 PR 后基线仍可能继续变化。建议在 GitHub 启用规则集，强制经过 PR、CI 检查以及最新的基线。
+4. GitHub 上的评审与合并独立完成，不等同于本地的 `factory approve`。工厂不会自动合并 GitHub PR。
+5. PR 合并后在本地执行 `git pull --ff-only`，再执行 `factory pr sync <ID>`。命令核对 PR 头 SHA，并要求 GitHub 返回的合并结果 SHA 已在本地基线中，两者无需相等，同时核对目标分支与合并状态；全部满足才把工单标为 `merged`，依赖它的工单才会继续。PR 已关闭但未合并时转为 `rejected`；尚未合并时不会释放依赖。
+
+GitHub 仓库的 `origin` 是唯一发布目标；本地 `approve`/`reject` 只决定候选能否进入 `merge-queued`，不触发推送或 PR。本工厂仓库发版时，只允许给已合入 `main` 的 PR 合并结果打对应版本标签，`release` 会验证这种关联。
 
 ### 文档语言
 
@@ -255,12 +283,14 @@ factory web --port 4317
 
 看板仅监听 `127.0.0.1`，端口设为 `0` 可自动分配。`/` 为页面，`/api/board` 为只读 JSON。看板隐藏正文和原始日志，但会显示标题，勿在工单中放入凭证。两个前台进程可分别用 Ctrl+C 停止。
 
-一次性 `factory run` 处理当前可执行工单后退出。有 `held`、`failed` 或 `needs-human` 时退出码为 1，单有 `rejected` 不导致非零退出。收到 SIGINT 或 SIGTERM 时分别为 130 或 143。`--after` 只能引用已入队的工单，多个 ID 用逗号分隔。依赖未合入的任务保持 `queued`。
+一次性 `factory run` 处理当前可执行工单后退出。有 `held`、`failed` 或 `needs-human` 时退出码为 1，单有 `rejected`、`pr-ready` 或 `pr-open` 不导致非零退出（`pr-ready`/`pr-open` 只提示下一步）。收到 SIGINT 或 SIGTERM 时分别为 130 或 143。`--after` 只能引用已入队的工单，多个 ID 用逗号分隔。依赖未合入的任务保持 `queued`。
 
 | 状态 | 恢复方法 |
 | --- | --- |
 | `needs-human` | 按[人工确认步骤](#合并门禁与人工批准)处理。重启后仍须等待人工决定 |
 | `merge-queued` | 保持 `--watch` 或重启 `factory run`。引擎复核已记录的入队依据，已批准的候选无需重复批准 |
+| `pr-ready` | `delivery.mode` 为 `pull-request` 且集成检查已通过，等待操作员在终端执行 `factory pr open <ID>`。重启不改变状态，基线保持不动。远端基线前进时先 `git pull --ff-only`，再重试 `factory pr open <ID>` 回到 `merge-queued` 用 `factory run` 重新集成 |
+| `pr-open` | PR 已创建或复用，等待 GitHub 审查合并。合并后在本地 `git pull --ff-only` 并执行 `factory pr sync <ID>`；未合并时依赖不释放，PR 被关闭且未合并时转为 `rejected` |
 | `rejected` | 终态，不自动重跑，也不能 `retry`。仍需交付时用新 ID 建单，并检查依赖旧工单的任务 |
 | `held` | 核查保护路径、修复预算、候选证据、基线变化或集成冲突，解决原因后再重试 |
 | `failed` | 检查运行器、超时或必需资料。查看 `.factory/state/runs/<id>/<attempt>/` 的阶段证据 |
