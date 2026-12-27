@@ -16,4 +16,10 @@ Word-for-word comparisons flag natural changes in word order. A model accuracy s
 
 ## Acceptance criteria and risks
 
-Confirm that all four examples pass the [Markdown pairing checks](../../../../src/doc-check.mjs). Compare the review with a previously prepared answer key. Check that the reviewer identifies all three behavioral differences and explains why the control is equivalent. Record missed differences and false positives. Reviewers may memorize the examples, and the sample cannot cover every language pair. This experiment has yet to run.
+Confirm that all four examples pass the [Markdown pairing checks](../../../../src/doc-check.mjs). Compare the review with a previously prepared answer key. Check that the reviewer identifies all three behavioral differences and explains why the control is equivalent. Record missed differences and false positives. Reviewers may memorize the examples, and the sample cannot cover every language pair. Repeat with fresh samples and a different reviewer before deciding whether to adopt this evidence format.
+
+## Pilot results
+
+On 2026-12-27 an independent reviewer compared four offline excerpts from the [operations manual](../../../../docs/operations.en.md). All four pairs passed structural checks. The reviewer identified three seeded changes and explained the consequences of each. Reusing a rejected ticket ID changes recovery, replacing the trusted operator with a bot transfers publishing authority, and permitting a direct fast-forward bypasses the PR. A paraphrase of the missing-translation report was correctly identified as equivalent.
+
+The pilot had zero misses and zero false positives across four pairs. It covered Chinese to English only. It did not test products, permissions or the accuracy of future reviews. A repeat with unseen excerpts remains open.
