@@ -6,6 +6,8 @@
 
 Orca 各岗位使用不同机器人的固定群会话。每次核对当前工单、轮次、岗位与工作树，只在群内回复，不转派、不修改机器人配置或记忆。排程异常先查[原生群与自动化记录](docs/operations.md#orca-run)。
 
+本仓库通过 GitHub PR 交付。所有改动走独立分支，禁止直推 main。工单通过本地门禁后仍须提交 PR，待 GitHub 合并并同步基线后才算完成。发布标签只能指向已合入 main 的 PR 合并结果。
+
 过程笔记存放在 `.agents/notes/`，经验证且可长期复用的知识进入 `docs/`。禁止记录密钥、原始模型对话或外部知识库正文。
 
 文档归属、命令与边界分别见 [产品入口](docs/product/index.md)、[运行手册](docs/operations.md)、[架构说明](docs/architecture.md) 与 [复盘与演进](docs/evolution.md)。改动工厂源码导致行为变化时，在同一工单更新对应文档；文档规范见 [skills/factory-docs/SKILL.md](skills/factory-docs/SKILL.md) 与 [docs/AGENTS.md](docs/AGENTS.md)。

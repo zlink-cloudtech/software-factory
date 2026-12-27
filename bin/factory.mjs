@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { orcaTeam, botMap, orcaGroupName } from '../src/contract.mjs'
 import { docPolicy } from '../src/doc-policy.mjs'
+import { deliveryPolicy } from '../src/engine.mjs'
 import { mergePolicy } from '../src/merge-policy.mjs'
 import { TARGETS } from '../src/adapters/targets.mjs'
 
@@ -55,6 +56,8 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory web [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
   factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
   factory reject <id> --head <完整提交> --reason <理由>     本机终端拒绝待审候选，保留记录
+  factory pr open <id>                                  将 pr-ready 候选推送到 origin 的独立分支并新建或复用 GitHub PR
+  factory pr sync <id>                                  核对 pr-open 结果，合并后需先同步本地基线
   factory retry <id>                                    重试 failed/held 工单
   factory bots                                          只读离线检查本机 Orca 机器人的身份与技能是否与安装记录一致
   factory run [--watch]                                 执行工单队列；存在 held/failed/needs-human 时退出码非零
@@ -125,6 +128,11 @@ function loadConfig({ required = true } = {}) {
   const result = { ...config, ...local }
   result.docs = docPolicy(result)
   result.merge = mergePolicy(result)
+  result.delivery = deliveryPolicy(result)
+  if (deliveryPolicy(config).mode === 'pull-request') {
+    if (result.delivery.mode !== 'pull-request') throw Error('本地配置不能取消项目的 PR 交付要求')
+    if (result.baseBranch !== config.baseBranch) throw Error('本地配置不能更改项目的 PR 目标分支 baseBranch')
+  }
   const record = installedOrca()
   if (record?.orcaTeam && record.teamName === checkTeam(result.team)) {
     // An installed instance never inherits unrelated legacy role assignments.
@@ -495,6 +503,18 @@ const commands = {
     print(`只读看板 http://127.0.0.1:${server.address().port}/  按 Ctrl+C 关闭`)
   },
 
+  async pr(args) {
+    const { positionals: [action, id] } = parse(args, {}, { min: 2, max: 2 })
+    if (!['open','sync'].includes(action) || !TICKET_RE.test(id)) fail('用法：factory pr open|sync <id>')
+    if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) throw Error('工厂工作进程无权交付 PR')
+    const config = loadConfig()
+    if (config.delivery.mode !== 'pull-request') throw Error('请先配置 delivery.mode 为 pull-request')
+    const { deliver } = await load('engine.mjs')
+    const { githubPR } = await load('pull-request.mjs')
+    const updated = deliver(root, config, id, action, githubPR)
+    print({ id, state: updated.state, head: updated.head, pr: updated.pr })
+  },
+
   async retry(args) {
     const { positionals } = parse(args, {}, { min: 1, max: 1 })
     if (!TICKET_RE.test(positionals[0])) fail(`工单 id 不合法：${positionals[0]}`)
@@ -532,6 +552,10 @@ const commands = {
     const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig })
     print(tickets)
     if (ctrl.signal.aborted) return
+    for (const {id,state} of tickets) {
+      if (state === 'pr-ready') console.error('待交付，请执行 factory pr open ' + id)
+      if (state === 'pr-open') console.error('PR 处理后请同步本地基线并执行 factory pr sync ' + id)
+    }
     for (const state of ['held', 'failed', 'needs-human', 'rejected']) {
       const ids = tickets.filter(item => item.state === state).map(item => item.id)
       if (!ids.length) continue

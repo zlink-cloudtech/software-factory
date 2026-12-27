@@ -7,7 +7,7 @@ test('the workflow distinguishes agent handoffs from engine stages and manual ac
   assert.deepEqual(WORKFLOW.filter(step => step.role !== null).map(step => step.role), ['spec', 'build', 'review', 'repair'])
   assert.deepEqual(WORKFLOW.map(step => step.id), [
     'queued', 'start', 'spec', 'build', 'check', 'review', 'repair', 'policy', 'needs-human', 'rejected', 'merge-queued', 'integrate',
-    'integration-check', 'fast-forward', 'merged', 'held', 'failed', 'retro'
+    'integration-check', 'fast-forward', 'pr-ready', 'pr-open', 'merged', 'held', 'failed', 'retro'
   ])
   for (const step of WORKFLOW) {
     assert.ok(step.output.trim() && step.next.trim())
@@ -21,7 +21,9 @@ test('the workflow distinguishes agent handoffs from engine stages and manual ac
   assert.match(stages.policy.next, /needs-human.*merge-queued/)
   assert.match(stages['needs-human'].next, /人工批准.*merge-queued.*人工拒绝.*rejected/)
   assert.match(stages['merge-queued'].next, /integrate/)
-  assert.match(stages['integration-check'].next, /fast-forward.*held/)
+  assert.match(stages['integration-check'].next, /local.*fast-forward.*pull-request.*pr-ready.*held/)
+  assert.match(stages['pr-ready'].next, /操作员.*factory pr open <ID>.*pr-open.*merge-queued/)
+  assert.match(stages['pr-open'].next, /GitHub 合并.*基线同步.*操作员.*factory pr sync <ID>.*merged.*rejected/)
   assert.match(stages.held.next, /retry/)
   assert.match(stages.retro.next, /人工/)
 })

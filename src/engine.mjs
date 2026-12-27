@@ -102,8 +102,18 @@ export function retry(root, id) {
 class Hold extends Error {}
 const oid = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)
 const digest = text => createHash('sha256').update(text).digest('hex')
+export function deliveryPolicy(config = {}) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('Invalid configuration')
+  if (!Object.hasOwn(config,'delivery')) return {mode:'local'}
+  const d = config.delivery
+  if (!d || typeof d !== 'object' || Array.isArray(d) ||
+      ![Object.prototype,null].includes(Object.getPrototypeOf(d)) ||
+      !Object.hasOwn(d,'mode') || Object.keys(d).length !== 1 ||
+      !['local','pull-request'].includes(d.mode)) throw Error('Invalid delivery.mode')
+  return {mode:d.mode}
+}
 const signature = config => digest(JSON.stringify([
-  config.baseBranch, mergePolicy(config), docPolicy(config), config.protectedPaths ?? [],
+  config.baseBranch, mergePolicy(config), deliveryPolicy(config), docPolicy(config), config.protectedPaths ?? [],
   config.check, config.checkEnv ?? [], config.checkTimeoutMs ?? 300000
 ]))
 
@@ -121,6 +131,7 @@ function transition(root, item, stage, data = {}) {
 
 // Decisions apply to a specific checked candidate and never authorize moving
 // a branch reference instead. The snapshot is private evidence, not a token.
+const prRef = item => 'refs/factory/pr/' + validId(item.id) + '/' + item.attempt + '/'
 function validateSnapshot(root, item) {
   const out = evidenceDir(root,item)
   const bytes = fs.readFileSync(path.join(out,'policy.json'))
@@ -132,7 +143,7 @@ function validateSnapshot(root, item) {
       candidate.id !== id || candidate.attempt !== attempt || candidate.kind !== kind ||
       candidate.head !== head || candidate.base !== base || candidate.branch !== branch ||
       candidate.requested !== !!needsHuman || !branch ||
-      git(root,'rev-parse','--verify','refs/heads/'+branch).trim() !== head ||
+      git(root,'rev-parse','--verify',item.prBase ? prRef(item)+'head' : 'refs/heads/'+branch).trim() !== head ||
       digest(fs.readFileSync(path.join(out,round+'-check.json'))) !== candidate.check ||
       digest(fs.readFileSync(path.join(out,round+'-review.json'))) !== candidate.review)
     throw new Hold('Candidate or evidence changed')
@@ -350,16 +361,87 @@ function workspacePool(root, baseBranch, provider) {
     return {
       cwd, branch,
       retain: () => audit('retained'),
-      async release(expected) {
+      async release(expected,pinned) {
         try { verify(expected) }
         catch (error) { audit('retained',error); return }
-        try { await provider.release(handle) }
+        try { await provider.release(handle,pinned) }
         catch (error) { audit('release-failed',error); return }
         active.delete(gitDir)
         audit('released')
       }
     }
   }
+}
+
+function admission(root,item,policyKey) {
+  const candidate = validateSnapshot(root,item)
+  const decision = item.merge.decision
+  if (candidate.config !== policyKey) throw new Hold('Merge policy or checks changed')
+  if (candidate.needsHuman && (decision?.action !== 'approve' || decision.head !== item.head ||
+      decision.attempt !== item.attempt || !decision.reason || !decision.at || !decision.actor ||
+      JSON.stringify(read(path.join(evidenceDir(root,item),'human.json'))) !== JSON.stringify(decision)))
+    throw new Hold('Human approval required for this candidate')
+  return candidate
+}
+
+function receipt(value,...keys) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value,key))
+}
+function validPR(pr) {
+  return receipt(pr,'number','url') && Number.isSafeInteger(pr.number) && pr.number > 0 && typeof pr.url === 'string' &&
+    /^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(pr.url) && pr.url.endsWith('/'+pr.number)
+}
+
+// Only the explicit operator command can publish. Neither an agent verdict
+// nor successful local tests are evidence that GitHub merged a pull request.
+export function deliver(root,config,id,action,driver) {
+  if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env)
+    throw Error('Factory workers cannot deliver tickets')
+  if (deliveryPolicy(config).mode !== 'pull-request' || !['open','sync'].includes(action) || typeof driver !== 'function')
+    throw Error('Expected open/sync and delivery.mode pull-request')
+  const release = acquire(root,'delivery-'+validId(id))
+  try {
+    const item = read(record(root,id))
+    const opening = action === 'open'
+    if (item.id !== id || item.state !== (opening ? 'pr-ready' : 'pr-open') ||
+        (opening ? item.pr !== undefined : !validPR(item.pr))) throw Error('Unexpected pull request state')
+    const {baseBranch} = config
+    const candidate = admission(root,item,signature(config))
+    if (git(root,'show','-s','--format=%P',item.head).trim() !== item.base)
+      throw new Hold('PR candidate must have only its original base as parent')
+    const evidence = fs.readFileSync(path.join(evidenceDir(root,item),candidate.round+'-integration-check.json'))
+    if (!oid(item.prBase) || !oid(item.prTested) || digest(evidence) !== item.prCheck ||
+        git(root,'rev-parse','--verify',prRef(item)+'integration/'+item.prTested).trim() !== item.prTested ||
+        git(root,'show','-s','--format=%P',item.prTested).trim() !== item.prBase+' '+item.head)
+      throw new Hold('Integration evidence changed')
+    const latest = preflight(root,baseBranch)
+    if (opening && latest !== item.prBase) {
+      git(root,'merge-base','--is-ancestor',item.prBase,latest)
+      item.merge.queuedAt = now()
+      item.state = 'merge-queued'
+      return transition(root,item,item.state,{latest,reason:'Recheck new base before opening PR'})
+    }
+    const result = driver({action,item:structuredClone(item),baseBranch,cwd:root})
+    if (opening) {
+      if (!validPR(result)) throw Error('Invalid pull request receipt')
+      item.pr = {number:result.number,url:result.url}
+      item.state = 'pr-open'
+    } else if (receipt(result,'closed') && result.closed === true) {
+      item.state = 'rejected'
+    } else {
+      const sha = result?.mergeCommit
+      if (!receipt(result,'mergeCommit') || !oid(sha) || sha === item.prBase)
+        throw Error('Invalid pull request merge receipt')
+      try {
+        git(root,'merge-base','--is-ancestor',item.prBase,sha)
+        git(root,'merge-base','--is-ancestor',sha,preflight(root,baseBranch))
+      } catch { throw new Hold('Update the local base branch to include the verified PR merge first') }
+      item.target = sha
+      item.state = 'merged'
+    }
+    return transition(root,item,item.state,{pr:item.pr,target:item.target})
+  } finally { release() }
 }
 
 async function processTicket(root, config, invoke, item, serialize, signal, allocate, leases, readConfig) {
@@ -442,7 +524,10 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       gate(work.cwd,protectedPaths,['--cached',item.base],round
         ? 'NO_CHANGES: repair 将全部候选变更还原至基线，请核对交付范围并保留必要改动。'
         : 'NO_CHANGES: build 未产生可提交的变更，请核对工作树、目标文件及忽略规则。')
-      git(work.cwd,'commit','--no-gpg-sign','-m', 'factory(' + id + '): ' + (round ? 'repair ' + round : 'build'))
+      // A repair may remove a bad or private intermediate change. In PR
+      // mode only the final checked tree belongs in the published history.
+      const amend = round && config.delivery.mode === 'pull-request' ? ['--amend'] : []
+      git(work.cwd,'commit',...amend,'--no-gpg-sign','-m', 'factory(' + id + '): ' + (round ? 'repair ' + round : 'build'))
       item.head = head(work.cwd)
       clean(work.cwd,item.head)
       const changed = gate(work.cwd,protectedPaths,[item.base,item.head])
@@ -478,14 +563,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
 
   function verifyAdmission() {
     verifyConfig()
-    const candidate = validateSnapshot(root,item)
-    const decision = item.merge.decision
-    if (candidate.config !== policyKey) throw new Hold('Merge policy or checks changed')
-    if (candidate.needsHuman && (decision?.action !== 'approve' || decision.head !== item.head ||
-        decision.attempt !== attempt || !decision.reason || !decision.at || !decision.actor ||
-        JSON.stringify(read(path.join(out,'human.json'))) !== JSON.stringify(decision)))
-      throw new Hold('Human approval required for this candidate')
-    return candidate
+    return admission(root,item,policyKey)
   }
 
   async function integrate() {
@@ -521,12 +599,24 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       if (JSON.stringify(current) !== JSON.stringify(item))
         throw new Hold('Decision changed during integration')
       signal?.throwIfAborted()
+      if (config.delivery.mode === 'pull-request') {
+        // Pin both commits before releasing native workspaces. Integration
+        // tests the paired tree; only the original candidate may be pushed.
+        git(root,'update-ref','--no-deref',prRef(item)+'head',item.head,item.prBase ? item.head : '')
+        git(root,'update-ref','--no-deref',prRef(item)+'integration/'+target,target,'')
+        item.prBase = latest
+        item.prTested = target
+        item.prCheck = digest(checks)
+        item.state = 'pr-ready'
+        event(item.state,{latest,target,head:item.head})
+        return
+      }
       item.target = target
       event('fast-forward',{target})
       git(root,'merge','--ff-only','--no-overwrite-ignore',target)
       item.state = 'merged'
       event('merged',{target})
-    } finally { await staging.release(target) }
+    } finally { await staging.release(target,item.state === 'pr-ready' ? prRef(item)+'integration/'+target : undefined) }
   }
 
   try {
@@ -537,7 +627,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       signal?.throwIfAborted()
       await integrate()
     })
-    await work?.release(item.head)
+    await work?.release(item.head,item.state === 'pr-ready' ? prRef(item)+'head' : undefined)
   } catch (err) {
     // If recording success failed after fast-forward, keep the durable checkpoint
     // in 'running'. The next coordinator reconciles it against Git before retry.
@@ -560,7 +650,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
 
 export async function run(root, config, invoke, {watch=false,signal,readConfig,workspaces=workspaceProvider(root,config)}={}) {
   root = fs.realpathSync(root)
-  config = {...config, docs:docPolicy(config), merge:mergePolicy(config)}
+  config = {...config, docs:docPolicy(config), merge:mergePolicy(config), delivery:deliveryPolicy(config)}
   const {baseBranch,concurrency=2,maxRepairs=1,check:argv,pollMs=1000,checkTimeoutMs=300000} = config
   if (fs.realpathSync(git(root,'rev-parse','--show-toplevel').trim()) !== root) throw Error('Expected repository root')
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 64 ||
@@ -608,7 +698,7 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,w
     for (const item of status(root).filter(t => t.state === 'running')) {
       // Crash between updating Git and recording success must not replay a merged ticket.
       let merged = false
-      if (/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(item.target)) {
+      if (config.delivery.mode === 'local' && oid(item.target)) {
         try { git(root,'merge-base','--is-ancestor',item.target,'refs/heads/' + baseBranch); merged = true }
         catch { /* require explicit retry */ }
       }

@@ -3,10 +3,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import path from 'node:path'
+import { TICKET_STATES as STATES } from './contract.mjs'
 
-const STATES = ['queued', 'running', 'needs-human', 'merge-queued', 'rejected', 'merged', 'held', 'failed']
-const LABELS = { queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', rejected: '已拒绝' }
-const STAGES = ['spec', 'build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate']
+const LABELS = { queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', 'pr-ready': '待创建 PR', 'pr-open': '已创建 PR', rejected: '已拒绝' }
+const STAGES = ['spec', 'build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate', 'pr-ready', 'pr-open']
 const STAGE_OF = { ...Object.fromEntries(STAGES.map(s => [s, s])), 'integration-check': 'integrate', 'fast-forward': 'integrate' }
 // [类别, src/engine.mjs 与 src/invoke.mjs 的错误前缀, 改进动作]
 const CATEGORIES = [
@@ -114,7 +114,7 @@ function render(rows, hash) {
     `| 运行 | ${t.runs} 次有日志；缺失 ${t.missing}，损坏行 ${t.damaged}，未知阶段 ${t.unknown} |`,
     `| 检查通过（check.json ok） | ${pct(t.checkOk, checks)} |`, `| 历史评审 PASS（review.json verdict） | ${pct(t.reviewPass, reviews)} |`,
     `| 修复轮检查通过（机器检查） | ${pct(t.fixed, repairs)} |`, `| 集成检查失败 | ${t.intFail} |`, '',
-    '## 2. 阶段统计', '', '按 events.jsonl 统计。approve 只表示历史机器人审批。integrate、integration-check、fast-forward 合计为一次集成。', '',
+    '## 2. 阶段统计', '', '按 events.jsonl 统计。approve 只表示历史机器人审批。integrate、integration-check 和可选的 fast-forward 合计为一次集成。pr-ready 和 pr-open 均未计为已合并。已拒绝包含人工拒绝和 PR 关闭未合并。', '',
     `| ${STAGES.join(' | ')} |`, `| ${STAGES.map(() => '---').join(' | ')} |`, `| ${STAGES.map(sum2).join(' | ')} |`, '', '## 3. 工单明细', '']
   if (!rows.length) L.push('暂无工单。')
   else {

@@ -129,3 +129,24 @@ test('复盘区分人工决策和机器检查，不依赖模型评审裁定', t 
   assert.match(report, /未知阶段 0/)
   assert.ok(!report.includes(SECRET))
 })
+
+test('PR stages are counted separately and only synced PRs are merged', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'retro-pr-'))
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }))
+  const stages = ['pr-ready', 'pr-open', 'merged']
+  const tickets = stages.map((state, i) => {
+    const id = 'P' + i
+    const dir = path.join(root, '.factory/state/runs', id, '1')
+    fs.mkdirSync(dir, { recursive:true })
+    const log = ['integrate', 'integration-check', ...stages.slice(0, i + 1)]
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), log.map(stage => JSON.stringify({stage})).join('\n'))
+    return {id, state, attempt:1, pr:{url:SECRET}}
+  })
+  const report = retro(root, tickets)
+  assert.ok(!report.includes(SECRET))
+  for (const name of ['待创建 PR', '已创建 PR', '已合并']) assert.ok(report.includes('| ' + name + ' | 1 |'))
+  assert.match(report, /未知阶段 0/)
+  assert.ok(report.includes('33.3%（1/3）'))
+  assert.ok(report.includes('| integrate | pr-ready | pr-open |'))
+  assert.ok(report.includes('| 3 | 3 | 2 |'))
+})

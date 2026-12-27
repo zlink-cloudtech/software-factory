@@ -36,6 +36,7 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   }) + '/api/board'
   const first = await (await fetch(url)).json()
   assert.equal(first.stats.total, 0)
+  assert.equal(first.deliveryMode, 'local')
   assert.equal(existsSync(join(root, '.factory')), false)
   assert.deepEqual(first.knowledge, [
     { kind: 'product', entry: 'README.md', required: true, available: true },
@@ -58,7 +59,7 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   const { stats, tickets } = JSON.parse(body)
   assert.deepEqual(stats, {
     total: 2, queued: 1, running: 0, merged: 0, failed: 0, held: 1,
-    'needs-human': 0, 'merge-queued': 0, rejected: 0,
+    'needs-human': 0, 'merge-queued': 0, 'pr-ready': 0, 'pr-open': 0, rejected: 0,
     repairs: 1, reviews: 2, approvalHolds: 1, firstPass: 0
   })
   assert.equal(tickets[0].review, 'PASS')
@@ -261,4 +262,38 @@ test('board shows safe candidate and human decision metadata without granting we
   assert.deepEqual(rejected.merge.decision, {action:'reject',at})
   assert.equal((await fetch(api, {method:'POST',body:'approve'})).status,405)
   assert.equal((await (await fetch(api)).json()).tickets[0].state,'needs-human')
+})
+
+test('PR delivery shows pending states and safe PR numbers without exposing remote URLs or enabling writes', async t => {
+  const root = workspace(t)
+  const url = await start(t, root, { delivery: { mode: 'pull-request' } })
+  const states = ['pr-ready', 'pr-open', 'pr-open', 'merged', 'rejected']
+  for (const [index, state] of states.entries()) {
+    const id = 'PR-' + index
+    const ticket = enqueue(root, { id, title:'PR' })
+    const pr = { number: index === 2 ? 'SECRET' : 42, url:'https://SECRET.example/pr/42' }
+    writeFileSync(join(root,'.factory/state/queue', id + '.json'), JSON.stringify({
+      ...ticket, state, stage: state, attempt: 1, pr
+    }))
+    const dir = join(root, '.factory/state/runs', id, '1')
+    mkdirSync(dir, { recursive:true })
+    writeFileSync(join(dir, 'events.jsonl'), JSON.stringify({stage:state, at:ticket.createdAt, pr}))
+  }
+  const api = url + '/api/board'
+  const raw = await (await fetch(api)).text()
+  assert.doesNotMatch(raw, /SECRET/)
+  const { stats, tickets, deliveryMode } = JSON.parse(raw)
+  assert.equal(deliveryMode, 'pull-request')
+  assert.deepEqual(tickets.map(t => t.stage), states)
+  assert.deepEqual(tickets.map(t => t.events[0].stage), states)
+  assert.deepEqual(tickets.map(t => t.prNumber), [null, 42, null, 42, 42])
+  assert.equal(stats['pr-ready'], 1)
+  assert.equal(stats['pr-open'], 2)
+  assert.equal(stats.firstPass, 1)
+  assert.equal(stats.merged, 1)
+  assert.equal((await fetch(api, { method:'POST', body:'factory pr open PR-0' })).status, 405)
+  const html = await (await fetch(url)).text()
+  assert.match(html, /factory pr open /)
+  assert.match(html, /factory pr sync /)
+  assert.match(html, /GitHub 已合并.*同步本地基线/)
 })

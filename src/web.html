@@ -14,7 +14,7 @@ small,.muted,.status{font-size:13px;color:var(--grey)}.status{gap:8px}.dot,.badg
 h1,h2,h3,p{margin:0}h1{font-size:26px;letter-spacing:-.6px}h2{font-size:16px}h3{font-size:15px}p{color:var(--grey);margin-top:5px}.heading{margin:30px 0 22px;flex-wrap:wrap}.box{display:flex;gap:9px;align-items:center;overflow-wrap:anywhere}.box svg{flex-shrink:0;color:var(--grey)}
 .cards,.grid{display:grid;gap:18px}.cards{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:21px}.grid{grid-template-columns:minmax(0,1fr) 325px;align-items:start}
 .card,.panel{border-radius:14px;border:1px solid var(--border);background:#fff;box-shadow:0 2px 3px #1d2b4804}.card{padding:18px 21px}.card strong{font-size:32px;line-height:1.18;display:block;letter-spacing:-1px;margin:6px 0 9px}.card .row span:first-child{font-weight:550}.icon{display:grid;place-items:center;width:32px;height:32px;border-radius:9px}.icon svg{width:18px;height:18px}
-.queued,.merge-queued{color:#556682;background:#eef2f8}.running{color:#4c46cf;background:#eeedff}.merged{color:#058264;background:#e4f7f0}.held,.needs-human{color:#a45b10;background:#fff3dd}.failed,.rejected{color:#bd344b;background:#ffebef}
+.queued,.merge-queued,.pr-open{color:#556682;background:#eef2f8}.running{color:#4c46cf;background:#eeedff}.merged{color:#058264;background:#e4f7f0}.held,.needs-human,.pr-ready{color:#a45b10;background:#fff3dd}.failed,.rejected{color:#bd344b;background:#ffebef}
 .panel{overflow:hidden}.candidate{display:block;overflow-wrap:anywhere;padding:8px 10px;background:#f3f5fa;margin-top:7px;border-radius:7px;user-select:all}.decision{margin-top:15px;border-top:1px solid var(--border);padding-top:10px}.pad{padding:21px}.toolbar{padding:18px 20px;border-bottom:1px solid var(--border);flex-wrap:wrap}.tools{display:flex;gap:9px}.tools input{width:172px;min-width:0}.tools select{padding:7px 9px}.count{color:var(--grey);margin-left:7px;font-size:13px;font-weight:400}
 .ticket{display:grid;width:100%;grid-template-columns:1fr 92px 92px 16px;gap:9px;align-items:center;padding:15px 20px;text-align:left;border-bottom:1px solid #edf0f5}.ticket:hover,.ticket.active{background:#f7f8ff}.ticket.active{box-shadow:inset 3px 0 var(--indigo)}.ticket strong,.ticket code{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ticket span:first-child{min-width:0}.ticket code{margin-bottom:3px}
 code{font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#596583}.badge{display:inline-flex;align-items:center;gap:6px;justify-self:start;white-space:nowrap;font-size:12px;font-weight:550;padding:4px 10px;border-radius:20px}.badge:before{width:6px;height:6px}
@@ -48,7 +48,7 @@ footer{margin:22px 0 40px;color:var(--grey);font-size:12px}.warning{border:1px s
 <template id="illustration"><svg viewBox="0 0 154 112" fill="none" aria-hidden="true"><ellipse cx="76" cy="91" rx="61" ry="11" fill="#f0f1fb"/><path d="M22 43h10m-5-5v10m89-21h9m-4-4v9" stroke="#afa7f5" stroke-width="2" stroke-linecap="round"/><path d="M36 47h80l15 33H22z" fill="#dad8fb" stroke="#9188da" stroke-width="2"/><rect x="50" y="14" width="58" height="65" rx="6" transform="rotate(8 50 14)" fill="#f3f2ff" stroke="#afa7ec" stroke-width="2"/><rect x="42" y="23" width="62" height="60" rx="6" fill="white" stroke="#a69eec" stroke-width="2"/><path d="M54 36h23m-23 10h37m-37 9h29" stroke="#d0ccfa" stroke-width="4" stroke-linecap="round"/><path d="M22 70h34l9 10h23l9-10h34v14a9 9 0 0 1-9 9H31a9 9 0 0 1-9-9z" fill="#eceaff" stroke="#8c83de" stroke-width="2" stroke-linejoin="round"/></svg></template>
 <script>
 const $=id=>document.getElementById(id), tabs=[...document.querySelectorAll('nav button')]
-const states={queued:'排队中',running:'执行中',merged:'已合入',held:'已拦截',failed:'执行失败','needs-human':'待人工确认','merge-queued':'等待合并',rejected:'已拒绝'}
+const states={queued:'排队中',running:'执行中',merged:'已合入',held:'已拦截',failed:'执行失败','needs-human':'待人工确认','merge-queued':'等待合并','pr-ready':'待创建 PR','pr-open':'已创建 PR',rejected:'已拒绝'}
 const stages={...states,start:'开始',spec:'编写规格',build:'开发',check:'自动检查',review:'独立评审',repair:'缺陷修复',approve:'历史审批',policy:'规则检查',integrate:'集成','integration-check':'集成复测','fast-forward':'更新基线'}
 const modes={auto:'自动',manual:'人工确认','risk-based':'按风险确认'}
 const risk={'explicit-human':'工单指定人工确认','unknown-lines':'二进制或行数未知','manual-mode':'项目要求人工确认','human-path':'匹配人工复核路径','diff-limit':'变更行数超限'}
@@ -96,6 +96,15 @@ function detail(t){
    box.append(node('p','批准后由运行器串行集成并复测。'))
   }
  }
+ if(t.prNumber)box.append(field('GitHub PR','#'+t.prNumber))
+ if(t.state==='rejected'&&t.prNumber)box.append(field('PR 结果','关闭未合并'))
+ if(t.state==='pr-ready'){
+  box.append(node('p','集成复测已通过，本地基线未快进。请操作员核对候选和目标仓库后，在项目根目录推送候选并创建或复用 PR。若本地基线前进，候选将重新排队复测。'),
+   node('code','factory pr open '+t.id,'candidate'))
+ }else if(t.state==='pr-open'){
+  box.append(node('p','请操作员确认 GitHub 已合并，先同步本地基线，再在项目根目录执行以下命令。核验通过后才解除工单依赖。若 PR 已关闭但未合并，请用同一命令同步为已拒绝。'),
+   node('code','factory pr sync '+t.id,'candidate'))
+ }
  const log=node('ol',null,'timeline')
  for(const e of t.events){
   const li=node('li',null,'row'),room=roomName(e)
@@ -123,7 +132,7 @@ function render(){
  $('count').textContent=view===0?rows.length+' / '+s.total:view===1?k.length:'当前尝试'
  const overview=[['全部工单',s.total,'待执行 '+s.queued+' · 待合并 '+s['merge-queued']],['执行中',s.running,'并发上限 '+c+' 单'],['已合入',s.merged,'无需修复 '+s.firstPass+' 单'],['需处理',s.held+s.failed+s['needs-human'],'待审 '+s['needs-human']+' · 拦截 '+s.held+' · 失败 '+s.failed]]
  const library=[['知识来源',k.length,'已配置的入口'],['必需入口',required.length,'缺失 '+missing+' 项'],['可访问',ok,'仅检查入口文件'],['不可访问',k.length-ok,'请核对本机路径']]
- const retro=[['独立评审',s.reviews,'建议仅供参考'],['缺陷修复',s.repairs,'累计执行次数'],['首次通过',s.firstPass,'未经修复便合入'],['人工拒绝',s.rejected,'历史机器人拦截 '+s.approvalHolds+' 单']]
+ const retro=[['独立评审',s.reviews,'建议仅供参考'],['缺陷修复',s.repairs,'累计执行次数'],['首次通过',s.firstPass,'未经修复便合入'],['拒绝或关闭',s.rejected,'历史机器人拦截 '+s.approvalHolds+' 单']]
  $('cards').replaceChildren(...[overview,library,retro][view].map(card))
  const list=$('list'),side=$('side');list.replaceChildren();side.replaceChildren()
  if(view===0){
@@ -132,7 +141,9 @@ function render(){
   const active=rows.find(t=>t.id===selected)
   if(active){side.append(detail(active));return}
   if(s['needs-human'])side.append(panel('待人工确认',node('p','请核对工单详情中的候选提交，审批只能在本机终端完成。'),link('查看待审工单 ›',()=>{$('filter').value='needs-human';$('search').value='';render()})))
-  side.append(panel('执行配置',field('并发占用',s.running+' / '+c),meter(s.running,c),field('单次修复上限',data.maxRepairs+' 轮'),field('默认运行器',data.runner),field('合并策略',modes[data.mergeMode])))
+  if(s['pr-ready']||s['pr-open'])side.append(panel('PR 交付',div('row',...['pr-ready','pr-open'].map(state=>
+   link(states[state]+' · '+s[state]+' 单 ›',()=>{$('filter').value=state;$('search').value='';render()})))))
+  side.append(panel('执行配置',field('交付方式',data.deliveryMode==='pull-request'?'GitHub PR':'本地快进'),field('并发占用',s.running+' / '+c),meter(s.running,c),field('单次修复上限',data.maxRepairs+' 轮'),field('默认运行器',data.runner),field('合并策略',modes[data.mergeMode])))
   side.append(div('panel pad',div('row',node('h2','知识库'),link('查看全部 ›',()=>tabs[1].click())),field('可用入口',ok+' / '+k.length),meter(ok,k.length),small(missing?'缺少必需入口，请先核对配置。':k.length?'已配置 '+required.length+' 个必需入口。':'在项目配置中添加产品与架构资料。')))
  }else if(view===1){
   if(!k.length)list.append(empty('尚未配置知识库','请在项目配置的 knowledge 数组中添加入口。'))

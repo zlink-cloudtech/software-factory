@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync } from 'node:fs'
+import { mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { enqueue, run, status, retry, decide } from '../src/engine.mjs'
+import { workspaceProvider } from '../src/adapters/workspace.mjs'
+import { enqueue, run, status, retry, decide, deliver, deliveryPolicy } from '../src/engine.mjs'
 
 const git = (cwd,...args) => execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe'}).trim()
 const file = (dir,name) => readFileSync(join(dir,name),'utf8')
@@ -217,4 +218,149 @@ test('case or Unicode composition cannot evade protected paths',async t=>{
     return worker(task)
   })
   assert.ok(items.every(x=>x.state==='held' && /Protected path/.test(x.error)),JSON.stringify(items))
+})
+
+const pr = {...config, delivery:{mode:'pull-request'}}
+const receipt = {number:42,url:'https://github.com/example/repo/pull/42'}
+
+test('PR delivery mode is explicit, strictly parsed and part of approval evidence',async t=>{
+  assert.deepEqual(deliveryPolicy(),{mode:'local'})
+  for (const delivery of [{},null,undefined,'pull-request',[],{mode:'local',skip:true},{mode:'pr'}])
+    assert.throws(()=>deliveryPolicy({delivery}),/delivery/)
+  const root = repo(t)
+  enqueue(root,{...ticket('one'),needsHuman:true})
+  const [waiting] = await run(root,pr,worker)
+  assert.throws(()=>decide(root,'one','approve',owner(waiting,{config})),/policy/)
+  decide(root,'one','approve',owner(waiting,{config:pr}))
+  const [ready] = await run(root,pr,refuse)
+  assert.equal(ready.state,'pr-ready',ready.error)
+  rmSync(join(root,'.factory/state/runs/one/1/human.json'))
+  assert.throws(()=>deliver(root,pr,'one','open',refuse),/human.json/)
+})
+
+test('PR integration pins both commits, releases native leases, waits for verified local merge',async t=>{
+  const root=repo(t)
+  const base=git(root,'rev-parse','HEAD')
+  enqueue(root,ticket('one'))
+  enqueue(root,ticket('child','one'))
+  const [ready,blocked]=await run(root,pr,worker)
+  assert.equal(ready.state,'pr-ready',ready.error)
+  assert.equal(blocked.state,'queued')
+  assert.equal(git(root,'rev-parse','HEAD'),base)
+  assert.equal(git(root,'rev-parse','refs/factory/pr/one/1/head'),ready.head)
+  assert.equal(git(root,'rev-parse','refs/factory/pr/one/1/integration/'+ready.prTested),ready.prTested)
+  assert.equal(git(root,'worktree','list','--porcelain').split('worktree ').length,2)
+  git(root,'branch','-D',ready.branch)
+  assert.throws(()=>deliver(root,config,'one','open',refuse),/delivery/)
+  assert.throws(()=>deliver(root,pr,'one','sync',refuse),/state/)
+  for (const key of ['FACTORY_WORKER','FACTORY_ROLE']) {
+    process.env[key]='1'
+    assert.throws(()=>deliver(root,pr,'one','open',refuse),/workers/)
+    delete process.env[key]
+  }
+  for (const r of [{number:43,url:receipt.url},{number:42,url:'https://example.com/pull/42'},null])
+    assert.throws(()=>deliver(root,pr,'one','open',()=>r),/receipt/)
+  const opened=deliver(root,pr,'one','open',({action,item,cwd,baseBranch})=>{
+    assert.equal(action,'open')
+    assert.equal(item.head,ready.head)
+    assert.equal(item.prBase,base)
+    assert.equal(cwd,root)
+    assert.equal(baseBranch,'main')
+    assert.throws(()=>deliver(root,pr,'one','open',refuse),/coordinator/)
+    return receipt
+  })
+  assert.equal(opened.state,'pr-open')
+  assert.deepEqual(opened.pr,receipt)
+  assert.throws(()=>deliver(root,pr,'one','open',refuse),/state/)
+  for (const r of [{},{mergeCommit:base},{mergeCommit:'HEAD'},{mergeCommit:ready.prTested},{closed:true,mergeCommit:base}])
+    assert.throws(()=>deliver(root,pr,'one','sync',()=>r),/receipt|local base/)
+  assert.deepEqual((await run(root,pr,refuse)).map(i=>i.state),['pr-open','queued'])
+  git(root,'merge','--ff-only',ready.prTested)
+  const merged=deliver(root,pr,'one','sync',({item})=>{
+    assert.deepEqual(item.pr,receipt)
+    return {mergeCommit:ready.prTested}
+  })
+  assert.equal(merged.state,'merged')
+  assert.equal(merged.target,ready.prTested)
+  assert.equal((await run(root,pr,worker))[1].state,'pr-ready')
+})
+
+test('PR opening requeues if the base advanced. Closed PRs never release dependents',async t=>{
+  const root=repo(t)
+  enqueue(root,ticket('one'))
+  enqueue(root,ticket('child','one'))
+  const [ready]=await run(root,pr,worker)
+  git(root,'commit','--allow-empty','-m','updated')
+  const latest=git(root,'rev-parse','HEAD')
+  assert.equal(deliver(root,pr,'one','open',refuse).state,'merge-queued')
+  const [again]=await run(root,pr,refuse)
+  assert.equal(again.state,'pr-ready',again.error)
+  assert.equal(again.prBase,latest)
+  assert.equal(again.head,ready.head)
+  assert.notEqual(again.prTested,ready.prTested)
+  deliver(root,pr,'one','open',()=>receipt)
+  assert.equal(deliver(root,pr,'one','sync',()=>({closed:true})).state,'rejected')
+  assert.deepEqual((await run(root,pr,refuse)).map(i=>i.state),['rejected','queued'])
+  assert.equal(git(root,'rev-parse','HEAD'),latest)
+})
+
+test('PR open rejects changed pinned head, policy, and integration evidence',async t=>{
+  const root=repo(t)
+  enqueue(root,ticket('one'))
+  const [ready]=await run(root,pr,worker)
+  const pin='refs/factory/pr/one/1/head'
+  git(root,'update-ref',pin,ready.base)
+  assert.throws(()=>deliver(root,pr,'one','open',refuse),/Candidate/)
+  git(root,'update-ref',pin,ready.head)
+  assert.throws(()=>deliver(root,{...pr,merge:{mode:'manual'}},'one','open',refuse),/policy/)
+  writeFileSync(join(root,'.factory/state/runs/one/1/0-integration-check.json'),'{}')
+  assert.throws(()=>deliver(root,pr,'one','open',refuse),/Integration evidence/)
+  assert.equal(status(root)[0].state,'pr-ready')
+})
+
+test('unmerged work requires a matching PR pin for the same ticket before release',async t=>{
+  const root=repo(t)
+  const provider=workspaceProvider(root)
+  const base=git(root,'rev-parse','HEAD')
+  const first=await provider.acquire({id:'one',purpose:'work',attempt:1,ref:base,out:root})
+  git(first.cwd,'commit','--allow-empty','-m','candidate')
+  const sha=git(first.cwd,'rev-parse','HEAD')
+  const foreign='refs/factory/pr/two/1/head'
+  git(root,'update-ref',foreign,sha)
+  await assert.rejects(provider.release(first,foreign),/Unverified PR/)
+  assert.equal(git(first.cwd,'rev-parse','HEAD'),sha)
+  const out=join(root,'another')
+  mkdirSync(out)
+  const second=await provider.acquire({id:'two',purpose:'work',attempt:1,ref:base,out})
+  git(second.cwd,'commit','--allow-empty','-m','another')
+  await assert.rejects(provider.release(second,foreign),/Unverified PR/)
+  assert.notEqual(git(second.cwd,'rev-parse','HEAD'),sha)
+})
+
+test('PR repair checks progress but never publishes the failed tree as history',async t=>{
+  const root=repo(t)
+  enqueue(root,ticket('one'))
+  const policy={...pr,check:[process.execPath,'-e','process.exit(require("fs").readFileSync("one","utf8")==="fixed"?0:1)']}
+  let failed
+  const [ready]=await run(root,policy,task=>{
+    if (task.role==='repair') {
+      failed=task.head
+      writeFileSync(join(task.cwd,'one'),'fixed')
+    }
+    return worker(task)
+  })
+  assert.equal(ready.state,'pr-ready',ready.error)
+  assert.equal(git(root,'show',failed+':one'),'ok')
+  assert.equal(git(root,'show',ready.head+':one'),'fixed')
+  assert.equal(git(root,'rev-list','--parents','-n','1',ready.head),ready.head+' '+ready.base)
+  assert.throws(()=>git(root,'merge-base','--is-ancestor',failed,ready.head))
+  assert.equal(deliver(root,policy,'one','open',()=>receipt).state,'pr-open')
+})
+
+test('PR restart cannot infer a merge from a stale fast-forward checkpoint',async t=>{
+  const root=repo(t)
+  const row=enqueue(root,ticket('one'))
+  enqueue(root,ticket('child','one'))
+  writeFileSync(join(root,'.factory/state/queue/one.json'),JSON.stringify({...row,state:'running',target:git(root,'rev-parse','HEAD')}))
+  assert.deepEqual((await run(root,pr,refuse)).map(i=>i.state),['failed','queued'])
 })

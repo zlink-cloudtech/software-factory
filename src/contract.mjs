@@ -1,7 +1,11 @@
 // Installed roles stay stable. Only stages with a role in WORKFLOW invoke a worker.
 export const ROLES = Object.freeze(['spec', 'build', 'review', 'repair', 'approve'])
 
-export const WORKER_BOUNDARY = '所有机器人只提供证据或建议，无权裁定门禁。禁止执行 factory approve 或 factory reject，禁止读写审批凭证、修改工单状态或自身规则。'
+export const TICKET_STATES = Object.freeze([
+  'queued', 'running', 'needs-human', 'merge-queued', 'pr-ready', 'pr-open', 'rejected', 'merged', 'held', 'failed'
+])
+
+export const WORKER_BOUNDARY = '所有机器人只提供证据或建议，无权裁定门禁。禁止执行 factory approve 或 factory reject，禁止代替操作员执行 factory pr open、factory pr sync 或自行推送和合并，禁止读写审批凭证、修改工单状态或自身规则。'
 export const EVIDENCE_ROLE = '仅供人工按需调用，整理候选提交、检查记录、评审意见及证据缺口，不参与自动流程，无审批权。'
 
 export function permissionFor(role) {
@@ -20,11 +24,13 @@ export const WORKFLOW = Object.freeze([
   { id: 'repair', role: 'repair', output: '复现机器检查报告的失败，最小化修复并记录回归验证、未解决项。', next: '引擎重新检查变更范围并提交，回到 check。触发保护规则则 held。' },
   { id: 'policy', role: null, output: '引擎根据项目策略、工单人工确认标记和实际 Git 差异记录处理依据。', next: '需要人工确认时进入 needs-human，否则进入 merge-queued。' },
   { id: 'needs-human', role: null, output: '等待人工核实工单、候选提交和检查证据。机器人不能代签。', next: '人工批准进入 merge-queued，人工拒绝进入 rejected。' },
-  { id: 'rejected', role: null, output: '保留人工拒绝记录。', next: '该候选不进入合并队列。' },
+  { id: 'rejected', role: null, output: '记录人工拒绝或 PR 关闭未合并。', next: '工单终止，不解除依赖。' },
   { id: 'merge-queued', role: null, output: '持久化已通过门禁的候选，等待串行合并。', next: '轮到本候选时进入 integrate，仍须通过集成检查。' },
   { id: 'integrate', role: null, output: '基于最新干净基线在临时工作树合并候选，再次检查变更范围。', next: '通过后进入 integration-check，基线历史被改写、合并冲突或触发保护规则则 held。' },
-  { id: 'integration-check', role: null, output: '在临时合并提交上重新执行检查并记录证据，核对基线未变化。', next: '检查通过且基线稳定则 fast-forward，否则 held。' },
+  { id: 'integration-check', role: null, output: '在临时合并提交上重新执行检查并记录证据，核对基线未变化。', next: '检查通过且基线稳定时，默认 local 进入 fast-forward，delivery.mode 为 pull-request 则进入 pr-ready。检查失败或基线移动时 held。' },
   { id: 'fast-forward', role: null, output: '记录目标提交，仅允许快进更新基线分支。', next: '成功后进入 merged。' },
+  { id: 'pr-ready', role: null, output: '候选已通过集成复测，本地基线未快进。', next: '由操作员执行 factory pr open <ID> 推送候选并创建或复用 GitHub PR，成功后进入 pr-open。若本地基线前进，返回 merge-queued 复测。' },
+  { id: 'pr-open', role: null, output: '记录 GitHub PR 编号，工单依赖仍未解除。', next: 'GitHub 合并且本地基线同步后，由操作员执行 factory pr sync <ID>，核验通过才进入 merged。若 PR 关闭未合并，同步后进入 rejected。' },
   { id: 'merged', role: null, output: '记录已合入的提交与工单完成状态。', next: '解除相应依赖，可手动执行 retro。' },
   { id: 'held', role: null, output: '保留拦截原因和已有证据，等待人工处理。', next: '人工核实后可用 retry 发起新一轮 queued，或执行 retro。' },
   { id: 'failed', role: null, output: '记录执行异常或协调器中断。各阶段发生执行错误均可能进入 failed。', next: '人工排障后可用 retry 重新入队，或执行 retro。' },

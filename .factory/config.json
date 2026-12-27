@@ -30,7 +30,8 @@
     "src/doc-policy.mjs",
     "src/doc-check.mjs",
     "src/merge-policy.mjs",
-    "bin/factory.mjs"
+    "bin/factory.mjs",
+    "src/pull-request.mjs"
   ],
   "knowledge": [],
   "docs": {
@@ -48,5 +49,8 @@
       "package-lock.json",
       "migrations/"
     ]
+  },
+  "delivery": {
+    "mode": "pull-request"
   }
 }
