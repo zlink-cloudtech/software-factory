@@ -76,6 +76,8 @@ Depends on: none
 
 3. `factory development run` processes a batch and can open PRs and write labels. `factory start` continuously scans and develops. Run intake separately with `factory planning run --watch`. To enable delivery writes, review branch protection and commit `delivery.autoMerge` as `true`. The daemon then polls delivery. `factory delivery scan` can also advance delivery once.
 
+   Tip: before starting the scheduler, confirm the dedicated clone is on a clean base branch and run `git pull --ff-only` in that clone; if it cannot fast-forward, stop and compare local and remote differences — do not force-reset or discard local changes.
+
 ## Multiple machines and recovery
 
 Run one scheduler per project. Have all workers connect to it. Separate schedulers cannot coordinate competing claims on the same pool. `control.db` tracks leases, heartbeats, fencing and candidates. Back up the durable directory shown by `factory storage status` and stop the old instance before failover. There is no cross-scheduler lock.
