@@ -11,12 +11,19 @@ import {enqueue,status} from '../src/engine.mjs'
 function fixture(t,legacy=false) {
   const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(),'factory-storage-')))
   const root = join(dir,'repo'), home = join(dir,'data')
-  const before = process.env.FACTORY_HOME
-  process.env.FACTORY_HOME = home
+  // Model the operator only in this disposable test process. Worker denial
+  // cases explicitly supply their role to the CLI in the same isolated home.
+  const before = process.env
+  const oldHome = before.HOME
+  // os.homedir() reads the native environment when storage expands ~/ paths.
+  before.HOME = dir
+  process.env = {PATH:before.PATH,HOME:dir,USERPROFILE:dir,FACTORY_HOME:home,
+    GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_ALLOW_PROTOCOL:'file'}
   t.after(()=>{
+    process.env = before
+    if (oldHome === undefined) delete process.env.HOME
+    else process.env.HOME = oldHome
     fs.rmSync(dir,{recursive:true,force:true})
-    if (before === undefined) delete process.env.FACTORY_HOME
-    else process.env.FACTORY_HOME = before
   })
   fs.mkdirSync(join(root,'.factory'),{recursive:true})
   execFileSync('git',['init','-q',root])
