@@ -88,10 +88,12 @@ function detail(t){
   const {mode,head,reasons,queuedAt,decision}=t.merge
   box.append(field('合并策略',modes[mode]))
   if(reasons.length)box.append(field('转人工原因',reasons.map(r=>risk[r]+' ('+r+')').join(' · ')))
-  if(t.systemOne?.status==='ok'){
-   const percent=t.systemOne.probability.toLocaleString('zh-CN',{style:'percent',maximumFractionDigits:2})
-   box.append(field('System One 建议','需追加专家复核的概率 '+percent),small('仅供人工参考，不改变审批或合并状态。'))
-  }else if(t.systemOne?.status==='unavailable')box.append(field('System One 建议','暂不可用，仍可人工核查'))
+  const advice=t.approvalAdvice
+  const adviceTitle=advice?.provider==='systemOne'?'System One 建议':advice?.provider==='decisionsApi'?'Decisions API 建议':'模型建议'
+  if(advice?.status==='ok'){
+   const percent=advice.probability.toLocaleString('zh-CN',{style:'percent',maximumFractionDigits:2})
+   box.append(field(adviceTitle,'需追加专家复核的概率 '+percent),small('仅供人工参考，不改变审批或合并状态。'))
+  }else if(advice?.status==='unavailable')box.append(field(adviceTitle,'暂不可用，仍可人工核查'))
   if(queuedAt)box.append(field('入队时间',new Date(queuedAt).toLocaleString('zh-CN')))
   if(decision)box.append(field('人工决定',(decision.action==='approve'?'批准':'拒绝')+' · '+time(decision.at)))
   if(head)box.append(div('decision',small('候选提交'),node('code',head,'candidate')))

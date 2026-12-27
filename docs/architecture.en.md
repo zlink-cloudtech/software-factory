@@ -20,9 +20,19 @@ flowchart LR
 ## Workflow Core
 
 - `src/contract.mjs` defines the workflow contract. `ROLES` keeps the five roles `spec`, `build`, `review`, `repair`, `approve`; `WORKFLOW` lists stages and transitions; `permissionFor` constrains role permissions; and `botMap` provides [default names](operations.en.md#native-group-dispatch) including the coordinator.
-- `src/system-one.mjs` sends a fixed set of risk indicators for optional advice. The result is separate from approval evidence. `src/auto-merge.mjs` checks GitHub rulesets, check runs and candidate identity for eligible PRs. Only the sync step releases dependencies.
+- `src/auto-merge.mjs` checks GitHub rulesets, check runs and candidate identity for eligible PRs. Only the sync step releases dependencies.
 - `src/engine.mjs` processes tickets whose dependencies are all merged in parallel according to `concurrency`, and handles commits, checks and serial integration. `src/merge-policy.mjs` only computes whether human confirmation is needed from project policy, ticket flags and the actual diff. No model reply takes part in the decision. Where the flow goes after the integration check passes is decided by `delivery.mode`: `local` only fast-forwards the local branch; `pull-request` enters `pr-ready` and is delivered via a GitHub PR by the operator using `factory pr open`/`factory pr sync`.
 - The team definition `teams/standard.json` only contains text such as the coordinator and role prompts, not model names, CLI arguments or platform paths. Changing teams only changes this file, not the engine.
+
+## Approval Advice Providers
+
+`src/approval.mjs` manages advice policy and keeps advice receipts separate from approval evidence. Advice providers operate independently of native platform providers. The factory captures keys, removes them from the environment, and redacts risk data using an allowlist. Each `POST` uses Bearer authentication, rejects redirects, times out after 10 seconds, and limits the response to 64 KiB. `src/system-one.mjs` preserves the legacy interface.
+
+To add a provider for [approval advice](operations.en.md#approval-advice), follow these steps.
+
+1. Create an adapter in `src/adapters/approval/` with a fixed `endpoint` and a dedicated key variable named by `keyEnv`.
+2. Implement `build(model, state)` to construct the request body and `parse(json)` to validate the provider’s response and return `{ model, probability }`. Reuse `noul.mjs` for compatible formats.
+3. Statically register the trusted adapter in `src/adapters/approval/registry.mjs`. Project configuration can select a registered provider but cannot supply a URL or load a script.
 
 ## Platform Adapter Surface
 

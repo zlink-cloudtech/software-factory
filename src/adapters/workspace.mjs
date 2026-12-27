@@ -1,3 +1,4 @@
+import { withoutApprovalKeys } from '../approval.mjs'
 // Delegate isolation and removal exclusively to the selected worktree CLI.
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -8,7 +9,7 @@ function command(cwd, file, args) {
   return new Promise((resolve, reject) => {
     const child = execFile(file, args, {
       cwd, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+      env: { ...withoutApprovalKeys(process.env), GIT_TERMINAL_PROMPT: '0' }
     }, (error, stdout) => {
       if (error) reject(new Error(`${file} ${args.slice(0, 2).join(' ')} failed (${error.code ?? error.signal})`))
       else resolve(stdout)
