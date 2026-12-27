@@ -33,6 +33,13 @@ function worker({ticket:{id},cwd,role}) {
   assert.notEqual(role,'approve')
   return {text:'MERGE',verdict:'MERGE'}
 }
+// Status order follows createdAt then id; when creation times tie, child sorts
+// before one. Assert on the specific tickets, including exact membership.
+function byId(items, ...ids) {
+  assert.deepEqual([...items].map(x => x.id).sort(), [...ids].sort())
+  const map = new Map(items.map(x => [x.id, x]))
+  return ids.map(id => map.get(id))
+}
 
 // Simulate local operator and worker contexts only inside the disposable test process.
 test.beforeEach(t=>{
@@ -81,11 +88,11 @@ test('explicit human review survives retry, rejection never unlocks dependents',
   enqueue(root,{...ticket('one'),needsHuman:true})
   enqueue(root,ticket('child','one'))
   const auto={...config,merge:{mode:'auto'}}
-  const [held] = await run(root,{...auto,protectedPaths:['one']},worker)
+  const [held] = byId(await run(root,{...auto,protectedPaths:['one']},worker),'one','child')
   assert.equal(held.state,'held')
   assert.throws(()=>decide(root,'one','approve',owner(held)))
   retry(root,'one')
-  const [pending] = await run(root,auto,worker)
+  const [pending] = byId(await run(root,auto,worker),'one','child')
   assert.equal(pending.state,'needs-human')
   assert.equal(pending.needsHuman,true)
   const rejected = decide(root,'one','reject',owner(pending,{reason:'out of scope'}))
@@ -93,7 +100,9 @@ test('explicit human review survives retry, rejection never unlocks dependents',
   assert.equal(rejected.merge.decision.reason,'out of scope')
   assert.throws(()=>retry(root,'one'))
   assert.throws(()=>decide(root,'one','approve',owner(pending)))
-  assert.deepEqual((await run(root,auto,refuse)).map(x=>x.state),['rejected','queued'])
+  const [stateOne, stateChild] = byId(await run(root,auto,refuse), 'one', 'child')
+  assert.equal(stateOne.state,'rejected')
+  assert.equal(stateChild.state,'queued')
 })
 
 test('real diff line counts include deletions and unknown binary sizes require review',async t=>{
@@ -117,10 +126,10 @@ test('real diff line counts include deletions and unknown binary sizes require r
 test('approved queue resumes in approval order and retests against the latest branch',async t=>{
   const root=repo(t)
   for (const id of ['a','z']) enqueue(root,ticket(id))
-  const [first,second] = await run(root,manual,worker)
+  const [first,second] = byId(await run(root,manual,worker),'a','z')
   decide(root,'z','approve',owner(second))
   decide(root,'a','approve',owner(first))
-  const [a,z] = await run(root,manual,refuse)
+  const [a,z] = byId(await run(root,manual,refuse),'a','z')
   assert.equal(a.state,'merged',a.error)
   assert.equal(z.state,'merged',z.error)
   assert.equal(git(root,'rev-parse',a.target+'^1'),z.target)
@@ -243,7 +252,7 @@ test('PR integration pins both commits, releases native leases, waits for verifi
   const base=git(root,'rev-parse','HEAD')
   enqueue(root,ticket('one'))
   enqueue(root,ticket('child','one'))
-  const [ready,blocked]=await run(root,pr,worker)
+  const [ready,blocked]=byId(await run(root,pr,worker),'one','child')
   assert.equal(ready.state,'pr-ready',ready.error)
   assert.equal(blocked.state,'queued')
   assert.equal(git(root,'rev-parse','HEAD'),base)
@@ -274,7 +283,9 @@ test('PR integration pins both commits, releases native leases, waits for verifi
   assert.throws(()=>deliver(root,pr,'one','open',refuse),/state/)
   for (const r of [{},{mergeCommit:base},{mergeCommit:'HEAD'},{mergeCommit:ready.prTested},{closed:true,mergeCommit:base}])
     assert.throws(()=>deliver(root,pr,'one','sync',()=>r),/receipt|local base/)
-  assert.deepEqual((await run(root,pr,refuse)).map(i=>i.state),['pr-open','queued'])
+  const [syncOne, syncChild] = byId(await run(root,pr,refuse), 'one', 'child')
+  assert.equal(syncOne.state,'pr-open')
+  assert.equal(syncChild.state,'queued')
   git(root,'merge','--ff-only',ready.prTested)
   const merged=deliver(root,pr,'one','sync',({item})=>{
     assert.deepEqual(item.pr,receipt)
@@ -282,25 +293,28 @@ test('PR integration pins both commits, releases native leases, waits for verifi
   })
   assert.equal(merged.state,'merged')
   assert.equal(merged.target,ready.prTested)
-  assert.equal((await run(root,pr,worker))[1].state,'pr-ready')
+  const [, mergedChild] = byId(await run(root,pr,worker), 'one', 'child')
+  assert.equal(mergedChild.state,'pr-ready')
 })
 
 test('PR opening requeues if the base advanced. Closed PRs never release dependents',async t=>{
   const root=repo(t)
   enqueue(root,ticket('one'))
   enqueue(root,ticket('child','one'))
-  const [ready]=await run(root,pr,worker)
+  const [ready]=byId(await run(root,pr,worker),'one','child')
   git(root,'commit','--allow-empty','-m','updated')
   const latest=git(root,'rev-parse','HEAD')
   assert.equal(deliver(root,pr,'one','open',refuse).state,'merge-queued')
-  const [again]=await run(root,pr,refuse)
+  const [again]=byId(await run(root,pr,refuse),'one','child')
   assert.equal(again.state,'pr-ready',again.error)
   assert.equal(again.prBase,latest)
   assert.equal(again.head,ready.head)
   assert.notEqual(again.prTested,ready.prTested)
   deliver(root,pr,'one','open',()=>receipt)
   assert.equal(deliver(root,pr,'one','sync',()=>({closed:true})).state,'rejected')
-  assert.deepEqual((await run(root,pr,refuse)).map(i=>i.state),['rejected','queued'])
+  const [closedOne, closedChild] = byId(await run(root,pr,refuse), 'one', 'child')
+  assert.equal(closedOne.state,'rejected')
+  assert.equal(closedChild.state,'queued')
   assert.equal(git(root,'rev-parse','HEAD'),latest)
 })
 
@@ -362,14 +376,16 @@ test('PR restart cannot infer a merge from a stale fast-forward checkpoint',asyn
   const row=enqueue(root,ticket('one'))
   enqueue(root,ticket('child','one'))
   writeFileSync(join(root,'.factory/state/queue/one.json'),JSON.stringify({...row,state:'running',target:git(root,'rev-parse','HEAD')}))
-  assert.deepEqual((await run(root,pr,refuse)).map(i=>i.state),['failed','queued'])
+  const [restartOne, restartChild] = byId(await run(root,pr,refuse), 'one', 'child')
+  assert.equal(restartOne.state,'failed')
+  assert.equal(restartChild.state,'queued')
 })
 
 const automatic = {...pr,delivery:{mode:'pull-request',autoMerge:true}}
 async function openCandidate(root,policy = automatic) {
   enqueue(root,ticket('one'))
   enqueue(root,ticket('child','one'))
-  const [item] = await run(root,policy,worker)
+  const [item] = byId(await run(root,policy,worker),'one','child')
   assert.equal(item.state,'pr-ready',item.error)
   return deliver(root,policy,'one','open',()=>receipt)
 }
@@ -404,7 +420,7 @@ test('auto-merge can retry a pending check, but GitHub success alone never relea
   }
   await run(root,automatic,refuse,{autoMerge,readConfig:()=>pr})
   assert.equal(calls.length,0)
-  const [attempted,child] = await run(root,automatic,refuse,{autoMerge})
+  const [attempted,child] = byId(await run(root,automatic,refuse,{autoMerge}), 'one', 'child')
   assert.equal(attempted.state,'pr-open')
   assert.equal(attempted.autoMerge,'merged')
   assert.equal(child.state,'queued')
@@ -416,7 +432,8 @@ test('auto-merge can retry a pending check, but GitHub success alone never relea
   assert.throws(sync,/local base/)
   git(root,'merge','--ff-only',opened.prTested)
   assert.equal(sync().state,'merged')
-  assert.equal((await run(root,automatic,worker))[1].state,'pr-ready')
+  const [, autoChild] = byId(await run(root,automatic,worker), 'one', 'child')
+  assert.equal(autoChild.state,'pr-ready')
 })
 
 test('human path approval authorizes PR creation only, never automatic remote merging',async t=>{
@@ -424,11 +441,12 @@ test('human path approval authorizes PR creation only, never automatic remote me
   const policy = {...automatic,merge:{mode:'risk-based',humanPaths:['one']}}
   enqueue(root,ticket('one'))
   enqueue(root,ticket('child','one'))
-  const [waiting] = await run(root,policy,worker)
+  const [waiting] = byId(await run(root,policy,worker),'one','child')
   assert.equal(waiting.state,'needs-human')
   assert.deepEqual(waiting.merge.reasons,['human-path'])
   decide(root,'one','approve',owner(waiting,{config:policy}))
-  assert.equal((await run(root,policy,refuse))[0].state,'pr-ready')
+  const [ready] = byId(await run(root,policy,refuse),'one','child')
+  assert.equal(ready.state,'pr-ready')
   deliver(root,policy,'one','open',()=>receipt)
   let calls = 0
   const autoMerge = ()=>{calls++;return {status:'merged'}}
@@ -436,7 +454,9 @@ test('human path approval authorizes PR creation only, never automatic remote me
   await run(root,policy,refuse,{autoMerge})
   assert.equal(deliver(root,policy,'one','sync',()=>({closed:true})).state,'rejected')
   assert.throws(()=>deliver(root,policy,'one','auto-merge',autoMerge),/state/)
-  assert.deepEqual((await run(root,policy,refuse,{autoMerge})).map(i=>i.state),['rejected','queued'])
+  const [humanOne, humanChild] = byId(await run(root,policy,refuse,{autoMerge}), 'one', 'child')
+  assert.equal(humanOne.state,'rejected')
+  assert.equal(humanChild.state,'queued')
   assert.equal(calls,0)
 })
 
@@ -452,6 +472,8 @@ test('auto-merge skips stale bases and rejects tampered evidence without calling
   assert.throws(attempt,/Integration evidence/)
   writeFileSync(join(root,'.factory/state/runs/one/1/policy.json'),'{}')
   assert.throws(attempt,/Policy evidence/)
-  assert.deepEqual((await run(root,automatic,refuse,{autoMerge})).map(i=>i.state),['pr-open','queued'])
+  const [staleOne, staleChild] = byId(await run(root,automatic,refuse,{autoMerge}), 'one', 'child')
+  assert.equal(staleOne.state,'pr-open')
+  assert.equal(staleChild.state,'queued')
   assert.equal(calls,0)
 })
