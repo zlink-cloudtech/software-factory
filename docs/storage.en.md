@@ -33,6 +33,6 @@ The first write or migration records the UUID and location in `factory-storage.j
 
 ## Compatibility and recovery boundary
 
-Stop all writers and run `factory storage backup` in the main checkout. Check `factory storage status`, run `factory storage migrate`, then back up again. Migration covers only the main worktree's legacy state. Preserve any independent legacy queues in other worktrees separately. Active locks, links, damaged events and source changes abort migration. Repeating migration does not replay tickets. Cross-project reports include registered projects only.
+Stop all writers and run `factory storage backup` in the main checkout. Check `factory storage status`, run `factory storage migrate`, then back up again. Legacy state in a linked worktree stops automatic registration. Inspect every source and pending ticket, confirm they are trusted, back up, then run `factory storage migrate --include-worktrees`. Conflicting ticket or evidence IDs across sources stop migration so you can reconcile the originals. Active locks, links, damaged events and source changes abort migration. Repeating migration does not replay tickets. Cross-project reports include registered projects only.
 
 The original `.factory/state` remains readable and writable. `factory storage migrate` copies and validates before switching and keeps the original directory for checking. Old and new versions must not run simultaneously. Only local SQLite storage and the commands above are provided. PostgreSQL, cloud storage and automatic recovery are unavailable.

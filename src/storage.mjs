@@ -167,11 +167,37 @@ export function register(base,prepare) {
   } finally { fs.rmSync(dir,{recursive:true,force:true}) }
 }
 
-export function storage(root,{create=false}={}) {
+// Discover legacy queues before publishing a repository-wide identity. Ask Git
+// for paths, never infer them from a branch name or a worker-supplied registry.
+function legacyRoots(base) {
+  const {common,primary,home} = base
+  if (!common || !directory(join(common,'worktrees'))) return [primary]
+  const entries = execFileSync('git',['worktree','list','--porcelain','-z'],
+    {cwd:base.root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).split('\0')
+  const roots = new Set([primary])
+  for (const entry of entries) {
+    if (!entry.startsWith('worktree ')) continue
+    const path = entry.slice(9)
+    if (!stat(path)) continue
+    const root = fs.realpathSync(path)
+    if ([home,join(home,'projects'),join(home,'backups')].some(p=>p === root || p.startsWith(root+sep)))
+      throw Error('Storage must be outside the checkout')
+    if (directory(join(root,'.factory')) && directory(join(root,'.factory','state'))) roots.add(root)
+  }
+  return [...roots]
+}
+
+export function storage(root,{create=false,inspect=false}={}) {
   const base = locate(root)
   const {primary,common,existing,home} = base
   if (existing) return registered(base,existing.id)
+  const roots = legacyRoots(base)
+  if (roots.length > 1 && !inspect) throw Error('Linked worktree has legacy state. Inspect factory storage status before migration.')
   const dir = join(primary,'.factory','state')
+  if (roots.length > 1) {
+    const sources = roots.map(path=>join(path,'.factory','state')).filter(path=>directory(path))
+    return {...base,dir:sources[0],provider:'files',id:null,sources}
+  }
   if (!common || directory(dir)) {
     if (create) {
       directory(dirname(dir),true)

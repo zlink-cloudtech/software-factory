@@ -67,7 +67,7 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
                                                         默认 software。skill 交付 <name>/SKILL.md，readme 交付 README.md
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
-  factory [--state-dir <绝对路径>] storage status|migrate|backup\n  factory storage import-room <目录>                  导入历史派单摘要\n  factory web [--all] [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
+  factory [--state-dir <绝对路径>] storage status|migrate|backup\n  factory storage migrate [--include-worktrees]       核验后合并旧工作树状态\n  factory storage import-room <目录>                  导入历史派单摘要\n  factory web [--all] [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
   factory advise <id>                                   估计待审候选需额外专家复核的概率，仅提供建议，不改变工单状态
                                                         requestedModel 为请求模型，model 为服务返回的模型标识
   factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
@@ -669,11 +669,12 @@ const commands = {
   },
 
   async storage(args) {
-    const {positionals:[action,input]} = parse(args,{},{min:1,max:2})
+    const {values,positionals:[action,input]} = parse(args,{'include-worktrees':{type:'boolean'}},{min:1,max:2})
+    if (values['include-worktrees'] && action !== 'migrate') fail('--include-worktrees 仅用于迁移')
     if (!['status','backup','migrate','import-room'].includes(action) || (action === 'import-room') !== !!input)
       fail('用法 factory storage status|migrate|backup 或 factory storage import-room <目录>')
     const {administer} = await load('storage-admin.mjs')
-    print(administer(root,action,input))
+    print(administer(root,action,input,values['include-worktrees']))
   },
 
   async metrics(args) {

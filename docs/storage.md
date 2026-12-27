@@ -33,6 +33,6 @@ Git 跟踪项目代码和经过审查的文档。工单正文、审批回执、�
 
 ## 兼容与恢复边界
 
-迁移前停止所有写入者，在主仓库运行 `factory storage backup`。核对 `factory storage status` 后运行 `factory storage migrate`，再备份一次。迁移只处理主工作树下的旧状态。若旧工作树独立运行过协调器，请先保留各自的原始目录。迁移遇到活动锁、链接、损坏的事件或源文件变化就会中止。重复迁移不会重放工单。未迁移的旧项目不进入跨项目统计。
+迁移前停止所有写入者，在主仓库运行 `factory storage backup`。核对 `factory storage status` 后运行 `factory storage migrate`，再备份一次。发现关联工作树有旧状态时会停止自动登记。先检查所有来源和待执行工单，逐一确认可信并完成备份，再执行 `factory storage migrate --include-worktrees`。不同来源的工单或证据 ID 冲突时会中止，请先核对原件。迁移遇到活动锁、链接、损坏的事件或源文件变化就会中止。重复迁移不会重放工单。未迁移的旧项目不进入跨项目统计。
 
 原有 `.factory/state` 继续可读写；迁移通过 `factory storage migrate` 显式复制、校验后再切换，并保留旧目录以便核对。旧版与新版不能同时运行，避免双写。当前只提供本地 SQLite 存储与上述命令，不包含 PostgreSQL、云端存储或自动恢复能力。

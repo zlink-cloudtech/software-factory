@@ -142,3 +142,34 @@ test('only an operator can administer storage and missing history cannot be sile
   }
   assert.equal(storage(root).provider,'files')
 })
+
+test('linked-only legacy state blocks first write and explicit migration combines distinct queues atomically',t=>{
+  const {root,dir,source,cli} = fixture(t)
+  const linked = join(dir,'linked checkout')
+  execFileSync('git',['-C',root,'-c','user.name=Test','-c','user.email=test@example.org','commit','--allow-empty','-qm','base'])
+  execFileSync('git',['-C',root,'worktree','add','--detach','-q',linked])
+  const path = join(linked,'.factory/state')
+  function make(base,id) {
+    fs.mkdirSync(join(base,'queue'),{recursive:true})
+    fs.writeFileSync(join(base,'queue',id+'.json'),JSON.stringify({id,title:id,state:'queued',createdAt:new Date().toISOString(),attempt:0}))
+  }
+  make(path,'A')
+  for (const checkout of [root,linked]) {
+    assert.throws(()=>enqueue(checkout,{id:'B',title:'B'}),/Linked worktree/)
+    assert.equal(administer(checkout,'status').sources[0].tickets,1)
+  }
+  assert.equal(cli('storage','migrate').status,1)
+  make(source,'A')
+  assert.equal(administer(root,'backup').backups.length,2)
+  const migrate = ()=>cli('storage','migrate','--include-worktrees')
+  assert.match(migrate().stderr,/Conflicting/)
+  assert.equal(projects(root).length,0)
+  assert.equal(fs.existsSync(join(root,'.git/factory-storage.json')),false)
+  fs.unlinkSync(join(source,'queue/A.json'))
+  make(source,'B')
+  const result = migrate()
+  assert.equal(result.status,0,result.stderr)
+  for (const checkout of [linked,root]) assert.deepEqual(status(checkout).map(t=>t.id).sort(),['A','B'])
+  assert.equal(fs.existsSync(join(path,'queue/A.json')),true)
+  assert.equal(projects(root).length,1)
+})
