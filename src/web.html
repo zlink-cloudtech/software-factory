@@ -52,7 +52,7 @@ footer{margin:22px 0 40px;color:var(--grey);font-size:12px}.warning{border:1px s
 <template id="illustration"><svg viewBox="0 0 154 112" fill="none" aria-hidden="true"><ellipse cx="76" cy="91" rx="61" ry="11" fill="#f0f1fb"/><path d="M22 43h10m-5-5v10m89-21h9m-4-4v9" stroke="#afa7f5" stroke-width="2" stroke-linecap="round"/><path d="M36 47h80l15 33H22z" fill="#dad8fb" stroke="#9188da" stroke-width="2"/><rect x="50" y="14" width="58" height="65" rx="6" transform="rotate(8 50 14)" fill="#f3f2ff" stroke="#afa7ec" stroke-width="2"/><rect x="42" y="23" width="62" height="60" rx="6" fill="white" stroke="#a69eec" stroke-width="2"/><path d="M54 36h23m-23 10h37m-37 9h29" stroke="#d0ccfa" stroke-width="4" stroke-linecap="round"/><path d="M22 70h34l9 10h23l9-10h34v14a9 9 0 0 1-9 9H31a9 9 0 0 1-9-9z" fill="#eceaff" stroke="#8c83de" stroke-width="2" stroke-linejoin="round"/></svg></template>
 <script>
 const $=id=>document.getElementById(id), tabs=[...document.querySelectorAll('nav button')]
-const states={'needs-clarification':'待澄清',queued:'排队中',running:'执行中',merged:'已合入',held:'已拦截',failed:'执行失败','needs-human':'待人工确认','merge-queued':'等待合并','pr-ready':'待创建 PR','pr-open':'已创建 PR',rejected:'已拒绝'}
+const states={planned:'已建需求',candidate:'开发候选','needs-clarification':'待澄清',queued:'排队中',running:'执行中',merged:'已合入',held:'已拦截',failed:'执行失败','needs-human':'待人工确认','merge-queued':'等待合并','pr-ready':'待创建 PR','pr-open':'已创建 PR',rejected:'已拒绝'}
 const stages={...states,start:'开始',spec:'起草规格',clarify:'逐轮澄清','clarification-required':'发现未决事项','spec-drafted':'已起草',clarified:'已澄清',tech:'技术规划','tech-planned':'已拆解技术任务','spec-check':'独立规格检查','spec-fix':'规格修复','spec-revised':'已修订','spec-gate':'规格门禁',issue:'同步 Issue','issue-ready':'Issue 已核对',build:'开发',check:'自动检查',review:'独立评审',repair:'缺陷修复',approve:'历史审批',policy:'规则检查',integrate:'集成','integration-check':'集成复测','fast-forward':'更新基线'}
 const modes={auto:'自动',manual:'人工确认','risk-based':'按风险确认'}
 const risk={'explicit-human':'工单指定人工确认','unknown-lines':'二进制或行数未知','manual-mode':'项目要求人工确认','human-path':'匹配人工复核路径','diff-limit':'变更行数超限'}
@@ -80,7 +80,7 @@ function card([label,n,info,icon],i){
  svg.setAttribute('viewBox','0 0 24 24');path.setAttribute('d',icons[i]??icons[3]);path.setAttribute('style','fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round');svg.append(path);glyph.append(svg)
  return div('card',div('row',node('span',label),glyph),node('strong',n),small(info))
 }
-let data,view=0,selected='',busy=false,signature=''
+let data,view=0,selected='',busy=false,signature='',remote=null
 for(const [key,label] of Object.entries(states))$('filter').add(new Option(label,key))
 function empty(title,hint,command){
  const e=div('empty',$('illustration').content.cloneNode(true),node('h3',title),node('p',hint))
@@ -168,7 +168,9 @@ function renderTrends(list,side,s){
   list.append(div('trend',div('row',node('h3',stages[key]),small(change)),
    div('windows',trendWindow('近 48 小时',a,peak),trendWindow('上 48 小时',b,peak))))
  }
- side.append(panel('统计口径',node('p','阶段指标包含所有尝试。条形比较同一阶段的累计耗时，P95 表示 95% 的样本耗时不超过该值。'),
+  if(remote!=null)side.append(panel('Prometheus 后端',field('近 48 小时阶段样本',remote.toLocaleString('zh-CN')+' 次'),
+   small('统计该 Prometheus 后端收到的全部项目阶段耗时样本，不限于本看板项目。')))
+  side.append(panel('统计口径',node('p','阶段指标包含所有尝试。条形比较同一阶段的累计耗时，P95 表示 95% 的样本耗时不超过该值。'),
   node('p','输入、输出和缓存输入按 Token 计，括号内为已记录用量的样本数 / 总样本数。未记录的用量不计为零。')))
  const status=panel('工单状态',small('顶部卡片和状态仅统计当前尝试。'))
  for(const [key,label] of Object.entries(states))if(s[key])status.append(field(label,s[key]+' 单'),meter(s[key],s.total))
@@ -256,5 +258,16 @@ async function refresh(){
  }finally{project.disabled=false;busy=false;$('refresh').disabled=false}
 }
 $('refresh').onclick=refresh;refresh();setInterval(refresh,5000)
+// Optional Prometheus summary. A 404 means it is not configured; failures only hide the panel.
+async function telemetry(){
+ let next=null
+ try{
+  const res=await fetch('/api/telemetry',{cache:'no-store',signal:AbortSignal.timeout(4500)})
+  if(res.status===404)clearInterval(poll)
+  else if(res.ok){const {samples}=await res.json();if(Number.isSafeInteger(samples)&&samples>=0)next=samples}
+ }catch{}
+ if(next!==remote){remote=next;render()}
+}
+const poll=setInterval(telemetry,60000);telemetry()
 </script>
 </body></html>

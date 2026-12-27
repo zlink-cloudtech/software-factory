@@ -7,7 +7,7 @@ import * as fs from 'node:fs'
 import path from 'node:path'
 import { TICKET_STATES as STATES } from './contract.mjs'
 
-const LABELS = { 'needs-clarification':'待澄清', queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', 'pr-ready': '待创建 PR', 'pr-open': '已创建 PR', rejected: '已拒绝' }
+const LABELS = { planned:'已建需求', candidate:'开发候选', 'needs-clarification':'待澄清', queued: '排队', running: '运行中', merged: '已合并', held: '拦截', failed: '失败', 'needs-human': '待人工确认', 'merge-queued': '等待合并', 'pr-ready': '待创建 PR', 'pr-open': '已创建 PR', rejected: '已拒绝' }
 const PLANNING = ['spec', 'spec-drafted', 'clarify', 'clarification-required', 'needs-clarification', 'queued', 'clarified', 'tech', 'tech-planned', 'spec-check', 'spec-gate', 'spec-fix', 'spec-revised', 'issue', 'issue-ready']
 const DELIVERY = ['build', 'check', 'repair', 'review', 'approve', 'policy', 'needs-human', 'merge-queued', 'rejected', 'integrate', 'pr-ready', 'pr-open']
 const STAGES = [...PLANNING, ...DELIVERY]

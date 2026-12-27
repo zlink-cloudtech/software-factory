@@ -64,7 +64,7 @@ export function status(root) {
 }
 
 // Publish PID and nonce in one syscall. Only reclaim a dead coordinator.
-function acquire(root, name) {
+export function acquire(root, name) {
   const store = storage(root,{create:true})
   return withWriter(store,()=>claim(path.join(store.dir,name+'.lock')))
 }
@@ -94,7 +94,7 @@ export function retry(root, id) {
   const release = acquire(root, 'retry-' + validId(id))
   try {
     const item = ticket(root,id)
-    if (item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
+    if (item.external || item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
     const {title,body,dependsOn,createdAt,attempt,needsHuman} = item
     return save(root, {id,title,body,needsHuman,kind:ticketKind(item.kind),type:requirementType(item.type,item.kind),
       entry:item.entry,planning:item.planning,issue:item.issue,dependsOn,createdAt,attempt,state:'queued'})
@@ -133,7 +133,7 @@ const signature = config => digest(JSON.stringify([
   config.check, config.checkEnv ?? [], config.checkTimeoutMs ?? 300000
 ]))
 // Keep existing PR and human-approval evidence valid across upgrades.
-const runSignature = config => JSON.stringify([signature(config), issuePolicy(config), config.maxSpecRepairs ?? 2])
+const runSignature = config => JSON.stringify([signature(config), issuePolicy(config), config.pipelines, config.maxSpecRepairs ?? 2])
 
 function evidenceDir(root, item) {
   if (!Number.isSafeInteger(item.attempt) || item.attempt < 1) throw new Hold('Invalid attempt')
@@ -162,7 +162,7 @@ function validateSnapshot(root, item) {
       candidate.id !== id || candidate.attempt !== attempt || candidate.kind !== kind ||
       candidate.head !== head || candidate.base !== base || candidate.branch !== branch ||
       candidate.requested !== !!needsHuman || !branch ||
-      git(root,'rev-parse','--verify',item.prBase ? prRef(item)+'head' : 'refs/heads/'+branch).trim() !== head ||
+      git(root,'rev-parse','--verify',item.prBase || item.state==='candidate' ? prRef(item)+'head' : 'refs/heads/'+branch).trim() !== head ||
       digest(fs.readFileSync(path.join(out,round+'-check.json'))) !== candidate.check ||
       digest(fs.readFileSync(path.join(out,round+'-review.json'))) !== candidate.review)
     throw new Hold('Candidate or evidence changed')
@@ -312,7 +312,7 @@ export async function advise(root,config,id) {
   } finally { release() }
 }
 
-function clean(cwd, expected) {
+export function clean(cwd, expected) {
   if (head(cwd) !== expected || git(cwd,'status','--porcelain','--untracked-files=all'))
     throw new Hold('Unexpected edits or HEAD change in workspace')
 }
@@ -336,7 +336,7 @@ function protectedPattern(pattern) {
       part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('')
   return new RegExp('^' + escaped + '(?:/|$)', 'iu')
 }
-function gate(cwd, paths, refs, noChanges = 'No changes') {
+export function gate(cwd, paths, refs, noChanges = 'No changes') {
   const rules = ['.factory','.gitmodules', ...paths].map(protectedPattern)
   const rows = git(cwd,'diff','--raw','--no-abbrev','--no-renames','-z',...refs,'--').split('\0')
   const changed = []
@@ -354,7 +354,7 @@ function gate(cwd, paths, refs, noChanges = 'No changes') {
 
 // Check only committed Markdown. Changed regular files already have blob IDs
 // from gate(); resolve unchanged counterparts in the inspected Git tree.
-function checkDocuments(cwd, revision, policy, changed, kind) {
+export function checkDocuments(cwd, revision, policy, changed, kind) {
   const docs = new Map(changed.filter(({file}) => /\.md$/i.test(file)).map(row => [row.file,row]))
   if (!docs.size) return
   function text(blob) {
@@ -379,7 +379,7 @@ function checkDocuments(cwd, revision, policy, changed, kind) {
 
 // Limit ambient credentials in checks. This is NOT a sandbox: only run
 // checks from trusted repositories, as they retain local filesystem access.
-function checkEnvironment(names) {
+export function checkEnvironment(names) {
   const keys = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE',
     'SystemRoot', 'USERPROFILE', 'PATHEXT', ...names]
   const env = withoutApprovalKeys(process.env)
@@ -387,7 +387,7 @@ function checkEnvironment(names) {
 }
 
 // No shell interpolation. Cap captured output and kill the process group on timeout.
-function check(cwd, argv, timeout, signal, env) {
+export function check(cwd, argv, timeout, signal, env) {
   return new Promise((resolve,reject) => {
     signal?.throwIfAborted()
     const child = spawn(argv[0], argv.slice(1), {cwd, env, detached:process.platform !== 'win32', stdio:['ignore','pipe','pipe']})
@@ -568,6 +568,22 @@ export function deliver(root,config,id,action,driver) {
   } finally { release() }
 }
 
+async function inspectTree(cwd,config,{before,kind,changed,base,signal}) {
+  // Read only regular Git blobs from the checked diff. Never follow a worktree path.
+  const delivery = kind === 'software' ? undefined : inspectDelivery(kind, changed, blob =>
+    Number(git(cwd,'cat-file','-s',blob)) <= 1024 * 1024 ? git(cwd,'cat-file','blob',blob) : '')
+  let docs = checkDocuments(cwd, before, config.docs, changed, kind)
+  if (docs?.ok || (!docs && changed.some(({file}) => /^([.]agents\/notes\/|docs\/)/.test(file)))) {
+    docs = checkGovernance(cwd,config.docs,{base,paired:docs})
+  }
+  const failure = delivery && !delivery.ok ? delivery.requirement
+    : docs && !docs.ok ? '文档配对检查失败，见 docs.issues' : undefined
+  const result = failure
+    ? {ok:false, skipped:true, output:failure}
+    : await check(cwd,config.check,config.checkTimeoutMs ?? 300000,signal,checkEnvironment(config.checkEnv ?? []))
+  return {head:before,argv:config.check,delivery,docs,...result}
+}
+
 async function processTicket(root, config, invoke, item, serialize, signal, allocate, leases, readConfig) {
   const {baseBranch, maxRepairs = 1} = config
   const protectedPaths = config.protectedPaths ?? []
@@ -577,6 +593,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     item.state = 'running'
   }
   const out = evidenceDir(root,item)
+  const traceId = randomUUID().replaceAll('-','')
   const event = (stage, data) => transition(root,item,stage,data)
   const {id,title,body,kind,type,dependsOn,attempt} = item
   const request = (purpose,ref) => allocate({purpose,ref,id,attempt,out})
@@ -601,6 +618,8 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       }
       const row = {at:now(),stage,ok,durationMs:Math.max(0,Math.round(durationMs)),usage}
       const { O_APPEND,O_CREAT,O_WRONLY,O_NOFOLLOW } = fs.constants
+      const planning = !item.external && ['spec','clarify','tech','spec-fix','spec-check','spec-gate','issue'].includes(stage)
+      config.telemetry?.record({...row,traceId,pipeline:planning?'planning':'development',agent:config.runner ?? 'codex'})
       fs.appendFileSync(path.join(out,'metrics.jsonl'),JSON.stringify(row)+'\n',
         {flag:O_APPEND | O_CREAT | O_WRONLY | O_NOFOLLOW,mode:0o600})
     } catch { /* Best effort. Never surface worker data in diagnostics. */ }
@@ -641,19 +660,8 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
   async function verifyTree({cwd,branch},phase,changed,base) {
     event(phase, {round})
     const before = head(cwd)
-    // Read only regular Git blobs from the checked diff. Never follow a worktree path.
-    const delivery = kind === 'software' ? undefined : inspectDelivery(kind, changed, blob =>
-      Number(git(cwd,'cat-file','-s',blob)) <= 1024 * 1024 ? git(cwd,'cat-file','blob',blob) : '')
-    let docs = checkDocuments(cwd, before, config.docs, changed, kind)
-    if (docs?.ok || (!docs && changed.some(({file}) => /^([.]agents\/notes\/|docs\/)/.test(file)))) {
-      docs = checkGovernance(cwd,config.docs,{base,paired:docs})
-    }
-    const failure = delivery && !delivery.ok ? delivery.requirement
-      : docs && !docs.ok ? '文档配对检查失败，见 docs.issues' : undefined
-    const result = failure
-      ? {ok:false, skipped:true, output:failure}
-      : await check(cwd,config.check,config.checkTimeoutMs ?? 300000,signal,checkEnvironment(config.checkEnv ?? []))
-    checks = JSON.stringify({head:before,argv:config.check,delivery,docs,...result})
+    const result = await inspectTree(cwd,config,{before,kind,changed,base,signal})
+    checks = JSON.stringify(result)
     fs.writeFileSync(path.join(out,round + '-' + phase + '.json'), checks)
     signal?.throwIfAborted()
     clean(cwd,before)
@@ -669,52 +677,73 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       return preflight(root,baseBranch)
     })
     signal?.throwIfAborted()
+    if (item.external && item.base !== item.external.base) throw new Hold('Worker checkout differs from scheduled base')
     work = await request('work',item.base)
     item.branch = work.branch
-    // A nonempty reply may still violate the stage protocol. Delay accounting
-    // until the parser accepts it, or attribute a rejection to its own phase.
-    let pending
-    function finish(ok) {
-      if (pending) recordMetric(pending.phase,ok,pending.duration,pending.result)
-      pending = undefined
-    }
-    const checked = await planSpec({
-      item, checkpoint:(stage,data) => {
-        finish(stage !== 'spec-gate' || data.ok !== false || pending?.phase !== 'spec-check')
-        if (stage === 'spec-gate') recordMetric(stage,data.ok,data.durationMs)
-        event(stage,data)
-      }, repairs:config.maxSpecRepairs ?? 2,
-      run:async (phase,current,reason,answers,step) => {
-        const role = planningRole(phase,item.entry)
-        finish(true)
-        const start = performance.now()
-        pending = {phase}
-        try {
-          pending.result = await perform(role,work,{phase,answers,round:step,spec:current,feedback:reason})
-          return pending.result.text
-        } finally { pending.duration = performance.now() - start }
+    if (item.external) {
+      // Scope and acceptance were admitted by the external backlog. Allow the
+      // technical planner to decompose the work without opening another Issue.
+      spec = JSON.stringify({type,goal:title,requirements:body})
+      const tasks = await stage('tech',work,{phase:'tech',answers:[],round:0,spec})
+      let plan
+      try { plan = JSON.parse(tasks.text) } catch { throw new Hold('Invalid technical plan') }
+      if (!Array.isArray(plan?.tasks) || !plan.tasks.length || plan.tasks.some(t=>!t || typeof t.title!=='string' || !t.title.trim()))
+        throw new Hold('Technical plan must cover at least one task')
+      spec = JSON.stringify({type,goal:title,requirements:body,technicalPlan:plan.tasks})
+      event('tech-planned')
+    } else {
+      // A nonempty reply may still violate the stage protocol. Delay accounting
+      // until the parser accepts it, or attribute a rejection to its own phase.
+      let pending
+      function finish(ok) {
+        if (pending) recordMetric(pending.phase,ok,pending.duration,pending.result)
+        pending = undefined
       }
-    }).catch(error => { finish(false); throw error })
-    finish(true)
-    if (!checked) {
-      await work.release(item.base)
-      work = undefined
-      delete item.branch
-      item.state = 'needs-clarification'
-      return event(item.state,{questionId:item.planning.pending.questionId})
+      const checked = await planSpec({
+        item, checkpoint:(stage,data) => {
+          finish(stage !== 'spec-gate' || data.ok !== false || pending?.phase !== 'spec-check')
+          if (stage === 'spec-gate') recordMetric(stage,data.ok,data.durationMs)
+          event(stage,data)
+        }, repairs:config.maxSpecRepairs ?? 2,
+        run:async (phase,current,reason,answers,step) => {
+          const role = planningRole(phase,item.entry)
+          finish(true)
+          const start = performance.now()
+          pending = {phase}
+          try {
+            pending.result = await perform(role,work,{phase,answers,round:step,spec:current,feedback:reason})
+            return pending.result.text
+          } finally { pending.duration = performance.now() - start }
+        }
+      }).catch(error => { finish(false); throw error })
+      finish(true)
+      if (!checked) {
+        await work.release(item.base)
+        work = undefined
+        delete item.branch
+        item.state = 'needs-clarification'
+        return event(item.state,{questionId:item.planning.pending.questionId})
+      }
+      verifyConfig()
+      signal?.throwIfAborted()
+      spec = JSON.stringify(checked.spec)
+      event('issue',{provider:config.issues.provider,digest:checked.digest})
+      try {
+        const register = () => ensureIssue(root,config.issues,{id,title,type,...checked,previous:item.issue,signal,beforeCreate:verifyConfig})
+        item.issue = config.issues.provider === 'none' ? await register() : await measure('issue',register)
+      } catch (error) {
+        throw new Hold('Issue: ' + error.message)
+      }
+      event('issue-ready',{provider:item.issue.provider,number:item.issue.number})
+      verifyConfig()
+      if (config.pipelines) {
+        await work.release(item.base)
+        work = undefined
+        delete item.branch
+        item.state = 'planned'
+        return event('planned',{number:item.issue.number})
+      }
     }
-    verifyConfig()
-    signal?.throwIfAborted()
-    spec = JSON.stringify(checked.spec)
-    event('issue',{provider:config.issues.provider,digest:checked.digest})
-    try {
-      const register = () => ensureIssue(root,config.issues,{id,title,type,...checked,previous:item.issue,signal,beforeCreate:verifyConfig})
-      item.issue = config.issues.provider === 'none' ? await register() : await measure('issue',register)
-    } catch (error) {
-      throw new Hold('Issue: ' + error.message)
-    }
-    event('issue-ready',{provider:item.issue.provider,number:item.issue.number})
-    verifyConfig()
     for (;;) {
       await stage(round ? 'repair':'build', work)
       git(work.cwd,'add','-A')
@@ -757,6 +786,16 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       {flag:'wx',mode:0o600,flush:true})
     item.merge = {mode:result.mode,reasons:result.reasons,lines:result.lines,snapshot:digest(snapshot)}
     validateSnapshot(root,item)
+    if (item.external) {
+      // A checked candidate is not an integration or delivery authorization.
+      // Only the live lease owner can pass it back to the coordinator.
+      const ref = prRef(item)+'head'
+      git(root,'update-ref','--no-deref',ref,item.head,'')
+      await work.release(item.head,ref)
+      work = undefined
+      item.state = 'candidate'
+      return event('candidate',{head:item.head,round})
+    }
     if (result.needsHuman && config.approval?.auto) {
       // A stale watch session must not transmit after the operator opts out.
       try {
@@ -869,8 +908,96 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
   }
 }
 
+function validateLease(config,issue,base) {
+  if (!config.pipelines || issue?.ready!==true || !oid(base) || !Number.isSafeInteger(issue.number) || issue.number<1 ||
+      issue.key!==config.pipelines.provider+':'+config.pipelines.repository.toLowerCase()+'#'+issue.number ||
+      !issue.generation || !/^[0-9a-f]{64}$/.test(issue.revision) ||
+      !config.check?.length || config.delivery?.mode !== 'pull-request') throw Error('Invalid development lease')
+}
+
+// Worker digests are untrusted. Re-run the coordinator's policy and reviewer
+// independently, using a second clean checkout even for ignored build outputs.
+export async function verifyRemoteCandidate(root,config,invoke,{id,issue,head:revision,signal}) {
+  const base = issue?.base
+  validateLease(config,issue,base)
+  validId(id)
+  signal?.throwIfAborted()
+  if (!oid(revision) || typeof invoke !== 'function' || !Array.isArray(config.check) ||
+      config.check.some(arg=>typeof arg!=='string') || typeof issue.body!=='string' ||
+      typeof issue.title!=='string' || preflight(root,config.baseBranch)!==base ||
+      git(root,'show','-s','--format=%P',revision).trim()!==base)
+    throw new Hold('Invalid remote candidate or stale base')
+  const tree = git(root,'rev-parse',revision+'^{tree}').trim()
+  const changed = gate(root,config.protectedPaths??[],[base,revision])
+  const type = requirementType(issue.type)
+  const settings = {...config,docs:docPolicy(config)}
+  const out = dir(stateDir(root),'remote-checks',id,randomUUID())
+  const allocate = workspacePool(root,config.baseBranch,workspaceProvider(root,settings))
+  const save = (name,bytes)=>fs.writeFileSync(path.join(out,name),bytes,{mode:0o600,flag:'wx',flush:true})
+  async function inspect(round,action) {
+    signal?.throwIfAborted()
+    const lease = await allocate({purpose:'inspection-'+round,ref:revision,id,attempt:1,out})
+    const {cwd,branch} = lease
+    try {
+      signal?.throwIfAborted()
+      const value = await action(cwd)
+      signal?.throwIfAborted()
+      clean(cwd,revision)
+      // A skipped or assume-unchanged entry can hide edits from git status.
+      if (git(cwd,'branch','--show-current').trim()!==branch || git(cwd,'write-tree').trim()!==tree ||
+          git(cwd,'ls-files','-v','-z').split('\0').some(row=>row && !row.startsWith('H ')))
+        throw new Hold('Remote inspection changed the candidate')
+      return value
+    } finally { await lease.release(revision) }
+  }
+  const checks = await inspect(0,async cwd=>{
+    const result = await inspectTree(cwd,settings,{before:revision,kind:'software',changed,base,signal})
+    const bytes = JSON.stringify(result)
+    save('check.json',bytes)
+    if (!result.ok) throw new Hold('Coordinator check failed')
+    return bytes
+  })
+  const {title,body} = issue
+  const review = await inspect(1,async cwd=>{
+    const recordDispatch = receipt=>fs.appendFileSync(path.join(out,'room.jsonl'),
+      JSON.stringify({at:now(),...receipt})+'\n',{mode:0o600})
+    const result = await invoke({role:'review',cwd,attempt:1,round:0,recordDispatch,
+      ticket:{id,title,body,kind:'software',type,entry:planningEntry(type),dependsOn:[]},
+      spec:JSON.stringify({type,goal:title,requirements:body}),feedback:'',base,head:revision,
+      diff:git(cwd,'diff','--no-ext-diff','--no-textconv','--stat',base,revision,'--'),checks,signal})
+    if (typeof result?.text!=='string' || !result.text.trim()) throw new Hold('Empty coordinator review')
+    const bytes = JSON.stringify({head:revision,text:result.text})
+    save('review.json',bytes)
+    return bytes
+  })
+  signal?.throwIfAborted()
+  if (preflight(root,config.baseBranch)!==base || git(root,'rev-parse',revision+'^{tree}').trim()!==tree ||
+      fs.readFileSync(path.join(out,'check.json'),'utf8')!==checks ||
+      fs.readFileSync(path.join(out,'review.json'),'utf8')!==review)
+    throw new Hold('Remote candidate or coordinator evidence changed')
+  return {id,base,head:revision,check:digest(checks),review:digest(review)}
+}
+
+// A lease is one attempt. The caller must validate it before invoking this
+// function and fence the result again before any remote write.
+export async function developIssue(root,config,invoke,{issue,id,base,signal}) {
+  validateLease(config,issue,base)
+  const type = requirementType(issue.type)
+  const settings = {...config,docs:docPolicy(config),merge:mergePolicy(config),delivery:deliveryPolicy(config)}
+  const item = save(root,{id:validId(id),title:issue.title,body:issue.body,type,entry:planningEntry(type),
+    kind:'software',needsHuman:false,dependsOn:[],state:'running',attempt:0,createdAt:now(),
+    external:{key:issue.key,generation:issue.generation,revision:issue.revision,base}},true)
+  const allocate = workspacePool(root,config.baseBranch,workspaceProvider(root,settings))
+  await processTicket(root,settings,invoke,item,fn=>fn(),signal,allocate,new Map())
+  if (item.state !== 'candidate') throw Error('Development blocked at '+item.stage)
+  const candidate = validateSnapshot(root,item)
+  return {id,base,head:item.head,check:candidate.check,review:candidate.review}
+}
+
 export async function run(root, config, invoke, {watch=false,signal,readConfig,autoMerge,workspaces=workspaceProvider(root,config)}={}) {
   root = fs.realpathSync(root)
+  if (config.pipelines && (!['gh','glab'].includes(config.pipelines.provider) ||
+      config.pipelines.provider !== issuePolicy(config).provider)) throw Error('Planning requires matching external Issue provider')
   const approval = approvalPolicy(config)
   config = {...config, issues:issuePolicy(config), docs:docPolicy(config), merge:mergePolicy(config), delivery:deliveryPolicy(config)}
   if (approval) config.approval = approval
@@ -920,7 +1047,7 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,a
     return next
   }
   try {
-    for (const item of status(root).filter(t => t.state === 'running')) {
+    for (const item of status(root).filter(t => !t.external && t.state === 'running')) {
       // Crash between updating Git and recording success must not replay a merged ticket.
       let merged = false
       if (config.delivery.mode === 'local' && oid(item.target)) {
@@ -932,10 +1059,10 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,a
       save(root,item)
     }
     while (!signal?.aborted && !fatal) {
-      const items = status(root)
+      const items = status(root).filter(t=>!t.external)
       const done = new Set(items.filter(t=>t.state === 'merged').map(t=>t.id))
       // Durable admission order survives restarts. Human waits occupy no worker slot.
-      const ready = items.filter(t=>t.state === 'merge-queued')
+      const ready = items.filter(t=>!config.pipelines && t.state === 'merge-queued')
         .sort((a,b)=>String(a.merge?.queuedAt).localeCompare(String(b.merge?.queuedAt)) || a.id.localeCompare(b.id))
       for (const item of items) if (item.state === 'rejected' && leases.has(item.id)) {
         leases.get(item.id).retain()
@@ -949,7 +1076,7 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,a
         job.then(() => finished(item.id), err => finished(item.id,err))
       }
       // Do not stall in-flight builds with synchronous GitHub API checks.
-      if (!active.size && config.delivery.autoMerge && typeof autoMerge === 'function') {
+      if (!config.pipelines && !active.size && config.delivery.autoMerge && typeof autoMerge === 'function') {
         for (const item of items) {
           if (signal?.aborted) break
           if (item.state !== 'pr-open' || item.autoMerge === 'merged' || item.merge?.decision ||

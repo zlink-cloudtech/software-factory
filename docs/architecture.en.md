@@ -1,5 +1,7 @@
 # Software Factory Architecture (Extender Guide)
 
+> With `pipelines` enabled, `factory run` stops after Issue publication. Follow [the three pipelines](pipelines.en.md) for manual readiness, development and delivery. The single-queue flow below applies to projects without this setting.
+
 Run `factory storage status` to find the `dir` represented by `<state>` below. See [storage and migration](storage.en.md).
 
 A current-state description for platform extenders. There is a single workflow engine; platforms only decide how native plugins render, who creates worktrees and how roles are invoked. All platform plugins share the core CLI `factory` on PATH.

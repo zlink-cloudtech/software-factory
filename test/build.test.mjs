@@ -127,7 +127,7 @@ test('native packages share workflow data and reference the installed CLI withou
     assert.equal(pkg.bin, undefined);
     const agents = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
     for (const cmd of ['init --runner', 'add <id> <title> <body>', 'status', 'run [--watch]',
-      'web [--port <port>]', 'retry <id>', 'context <query>', 'retro [--write]']) {
+      'planning run [--watch]', 'pipeline status', 'knowledge read <index> <path>', 'web [--port <port>]', 'retry <id>', 'context <query>', 'retro [--write]']) {
       assert.ok(agents.includes(cmd), `${target} AGENTS.md lacks ${cmd}`);
     }
     assert.match(agents, /web \[--port <port>\][^\n]*default 4317, 0 = auto/);

@@ -9,6 +9,11 @@ import { deliveryPrompt } from './productivity.mjs'
 
 function makePrompt(teamName, instruction, config, root, task, permission, context) {
   const { role, ticket, spec, feedback, base, head, checks, diff, review, round } = task
+  if (task.escalation) return [
+    '独立判断变更风险，仅建议是否升级人工审查，不能授权、写文件、运行命令或联网。',
+    '只返回 JSON {"requiresHuman":true} 或 {"requiresHuman":false}。证据不足返回 true。',
+    JSON.stringify(task.escalation)
+  ].join('\n')
   if (task.phase) {
     return [
       'FACTORY_SPEC_PHASE=' + task.phase + ' TYPE=' + ticket.type,

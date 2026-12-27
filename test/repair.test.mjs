@@ -1,0 +1,239 @@
+import './isolated-home.mjs'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {mkdirSync,mkdtempSync,realpathSync,rmSync,writeFileSync,readFileSync,readdirSync} from 'node:fs'
+import {repairCandidate,recoverRepair} from '../src/repair.mjs'
+import {storage} from '../src/storage.mjs'
+
+const operator = {skip:'FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env}
+function git(cwd,...args) {
+  return execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe',env:{PATH:process.env.PATH,
+    GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'}}).trim()
+}
+function fixture(t) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(),'factory-repair-')))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const root = join(dir,'local'),remote = join(dir,'bare')
+  mkdirSync(root)
+  git(root,'init','-b','main')
+  git(root,'config','user.name','Test worker')
+  git(root,'config','user.email','worker@example.invalid')
+  git(root,'config','core.hooksPath','/dev/null')
+  git(root,'commit','--allow-empty','-m','base')
+  const base = git(root,'rev-parse','HEAD')
+  const id = 'issue-7-'+'f'.repeat(20)
+  git(root,'switch','--detach')
+  writeFileSync(join(root,'feature'),'broken')
+  git(root,'add','.')
+  git(root,'commit','-m','factory('+id+'): build')
+  const head = git(root,'rev-parse','HEAD')
+  const sourceBranch = 'factory/'+id+'-'+head.slice(0,12)
+  git(root,'switch','main')
+  git(root,'init','--bare','-b','main',remote)
+  git(root,'remote','add','origin',remote)
+  git(root,'push','origin','main',head+':refs/heads/'+sourceBranch)
+  const config = {baseBranch:'main',delivery:{mode:'pull-request',autoMerge:true},
+    pipelines:{provider:'gh',repository:'org/repo',operators:['tester'],readiness:'manual'},
+    check:[process.execPath,'-e','if (require("node:fs").readFileSync("feature","utf8") !== "fixed") process.exit(1)']}
+  const request = {number:5,head,base,sourceBranch,reason:'ci-failed',repair:'authorized'}
+  const store = storage(root,{create:true})
+  const f = {root,store,config,request,remote,roles:[],pushes:[],grants:[],guards:0,work:[],reviews:[]}
+  const options = {
+    // All reads and writes go to the temporary bare repository. Only the
+    // canonical name reported to the identity check is synthetic.
+    git:(cwd,...args)=>{
+      if (args[0]==='remote' && args[1]==='get-url') return 'https://github.com/org/repo.git'
+      if (args.includes('push')) {
+        f.pushes.push(args)
+        assert.ok(!args.some(a=>a.includes('force') || a.startsWith('+')))
+        if (f.failBeforePush) throw Error('private transport error')
+        const response = git(cwd,...args)
+        if (f.lostReceipt) throw Error('private transport error')
+        return response
+      }
+      return git(cwd,...args)
+    },
+    verify:async(_,config,expected,opts)=>{
+      f.grants.push(expected)
+      assert.equal(opts.includeGrants,true)
+      return {...request,head:expected.head,grant:89,repair:90}
+    },
+    beforeSubmit:async()=>{ f.guards++; return true },
+    invoke:async({role,cwd,head,round,checks})=>{
+      f.roles.push(role)
+      assert.notEqual(cwd,root)
+      assert.equal(git(cwd,'branch','--show-current'),'')
+      assert.equal(git(cwd,'rev-parse','HEAD'),head)
+      if (role==='repair') {
+        f.work.push(cwd)
+        writeFileSync(join(cwd,'feature'),f.red && round===1?'still broken':'fixed')
+      } else {
+        f.reviews.push(cwd)
+        assert.ok(!f.work.includes(cwd))
+        assert.equal(JSON.parse(checks).ok,true)
+        assert.equal(JSON.parse(checks).head,head)
+      }
+      return {text:'private worker evidence'}
+    }
+  }
+  f.options = options
+  f.run = fields=>repairCandidate(root,store,config,{...request,...fields},options)
+  f.tip = ()=>git(remote,'rev-parse','refs/heads/'+sourceBranch)
+  f.log = ()=>readFileSync(join(store.dir,readdirSync(store.dir).find(name=>name.startsWith('repair-')),'attempt.json'),'utf8')
+  return f
+}
+
+test('repairs only the original branch by fast-forward, rechecks authority and persists its cap',operator,async t=>{
+  const f = fixture(t)
+  const first = await f.run()
+  assert.equal(first.status,'repaired')
+  assert.equal(first.previousHead,f.request.head)
+  assert.equal(first.head,f.tip())
+  assert.equal(git(f.remote,'rev-parse',first.head+'^'),f.request.head)
+  assert.equal(git(f.remote,'show',first.head+':feature'),'fixed')
+  assert.equal(git(f.root,'rev-parse','main'),f.request.base)
+  assert.equal(git(f.remote,'rev-parse','main'),f.request.base)
+  assert.equal(git(f.root,'worktree','list','--porcelain').split('worktree ').length,2)
+  assert.deepEqual(f.roles,['repair','review'])
+  assert.equal(f.grants.length,2)
+  assert.equal(f.grants[1].repair,90)
+  assert.equal(f.guards,2)
+  assert.deepEqual(await f.run(),first)
+  assert.equal(f.pushes.length,1)
+  assert.doesNotMatch(f.log(),/private/)
+  const invoke = f.options.invoke
+  f.options.invoke = async input=>{
+    if (input.role==='repair') writeFileSync(join(input.cwd,'more'),'second repair')
+    return invoke(input)
+  }
+  const second = await f.run({head:first.head})
+  assert.equal(second.status,'repaired')
+  assert.equal(git(f.remote,'rev-parse',second.head+'^'),first.head)
+  assert.equal((await f.run({head:second.head})).status,'blocked')
+  assert.equal(f.pushes.length,2)
+})
+
+test('a failing local check can be repaired once without publishing the red tree',operator,async t=>{
+  const f = fixture(t)
+  f.red = true
+  const result = await f.run()
+  assert.equal(result.status,'repaired')
+  assert.deepEqual(f.roles,['repair','repair','review'])
+  assert.equal(git(f.remote,'rev-parse',result.head+'^'),f.request.head)
+  assert.equal(f.pushes.length,1)
+  assert.equal((await f.run({head:result.head})).status,'blocked')
+})
+
+test('manual forks, stale baseline, conflicts and unauthorized targets are blocked before code runs',operator,async t=>{
+  const f = fixture(t)
+  for (const fields of [{sourceBranch:'main'},{sourceBranch:'some-feature'},{reason:'conflict'},
+    {base:'f'.repeat(40)},{repair:'suggested'},{head:'a'.repeat(40)}])
+    assert.equal((await f.run(fields)).status,'blocked')
+  f.options.beforeSubmit = async()=>false
+  assert.equal((await f.run()).status,'blocked')
+  f.options.beforeSubmit = async()=>true
+  f.options.verify = async()=>{ throw Error('secret diagnostic') }
+  assert.equal((await f.run()).status,'blocked')
+  assert.deepEqual(f.roles,[])
+  assert.equal(f.tip(),f.request.head)
+})
+
+test('withdrawn or replaced grants, protected paths and review edits cannot be published or replayed',operator,async t=>{
+  for (const failure of ['grant','issue','protected','review','red']) {
+    const f = fixture(t)
+    const {verify,invoke} = f.options
+    if (failure==='grant') f.options.verify = async(...args)=>{
+      const grant = await verify(...args)
+      if (f.grants.length>1) grant.repair++
+      return grant
+    }
+    if (failure==='issue') f.options.beforeSubmit = async()=>++f.guards===1
+    if (failure==='protected') f.config.protectedPaths = ['private']
+    if (failure==='red') f.config.check = [process.execPath,'-e','process.exit(1)']
+    f.options.invoke = async input=>{
+      const result = await invoke(input)
+      if (failure==='review' && input.role==='review' || failure==='protected') writeFileSync(join(input.cwd,'private'),'private')
+      return result
+    }
+    assert.equal((await f.run()).status,'blocked')
+    const count = f.roles.length
+    assert.ok(count>0)
+    assert.equal((await f.run()).status,'blocked')
+    assert.equal(f.roles.length,count)
+    assert.equal(f.pushes.length,0)
+    assert.equal(f.tip(),f.request.head)
+    assert.doesNotMatch(f.log(),/private/)
+  }
+})
+
+test('ambiguous push is reconciled by remote SHA, never blindly retried',operator,async t=>{
+  for (const delivered of [true,false]) {
+    const f = fixture(t)
+    f.lostReceipt = delivered
+    f.failBeforePush = !delivered
+    assert.equal((await f.run()).status,'uncertain')
+    const again = await f.run()
+    assert.equal(again.status,delivered?'repaired':'uncertain')
+    assert.equal(f.pushes.length,1)
+    assert.equal(f.tip()===f.request.head,!delivered)
+    assert.deepEqual(f.roles,['repair','review'])
+    assert.doesNotMatch(JSON.stringify(again)+f.log(),/private/)
+  }
+})
+
+test('disallows a changed push destination, moved source ref and late policy revocation',operator,async t=>{
+  for (const mode of ['origin','moved','policy']) {
+    const f = fixture(t)
+    const {git:transport,verify} = f.options
+    if (mode==='origin') f.options.git = (cwd,...args)=>args.includes('--push')
+      ? 'https://github.com/elsewhere/repo.git' : transport(cwd,...args)
+    if (mode==='moved') f.options.verify = async(...args)=>{
+      const result = await verify(...args)
+      if (f.grants.length===2) git(f.remote,'update-ref','refs/heads/'+f.request.sourceBranch,f.request.base)
+      return result
+    }
+    if (mode==='policy') f.options.beforeWrite = async()=>false
+    assert.equal((await f.run()).status,'blocked')
+    assert.equal(f.pushes.length,0)
+    assert.equal(git(f.remote,'rev-parse','main'),f.request.base)
+    if (mode==='origin') assert.deepEqual(f.roles,[])
+  }
+})
+
+test('read-only recovery requires exact journal, old scheduler head, local pin and live branch',operator,async t=>{
+  for (const lostReceipt of [true,false]) {
+    const f = fixture(t)
+    const {root,store,request,options,config} = f
+    const recover = patch=>recoverRepair(root,store,config,{...request,...patch},options)
+    const before = readdirSync(store.dir)
+    assert.equal(recover(),undefined)
+    assert.deepEqual(readdirSync(store.dir),before)
+    f.lostReceipt = lostReceipt
+    assert.equal((await f.run()).status,lostReceipt?'uncertain':'repaired')
+    const log = f.log(), current = f.tip()
+    const refs = git(root,'show-ref')
+    const expected = {status:'repaired',previousHead:request.head,head:current}
+    assert.deepEqual(recover(),expected)
+    assert.deepEqual(recover(),expected)
+    for (const changed of [{number:request.number+1},{head:current},{base:'b'.repeat(40)},
+      {sourceBranch:'main'},{sourceBranch:request.sourceBranch+'-different'}])
+      assert.equal(recover(changed),undefined)
+    assert.equal(git(root,'show-ref'),refs)
+    assert.equal(f.log(),log)
+    assert.equal(f.pushes.length,1)
+    assert.deepEqual(f.roles,['repair','review'])
+    const ref = 'refs/heads/'+request.sourceBranch
+    git(f.remote,'update-ref',ref,request.head)
+    assert.equal(recover(),undefined)
+    assert.equal(f.tip(),request.head)
+    git(f.remote,'update-ref',ref,current)
+    const pin = git(root,'for-each-ref','--format=%(refname)','refs/factory/repair/')
+    git(root,'update-ref','-d',pin,current)
+    assert.equal(recover(),undefined)
+    assert.equal(f.log(),log)
+    assert.equal(f.pushes.length,1)
+  }
+})

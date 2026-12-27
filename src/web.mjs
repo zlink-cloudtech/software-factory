@@ -10,6 +10,7 @@ import { storage, projects, readTickets, readEvents } from './storage.mjs'
 import { metricsForProjects } from './metrics.mjs'
 import { roomActivity, summarizeActivity } from './activity.mjs'
 import { ROLES, TICKET_STATES as states } from './contract.mjs'
+import { prometheus } from './prometheus.mjs'
 
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
 const stages = new Set([...states, 'start', 'spec', 'spec-drafted', 'clarify', 'clarification-required', 'clarified', 'tech', 'tech-planned', 'spec-check', 'spec-fix', 'spec-revised', 'spec-gate', 'issue', 'issue-ready', 'build', 'check', 'review', 'repair', 'approve', 'policy',
@@ -247,6 +248,8 @@ function board(root, config, all, selected) {
 export async function serve(root, config, { port = 4317, all = false } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid board port')
   root = realpathSync(root)
+  // Read once at startup. Never accept a Prometheus address or query from a client.
+  const probe = prometheus(process.env.FACTORY_PROMETHEUS_URL)
   const server = createServer((req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Frame-Options', 'DENY')
@@ -270,6 +273,14 @@ export async function serve(root, config, { port = 4317, all = false } = {}) {
     const route = req.url.split('?')[0]
     try {
       if (route === '/' && regular(page)) return send(200, readFileSync(page), 'text/html')
+      if (route === '/api/telemetry') {
+        // A fixed endpoint: any query string is refused, and remote failures
+        // stay isolated from /api/board.
+        if (!probe || req.url !== route) return send(404, 'Not found')
+        return void probe.read().then(result => result.status === 'ok'
+          ? send(200, JSON.stringify({ samples: result.samples }), 'application/json')
+          : send(503, 'Telemetry unavailable'), () => send(503, 'Telemetry unavailable'))
+      }
       if (route === '/api/board') {
         const query = new URLSearchParams(req.url.slice(route.length))
         const selected = query.get('project') || ''

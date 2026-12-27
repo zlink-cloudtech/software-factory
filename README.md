@@ -2,6 +2,8 @@
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
+> 启用 `pipelines` 后，`factory run` 在发布 Issue 后停止。人工就绪、开发与交付请按[三条生产线](docs/pipelines.md)操作。下文的单队列流程适用于未启用此配置的项目。
+
 给软件项目一条可复核的本地交付流程。提交带验收条件的工单后，工厂并发处理无依赖的任务，独立检查和评审每个候选版本，再逐个合入当前项目的基线分支。
 
 工厂借鉴 [AI Software Factory](https://github.com/patchy631/ai-software-factory) 的做法。不同工单在独立工作树中并行开发，机器按项目规则检查并串行集成。模型只能提供变更、证据和建议，回复中的 `PASS`、`FAIL`、`MERGE` 或 `HOLD` 都不决定流转。

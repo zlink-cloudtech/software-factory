@@ -1,5 +1,7 @@
 # 软件工厂架构（扩展者指南）
 
+> 启用 `pipelines` 后，`factory run` 在发布 Issue 后停止。人工就绪、开发与交付请按[三条生产线](pipelines.md)操作。下文的单队列流程适用于未启用此配置的项目。
+
 运行 `factory storage status` 查看 `dir`，下文以 `<state>` 表示该目录。详见[存储与迁移](storage.md)。
 
 给平台扩展者看的现状说明。流程只有一个引擎，平台只决定原生插件如何渲染、工作树由谁创建、岗位如何被调用。各平台插件共用 PATH 中的核心 CLI `factory`。

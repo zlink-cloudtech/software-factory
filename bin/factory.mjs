@@ -23,6 +23,8 @@ captureApprovalKeys()
 
 const source = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
 const root = process.cwd()
+const {telemetry:createTelemetry} = await import('../src/telemetry.mjs')
+const telemetry = createTelemetry()
 // Keep draft text, answers and quoted findings in explicit spec inspection.
 const summary = ({planning,...ticket}) => ticket
 const RUNNERS = TARGETS
@@ -76,6 +78,15 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory pr sync <id>                                  核对 pr-open 结果，合并后需先同步本地基线
   factory retry <id>                                    重试 failed/held 工单
   factory bots                                          只读离线检查本机 Orca 机器人的身份与技能是否与安装记录一致
+  factory planning run [--watch]                         启用流水线时，建 Issue 后等待人工授权
+  factory scan                                           扫描人工就绪的 Issue
+  factory pipeline status                                查看开发任务与租约
+  factory pipeline retry|cancel <key> <fence>             核对现场后恢复或取消
+  factory development run                                拉取并执行一批开发任务
+  factory delivery scan                                  依据策略推进远端合并池
+  factory start [--scheduler] [--roster <file>]          持续调度，可配置 --host --port --cert --key
+  factory worker connect <url> --id <id> --token-file <file> [--once]
+  factory knowledge read <index> <path>                  按需读取产品或技术资料
   factory run [--watch]                                 执行工单队列；存在 held/failed/needs-human 时退出码非零
   factory metrics [--all] [--hours 48 | --days 30]                          比较相邻两个窗口的阶段用量、耗时与失败次数
   factory retro [--write | --all]                               生成复盘；--write 写入文件
@@ -142,6 +153,9 @@ function loadConfig({ required = true } = {}) {
   const local = regularPath(localFile) ? readJson(localFile, '本地配置') : {}
   for (const [label, v] of [['配置文件', config], ['本地配置', local]])
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label}必须是 JSON 对象`)
+  if (Object.hasOwn(local,'pipelines') || (config.pipelines && ['issues','approval','merge','delivery',
+    'protectedPaths','check','checkEnv','checkTimeoutMs','baseBranch'].some(k=>Object.hasOwn(local,k))))
+    throw Error('本地配置不能启用流水线或覆盖运行门禁')
   const result = { ...config, ...local }
   result.docs = docPolicy(result)
   result.issues = issuePolicy(result)
@@ -516,7 +530,15 @@ const commands = {
     const { positionals } = parse(args)
     const config = loadConfig()
     const { knowledge } = await load('knowledge.mjs')
-    print(knowledge(root, config, positionals.join(' ')))
+    print(knowledge(root, config, positionals.join(' '),{disclosure:config.pipelines?'progressive':undefined}))
+  },
+
+  async knowledge(args) {
+    const {positionals:[action,index,file]} = parse(args,{}, {min:3,max:3})
+    if (action!=='read') fail('factory knowledge read <index> <path>')
+    const {readKnowledge} = await load('knowledge.mjs')
+    print(readKnowledge(root,loadConfig(),index,file))
+    telemetry.record({pipeline:'development',stage:'knowledge',ok:true})
   },
 
   async spec(args) {
@@ -592,15 +614,22 @@ const commands = {
     print(summary(retry(root, positionals[0])))
   },
 
+  async planning(args) {
+    if (args[0]!=='run' || !loadConfig().pipelines) fail('factory planning run 需要项目启用 pipelines')
+    return commands.run(args.slice(1))
+  },
+
   async run(args) {
     const { values } = parse(args, { watch: { type: 'boolean', default: false } }, { max: 0 })
     const config = loadConfig()
     const teamName = checkTeam(config.team)
     const team = loadTeam(teamName)
+    if (config.pipelines) (await load('pipeline-cli.mjs')).trustedProject(root,config)
     const [{ run }, { createInvoker }, { knowledge }] =
       await Promise.all([load('engine.mjs'), load('invoke.mjs'), load('knowledge.mjs')])
     // Validate before claiming work and build every prompt from the same checked read.
-    const context = query => knowledge(root, config, query, { strict: true })
+    const lookup = {strict:true,disclosure:config.pipelines?'progressive':undefined}
+    const context = query => knowledge(root,config,query,lookup)
     context('')
     if ([config.runner, ...Object.values(config.runners ?? {})].includes('orca')) {
       const { roomSeat } = await load('orca.mjs')
@@ -616,7 +645,7 @@ const commands = {
         Number(b?.kind === preferred) - Number(a?.kind === preferred)) : config.knowledge
       const details = task.phase === 'tech' ? JSON.parse(task.spec).goal : task.answers.at(-1)?.answer
       const search = [ticket.title.slice(0,24),String(details ?? '').slice(0,80),ticket.body].join(' ')
-      return knowledge(root,{...config,knowledge:knowledgeSources},search,{strict:true})
+      return knowledge(root,{...config,knowledge:knowledgeSources},search,lookup)
     })
     const ctrl = new AbortController()
     onInterrupt = signal => {
@@ -628,7 +657,7 @@ const commands = {
       console.error('\n收到中断信号，正在停止（再按一次 Ctrl+C 强制退出）…')
       ctrl.abort()
     }
-    const tickets = await run(root, config, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig, autoMerge: tryAutoMerge })
+    const tickets = await run(root, {...config,telemetry}, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig, autoMerge: tryAutoMerge })
     print(tickets.map(summary))
     if (ctrl.signal.aborted) return
     for (const {id,state} of tickets) {
@@ -731,12 +760,19 @@ async function main(argv) {
   }
   const [cmd, ...rest] = argv
   if (!cmd || ['help', '-h', '--help'].includes(cmd)) { console.log(HELP); return }
+  if (['pipeline','start','scan','worker','delivery','development'].includes(cmd)) {
+    if (rest.includes('--help') || rest.includes('-h')) return print(HELP)
+    const ctrl = new AbortController()
+    onInterrupt = ()=>ctrl.abort()
+    const {pipelineCommand} = await load('pipeline-cli.mjs')
+    return pipelineCommand(cmd,rest,{root,loadConfig,loadTeam,signal:ctrl.signal,telemetry,print})
+  }
   if (!Object.hasOwn(commands, cmd)) fail(`未知命令：${cmd}`)
   if (rest.includes('-h') || rest.includes('--help')) { console.log(HELP); return }
   await commands[cmd](rest)
 }
 
-main(process.argv.slice(2)).catch(err => {
+main(process.argv.slice(2)).finally(()=>telemetry.flush()).catch(err => {
   if (err instanceof UsageError) {
     console.error(`错误：${err.message}\n运行 factory help 查看用法。`)
     process.exitCode = 2

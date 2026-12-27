@@ -7,6 +7,7 @@ Use `docs/` for verified, current facts that will remain useful. See [factory-do
 | File | Type | Scope |
 |---|---|---|
 | [operations.en.md](operations.en.md) | Reference | Commands, configuration, installation, and runtime behavior |
+| [pipelines.en.md](pipelines.en.md) | Reference | Pipeline contracts and milestone acceptance |
 | [storage.en.md](storage.en.md) | Reference | Project identity, migration, backups and analysis |
 | [architecture.en.md](architecture.en.md) | Reference | Module structure and platform adapters for contributors extending the factory |
 | [evolution.en.md](evolution.en.md) | Reference | Retrospectives and criteria for promoting knowledge |

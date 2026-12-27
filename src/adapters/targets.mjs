@@ -56,6 +56,10 @@ export function cliUsage(ctx) {
     `${cli} spec answer <id> <questionId> <answer>  # answer each question in order`,
     `${cli} status                      # show work items and their stage`,
     `${cli} run [--watch]               # advance items through the roles`,
+    `${cli} planning run [--watch]      # with pipelines enabled, run stops after publishing an Issue`,
+    `${cli} pipeline status             # inspect the scheduler without changing claims`,
+    `${cli} start                       # one coordinator per project, can publish PRs and deliver`,
+    `${cli} knowledge read <index> <path> # load details from the selected knowledge source`,
     `${cli} web [--port <port>]         # local read-only board (default 4317, 0 = auto)`,
     `${cli} retry <id>                  # re-run a failed or held item`,
     `${cli} context <query>             # search project context for agents`,
@@ -81,6 +85,8 @@ export function workflowTable() {
     return role ?? (id === 'needs-human' ? 'human' : 'engine');
   };
   return [
+    '启用 pipelines 时按三条生产线交接。规划至 Issue，授权人标记 factory:ready 后由调度器分配开发，技术拆解后执行构建和独立复核。交付轮询 factory:merge，只有机器门禁可提交合并。机器人不得给自己授权。',
+    '以下单队列阶段说明同时供未启用 pipelines 的项目使用。',
     '产品需求由 spec 起草和澄清，技术需求由 tech 起草和澄清。两种入口均由 tech 规划技术任务。',
     'feat 必须使用 product 入口。doc 默认使用 product，bug 和 refactor 默认使用 technical。',
     '',
