@@ -62,13 +62,16 @@ factory init --runner codex
 
 ## 跑一张普通工单
 
-以下示例给一个普通软件工单，请改成自己的需求：
+以下示例给普通软件工单和 README 工单，请改成自己的需求：
 
 ```sh
 factory add T-1 "修复空输入处理" "空输入返回明确错误并附测试。"
+factory add DOC-1 "补充 README 快速开始" "在快速开始新增一段 factory web 看板说明。" --kind readme
 factory add T-2 "补充回归测试" "覆盖空输入与正常输入。" --after T-1
 factory run --watch
 ```
+
+`--kind` 可选 `software`、`skill`、`mcp` 或 `readme`，省略时为 `software`；它只改变验收证据和岗位提示，不改变审批流程。详见[复盘与演进](docs/evolution.md#生产力分支与文档交付)。
 
 在另一个终端执行下面的命令，可以用只读看板查看阶段与证据：
 

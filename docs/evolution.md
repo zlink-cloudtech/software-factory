@@ -1,4 +1,4 @@
-# 每周复盘与知识晋升
+# 复盘与演进
 
 参考 agent-plugins 的 product-knowledge-sync 与 architecture-evolution-check 理念：产品知识随交付同步，架构变化先校验再更新。
 
@@ -7,13 +7,14 @@
 在目标仓库根目录，先 `factory context` 查产品与架构资料：
 
 ```sh
+factory context "复盘"
 factory retro --write
 # 审核并提交 .agents/notes/factory/ 新增文件，再执行：
 factory add IMP-WEEKLY "每周复盘：减少 held" "依据 retro 聚合计数定范围；只改提示词或文档，不改引擎判定。验证：下周同类 held 下降，改动经独立 review/approve。"
 factory run
 ```
 
-报告只含聚合计数与固定类别，无日志正文；建议须由独立工单实施、评审，不能借复盘直接改规则。
+报告只含聚合计数与固定类别，无日志正文；建议须由独立工单实施、评审，不能借复盘直接改规则。`IMP-WEEKLY` 用例中省略 `--kind` 时默认 `software`；需要按工件验收时用下面的 `--kind` 选择 `skill`、`mcp` 或 `readme`。
 
 ## 生产力分支与文档交付
 

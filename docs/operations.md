@@ -198,6 +198,6 @@ factory web --port 4317
 
 ## 复盘与扩展
 
-`factory retro` 输出报告，`factory retro --write` 生成 `.agents/notes/factory/` 下的复盘草稿。审核并提交新文件，避免下一批工单因工作树不干净而暂停。改进建议另开工单，独立复核后再将长期结论归入 `docs/`，详见[复盘与知识晋升](evolution.md)。
+`factory retro` 输出报告，`factory retro --write` 生成 `.agents/notes/factory/` 下的复盘草稿。审核并提交新文件，避免下一批工单因工作树不干净而暂停。改进建议另开工单，独立复核后再将长期结论归入 `docs/`，详见[复盘与演进](evolution.md)。
 
 新增团队可参照 `teams/standard.json` 编写团队定义，保留协调员和五个模型岗位。在工厂仓库执行 `factory build --team billing` 构建示例团队 billing，随后在目标仓库执行 `factory install codex --team billing` 和 `factory init --team billing --runner codex`。已有项目需显式修改配置中的 `team`。
