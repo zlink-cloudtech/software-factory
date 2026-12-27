@@ -202,7 +202,7 @@ Orca 设置中的 Project 关联与项目安装记录相互独立：二者分别
 
 1. 可信操作员在项目根目录执行 `factory pr open <ID>`，上传该工单的独立分支并创建或复用一个完全匹配的 PR，随后进入 `pr-open`。上传的只有原始候选（返修后的单一最终提交）及其已有历史，不推送临时集成提交。
 2. 多个待交付候选可以基于同一个基线，未合入的候选互不叠加。若远端基线已经前进，先在本地执行 `git pull --ff-only`，再重试 `factory pr open <ID>` 会让工单回到 `merge-queued`，随后用 `factory run` 按最新基线重新集成，完成后再次执行 `factory pr open <ID>`。
-3. 打开 PR 后基线仍可能继续变化。建议在 GitHub 启用规则集，强制经过 PR、CI 检查以及最新的基线。
+3. 打开 PR 后基线仍可能继续变化。建议在 GitHub 启用规则集，要求通过 PR 和最新基线上的 CI 检查。工单绑定原候选 SHA，请勿点击 GitHub 的 “Update branch”、追加提交或变基。需要重新集成时，在候选 SHA 仍匹配时关闭旧 PR，执行 `factory pr sync <ID>` 将其标为 `rejected`，再从新基线创建新工单。若候选 SHA 已变，核验会中止，依赖继续阻塞，须由维护者核对远端历史。
 4. GitHub 上的评审与合并独立完成，不等同于本地的 `factory approve`。工厂不会自动合并 GitHub PR。
 5. PR 合并后在本地执行 `git pull --ff-only`，再执行 `factory pr sync <ID>`。命令核对 PR 头 SHA，并要求 GitHub 返回的合并结果 SHA 已在本地基线中，两者无需相等，同时核对目标分支与合并状态；全部满足才把工单标为 `merged`，依赖它的工单才会继续。PR 已关闭但未合并时转为 `rejected`；尚未合并时不会释放依赖。
 
