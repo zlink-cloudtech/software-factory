@@ -64,6 +64,8 @@ factory init --runner codex
 
 The factory writes English documentation by default. To draft in Chinese with English as a translation, set `"docs": {"languages":["en","zh"],"primary":"zh"}` in `.factory/config.json` and verify [documentation languages and pairing](docs/operations.en.md#documentation-language) with `factory docs check`.
 
+Run `factory docs init --dry-run` to preview the decision folders. Run `factory docs init` to add missing files. Before adding a page, find its [owner and readers](docs/documentation.en.md).
+
 To run tickets in an Orca group, choose `factory init --runner orca` at initialization. First verify the six bots and the native group of the named team with `factory bots --native` and `factory group --dry-run`. You can start from a plain terminal; roles execute and reply in their own fixed group sessions. See [native group dispatch](docs/operations.en.md#orca-run) for details.
 
 ## Refreshing roles after an upgrade

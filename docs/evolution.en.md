@@ -45,6 +45,8 @@ Each round pins the upstream version and investigation scope, and uses the previ
 
 End the round when every requirement has a category and evidence, all applicable items pass acceptance, and independent review finds no omissions. For items that cannot be verified, list the blockers and do not mark them complete.
 
+This repository tracks DeepSeek Harness in [the maintenance skill](../.agents/skills/maintain-docs/SKILL.md). Run `node scripts/check-doc-upstream.mjs <checkout> <sha>` with a verified upstream commit. Check [document types and ownership](documentation.en.md) even when the upstream diff is empty. A clean diff says nothing about gaps in a previous review.
+
 ## Promotion Gate
 
 1. Provide reproducible verification records including review, checks and board statistics. L2 fixtures do not count as verification.

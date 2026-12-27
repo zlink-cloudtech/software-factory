@@ -275,6 +275,14 @@ Run `factory docs check` from the project root. The command is read-only and nee
 - **Ticket check** runs in the candidate and integration stages, reading the Git versions and paired files touched by this change. `--kind readme` also checks subdirectory READMEs touched by this change. When the primary document has substantive changes, all enabled translations must be synced in the same ticket. Change comparison ignores blank lines and trailing whitespace, so adding trailing spaces to a translation cannot pass the check. Fixing a translation alone is allowed. If the check fails, first handle `docs.issues` in the stage record; the project check for this round does not run.
 - **Verification boundary** covers whether primary documents and translations both exist, are non-empty, and have matching Markdown heading levels, list types and counts, table shapes, code, and links. The checker does not judge the actual writing language. Independent reviewers verify facts, terminology, translation meaning, link reachability, and anchors, but only provide evidence and suggestions and do not decide flow.
 
+#### Note lifecycle and references
+
+`factory docs init --dry-run` previews missing paths. Omit the flag to create four state directories with six categories each. Existing files are preserved. Templates are available in English and Chinese. Check `unsupported` for languages that require manual authoring. Migrate existing documents before changing the primary language.
+
+`factory docs check` also reports `notes`, `archives` and `references`. Counts can overlap. It checks the note layout and status, frozen contents and [local references](documentation.en.md). Run `factory docs check --base <sha>` with the full base commit to catch stale translations and changes to historical records. CI uses the PR base or the previous main commit. An independent reviewer still checks meaning and ownership.
+
+Move a proposal and all translations together on a maintenance branch. Update sections and incoming links. For a retired, committed decision, preview `factory docs archive <path> --dry-run` with the primary path relative to the repository root, then omit the flag. This writes an archive date, moves the group and records digests in `.agents/notes/archive-lock.json`. Submit the entire change in one PR. Workers cannot use the archive command. The normal ticket gate still blocks file deletions.
+
 ### Runner selection
 
 `runner` sets the default, which can be `codex`, `dsh`, `orca`, or `command`. `runners` overrides it per role. Example:

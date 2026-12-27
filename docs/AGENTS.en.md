@@ -9,6 +9,7 @@ Use `docs/` for verified, current facts that will remain useful. See [factory-do
 | [operations.en.md](operations.en.md) | Reference | Commands, configuration, installation, and runtime behavior |
 | [architecture.en.md](architecture.en.md) | Reference | Module structure and platform adapters for contributors extending the factory |
 | [evolution.en.md](evolution.en.md) | Reference | Retrospectives and criteria for promoting knowledge |
+| [documentation.en.md](documentation.en.md) | Reference | Document types, ownership and link checks |
 | [product/index.en.md](product/index.en.md) | Reference | Example product requirements and acceptance boundaries |
 
 Keep first-time setup in the root [README](../README.en.md). Record the reasons for decisions in [.agents/notes/](../.agents/notes/README.en.md) and keep them out of `docs/`.

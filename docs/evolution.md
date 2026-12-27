@@ -45,6 +45,8 @@ factory add SKILL-1 "编写发布技能" "编写发布流程技能，含触发�
 
 所有要求都有分类和依据、适用项均通过验收、独立复核没有遗漏时结束本轮学习。遇到无法验证的项目要列明阻碍，不能将其归为已完成。
 
+本仓用[维护技能](../.agents/skills/maintain-docs/SKILL.md)跟踪 DeepSeek Harness。核实上游提交后运行 `node scripts/check-doc-upstream.mjs <checkout> <sha>`。即使上游没有变动，也要复查[文档类型与归属](documentation.md)。上游差异为空不能证明前一轮没有遗漏。
+
 ## 晋升门槛
 
 1. 提供可复现的验证记录，包含评审、检查和看板统计。L2 夹具不算验证。

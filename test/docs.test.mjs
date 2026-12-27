@@ -17,7 +17,7 @@ const ACTIVE_STATES = ['proposed', 'implemented', 'rejected']
 const CATEGORIES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing']
 const NOTE_NAME = /^(\d{4})-(\d{2})-(\d{2})-(.+)\.md$/
 const ENTRY_FILES = ['README.md', 'README.en.md', 'AGENTS.md', 'AGENTS.en.md']
-const STATUS_VALUE = /^\s*(proposed|implemented|rejected)(?:\s*[（(].+[）)])?\s*$/
+const STATUS_VALUE = /^\s*(proposed|implemented|rejected)(?:\s*[（(].+[）)]| +[—-] +\S.*)?\s*$/
 
 const toPosix = path => path.split('\\').join('/')
 
@@ -178,7 +178,7 @@ function checkDecisionNotes(root, now = new Date()) {
       const parts = rest.split('/')
       const [state] = parts
       if (!DECISION_STATES.includes(state)) continue
-      if (state === 'archived') continue
+      if (state === 'archived' || (parts.length === 2 && /^AGENTS(?:\.en)?\.md$/.test(entry.name))) continue
       if (parts.length !== 3) {
         problems.push(`${rel}: 活动决策笔记应在 .agents/notes/<状态>/<分类>/<文件>.md 下`)
         continue

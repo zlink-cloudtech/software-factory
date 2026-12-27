@@ -184,7 +184,7 @@ test('SIGTERM stops the detached runner before exiting watch mode', { timeout: 1
   git('init', '-b', 'work')
   assert.equal(factory(cwd, 'init').status, 0)
   const command = [process.execPath, '-e',
-    'require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 500)', pidFile]
+    'const fs = require("node:fs"); const pending = process.argv[1] + ".tmp"; fs.writeFileSync(pending, String(process.pid)); fs.renameSync(pending, process.argv[1]); setInterval(() => {}, 500)', pidFile]
   writeFileSync(join(cwd, '.factory/local.json'), JSON.stringify({ runner: 'command', command, agentTimeoutMs: 12000 }))
   git('add', '.')
   git('-c', 'user.name=Test', '-c', 'user.email=t@example.com', 'commit', '--no-gpg-sign', '-m', 'init')

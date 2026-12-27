@@ -16,6 +16,8 @@ Decision notes explain the reasons for a decision, alternatives considered, and 
 
 Use the date when the topic was first proposed. The six categories are `feature`, `bug-fix`, `simplification`, `architecture`, `process`, and `testing`. See [factory-docs](../../skills/factory-docs/SKILL.md#决策笔记) for definitions. Browse or search by directory. Do not create a central index.
 
+Read the rules for the relevant state before making a transition: [proposed](proposed/AGENTS.en.md), [implemented](implemented/AGENTS.en.md), [rejected](rejected/AGENTS.en.md), [archived](archived/AGENTS.en.md).
+
 ## When to write a decision note
 
 Write a note only when the rationale affects future work and the code, tests, and current documentation cannot explain it. Skip mechanical changes and minor interface adjustments. Update any existing note for the same decision.
