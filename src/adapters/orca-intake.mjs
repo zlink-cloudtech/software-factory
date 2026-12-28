@@ -10,7 +10,7 @@ import {acquire,enqueue,status,answerBatch} from '../engine.mjs'
 import {storage} from '../storage.mjs'
 import {jobProgress} from '../scheduler.mjs'
 import {trustedProject} from '../pipeline-cli.mjs'
-import {intent,casualAnswers} from '../orca-language.mjs'
+import {intent,casualAnswers,explicitRequest} from '../orca-language.mjs'
 
 const hash = (...values)=>createHash('sha256').update(JSON.stringify(values)).digest('hex')
 const unavailable = {kind:'unavailable',next:'无法查看，请核对工单编号和权限。'}
@@ -163,14 +163,16 @@ export function intake(root,config,team,{check,notice,message}={},{
       return answer(root,t,prior,store,p,key)
     }
     if (action.kind==='cancel') return {kind:'cancelled'}
-    if (pending.length && (action.kind==='chat' || action.kind==='propose' ||
-        (event.text.trim().includes('\n') && !action.ref && ['submit','status','answer'].includes(action.kind)))) {
+    const inferred=['submit','propose'].includes(action.kind) && !explicitRequest(event.text)
+    if (pending.length && (action.kind==='chat' || inferred ||
+        (event.text.trim().includes('\n') && !action.ref && ['status','answer'].includes(action.kind)))) {
       const values=casualAnswers(event.text)
       if (values) {
         if (pending.length===1) return previewAnswers(state,event,pending[0],values,now)
         state.pending={kind:'select-answers',values,choices:pending.map(t=>[t.id,questionKey(t)]),until:now+15*60000}
         return {kind:'choose',ids:pending.map(t=>t.id),next:'有多张工单在等答案，请选择工单后核对预览。'}
       }
+      if (inferred) return {kind:'clarify',next:'当前有问题等待回答。请确认是继续作答，还是用“提交需求”另建工单。'}
     }
     if (action.kind==='status') {
       const ref=action.ref

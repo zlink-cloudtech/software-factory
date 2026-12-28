@@ -53,6 +53,11 @@ function answer(text) {
 
 const chinese = /^(?:请|帮我|请帮我|我要)?(?:提交(?:一个|一条|个)?需求|新增需求|提个需求|创建工单|登记需求|需求[：:])/
 const english = /^(?:please\s+)?(?:submit|file|create)\s+(?:an?\s+)?(?:new\s+)?(?:feature request|requirement|request|ticket|issue)\b/i
+export function explicitRequest(text) {
+  text=text.trim()
+  return chinese.test(text) || english.test(text) || /^(?:feat|bug|doc|refactor)\s*[:：]/i.test(text)
+}
+
 function request(text) {
   const prefix = chinese.exec(text) ?? english.exec(text)
   const body = text.slice(prefix?.[0].length ?? 0).replace(/^[\s:：]+/u,'')
@@ -108,7 +113,7 @@ export function intent(text) {
 export function casualAnswers(text) {
   text=text.trim()
   if (!text || text.length>8192 || /[\p{Cf}\p{Cs}\0?？]|^(?:[>"'“‘「『`@]|转发|引用|例如|示例)|\n\s*>|\b(?:SF_|ORCA-|Q\d|R\d)|(?:^|\s)第\d+题/iu.test(text)) return
-  if (chinese.test(text) || english.test(text) || /^(?:feat|bug|doc|refactor)\s*[:：]/i.test(text)) return
+  if (explicitRequest(text)) return
   text=text.replace(/^(?:回答|答复|我的回答|answers?)[:：]\s*/i,'')
   const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
   if (!lines.length || lines.length>5 || /^(?:hi|hello|你好|谢谢|收到|好的|取消|确认|ok|yes|no|thanks?|help|spec show)[。.!！]?$/i.test(text)) return

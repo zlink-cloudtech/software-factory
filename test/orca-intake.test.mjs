@@ -200,10 +200,12 @@ test('multi-line clarification takes precedence over inferred requests and respe
   const {root,send,ask,find,change}=fixture(t)
   const id=send('提交需求 导出').id
   ask(id,0,2)
-  for (const s of ['增加导出按钮\n默认 CSV','显示状态栏\n默认 CSV','回答：红色\n蓝色']) {
+  for (const s of ['增加导出按钮','增加导出按钮\n默认 CSV','显示状态栏\n默认 CSV','回答：红色\n蓝色']) {
     assert.equal(send(s).kind,'answer-preview')
     assert.equal(status(root).length,1)
   }
+  assert.equal(send('增加导出按钮\nQ1 发布').kind,'clarify')
+  assert.equal(status(root).length,1)
   const planning=find(id).planning
   planning.pending.question='/Users/hidden/secret'
   change(id,{state:'needs-clarification',planning})
