@@ -73,6 +73,26 @@ export function github({api,page,repository,baseBranch}) {
     check(data.node?.headRefOid===head && data.node.baseRefOid===pr.base.sha,'stale')
     return data
   }
+  // Cancellation alone may be deliberate. Only retry a required Actions job
+  // that GitHub explicitly reports never acquired a hosted runner.
+  async function unassigned(item,run) {
+    const {head,sourceBranch,number} = item
+    if (!positive(run.id) || run.app?.slug!=='github-actions') return false
+    const job = await api('/actions/jobs/'+run.id)
+    if (job.id!==run.id || job.name!==run.name || job.head_sha!==head || job.head_branch!==sourceBranch ||
+        job.status!=='completed' || job.conclusion!=='cancelled' || job.runner_id!==0 || job.runner_name ||
+        !Array.isArray(job.steps) || job.steps.length || !positive(job.run_id) || !positive(job.run_attempt) ||
+        job.check_run_url!=='https://api.github.com/repos/'+repository+'/check-runs/'+run.id) return false
+    const workflow = await api('/actions/runs/'+job.run_id)
+    if (workflow.id!==job.run_id || workflow.run_attempt!==job.run_attempt || workflow.event!=='pull_request' ||
+        workflow.status!=='completed' || workflow.conclusion!=='failure' || workflow.head_sha!==head ||
+        workflow.head_branch!==sourceBranch || workflow.head_repository?.full_name!==repository ||
+        !Array.isArray(workflow.pull_requests) || !workflow.pull_requests.some(p=>p.number===number)) return false
+    const notes = await page('/check-runs/'+run.id+'/annotations')
+    const failures = notes.filter(n=>n.annotation_level==='failure')
+    return failures.length===1 && failures[0].path==='.github' &&
+      failures[0].message==='The job was not acquired by Runner of type hosted even after multiple attempts'
+  }
   async function inspect(item) {
     const {pr,head,number} = item
     const {node,viewer} = await graph(item)
@@ -91,11 +111,14 @@ export function github({api,page,repository,baseBranch}) {
       check(positive(c.integration_id) && typeof c.context==='string' && c.context.trim(),'unprotected')
       const matches = runs.filter(r=>r.name===c.context && r.app?.id===c.integration_id)
       if (matches.length===1 && matches[0].head_sha===head && matches[0].status==='completed')
-        return matches[0].conclusion
+        return matches[0]
     })
-    if (state==='FAILURE' && required.includes('failure')) return {...identity,problem:'ci-failed'}
+    if (state==='FAILURE' && required.some(run=>run?.conclusion==='failure')) return {...identity,problem:'ci-failed'}
+    const cancelled = required.filter(run=>run?.conclusion==='cancelled')
+    if (cancelled.length===1 && required.every(run=>run===cancelled[0] || run?.conclusion==='success') &&
+        await unassigned(item,cancelled[0])) return {...identity,problem:'infrastructure',job:cancelled[0].id}
     if (['FAILURE','ERROR'].includes(state)) return {...identity,problem:'ci-unknown'}
-    if (state!=='SUCCESS' || !required.every(result=>result==='success'))
+    if (state!=='SUCCESS' || !required.every(run=>run?.conclusion==='success'))
       return {...identity,problem:'ci-pending'}
     if (pr.mergeable_state==='behind') return {...identity,problem:'stale'}
     const reviews = nodes(node.latestOpinionatedReviews)
@@ -156,5 +179,11 @@ export function github({api,page,repository,baseBranch}) {
       dequeuePullRequest(input:{pullRequestId:$id}){clientMutationId}
     }`,id:pr.node_id})
   }
-  return {list,read,events,inspect,submit,unchanged,queued,cancel,repairSource}
+  // The job rerun endpoint acknowledges the request without a replacement ID.
+  async function retry(job) {
+    const result = await api('/actions/jobs/'+job+'/rerun','POST')
+    check(result && !Array.isArray(result) && typeof result==='object' && !Object.keys(result).length)
+    return true
+  }
+  return {list,read,events,inspect,submit,unchanged,queued,cancel,repairSource,retry}
 }

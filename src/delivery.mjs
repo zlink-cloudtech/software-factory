@@ -104,8 +104,7 @@ async function retry(dir,adapter,options,ref,item) {
   await verify(adapter,options,ref,item)
   save(file,[...jobs,item.job])
   try {
-    const result = await adapter.retry(item.job)
-    check(positive(result.id) && result.id!==item.job)
+    check(await adapter.retry(item.job)===true)
     return {...ref,status:'waiting',reason:'infrastructure',attempt:jobs.length+1}
   } catch { return {...ref,status:'reconciling',reason:'retry-unconfirmed'} }
 }
