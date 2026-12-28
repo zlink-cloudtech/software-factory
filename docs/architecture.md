@@ -8,20 +8,14 @@
 
 ## 流程核心
 
-```mermaid
-flowchart TD
-  A["factory add"] --> B["spec → clarify → tech → spec-check"]
-  B --> C{"spec-gate"}
-  C -->|pipelines| D["Issue · planned"]
-  D -->|factory:ready| E["scheduler → worker"]
-  E --> F["candidate → PR / MR"]
-  F --> G["delivery → done"]
-  C -->|single queue| H["issue / skip → build → check → review"]
-  H --> I["policy → merge-queued"]
-  I --> J["integration-check"]
-  J -->|local| K["fast-forward → merged"]
-  J -->|pull-request| L["pr-ready → pr-open → sync → merged"]
-```
+![规格通过后，单队列检查集成结果，完成时为 merged。三条生产线等待 Issue 授权，交付核实后为 done。](images/workflow.png)
+
+<details>
+<summary>查看英文流程图</summary>
+
+![English workflow diagram for the single queue and three pipelines](images/workflow.en.png)
+
+</details>
 
 图中只画成功路径。以日期筛选为例，产品岗确认“结束日也计入”，技术岗把它关联到实现和测试任务。独立评审者提供原文证据，引擎检查每个验收条件是否都有对应任务和证据。缺少时，流程会在写代码之前停下。
 

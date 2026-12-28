@@ -1,0 +1,127 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="workflow" name="workflow">
+    <mxGraphModel grid="1" gridSize="10" page="1" pageScale="1" pageWidth="1040" pageHeight="678" background="#FFFFFF">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="planning" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=none;fillColor=#172C47;" vertex="1" parent="1">
+          <mxGeometry x="20" y="20" width="1000" height="90" as="geometry"/>
+        </mxCell>
+        <mxCell id="planning-title" value="需求工单通过规格检查" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=26;fontColor=#FFFFFF;fontStyle=1;connectable=0;" vertex="1" parent="planning">
+          <mxGeometry x="0" y="8" width="1000" height="38" as="geometry"/>
+        </mxCell>
+        <mxCell id="planning-sub" value="澄清需求，拆解技术任务，核对每条验收标准的证据" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#D9E7F7;fontStyle=0;connectable=0;" vertex="1" parent="planning">
+          <mxGeometry x="0" y="46" width="1000" height="32" as="geometry"/>
+        </mxCell>
+        <mxCell id="single" value="单队列" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;strokeColor=none;fillColor=#1D577E;fontSize=24;fontColor=#FFFFFF;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="150" width="480" height="52" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-single" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#1D577E;exitX=0.24;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="planning" target="single" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-1" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#A1C3E5;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="20" y="234" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-1-title" value="按项目设置发布或跳过 Issue" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="single-1">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-1-sub" value="issues.provider" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#1D577E;fontStyle=0;connectable=0;" vertex="1" parent="single-1">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-single-1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#1D577E;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="single" target="single-1" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-2" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#A1C3E5;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="20" y="348" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-2-title" value="实现改动，执行检查和独立评审" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="single-2">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-2-sub" value="build → check → review" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#1D577E;fontStyle=0;connectable=0;" vertex="1" parent="single-2">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-single-2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#1D577E;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="single-1" target="single-2" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-3" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#A1C3E5;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="20" y="462" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-3-title" value="通过合并策略后，在最新基线上复测" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="single-3">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-3-sub" value="merge-queued → integration-check" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#1D577E;fontStyle=0;connectable=0;" vertex="1" parent="single-3">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-single-3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#1D577E;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="single-2" target="single-3" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-4" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#A1C3E5;fillColor=#EAF3FD;" vertex="1" parent="1">
+          <mxGeometry x="20" y="576" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-4-title" value="本地快进合并，或同步已合并的 PR" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="single-4">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="single-4-sub" value="merged" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#1D577E;fontStyle=1;connectable=0;" vertex="1" parent="single-4">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-single-4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#1D577E;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="single-3" target="single-4" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines" value="三条生产线" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;strokeColor=none;fillColor=#006860;fontSize=24;fontColor=#FFFFFF;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="540" y="150" width="480" height="52" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-pipelines" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#006860;exitX=0.76;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="planning" target="pipelines" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-1" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#89C9BD;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="540" y="234" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-1-title" value="需求线发布 Issue，等待开发授权" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="pipelines-1">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-1-sub" value="planned" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#006860;fontStyle=0;connectable=0;" vertex="1" parent="pipelines-1">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-pipelines-1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#006860;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="pipelines" target="pipelines-1" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-2" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#89C9BD;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="540" y="348" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-2-title" value="授权人标记就绪，调度器分派任务" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="pipelines-2">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-2-sub" value="factory:ready → scheduler → worker" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#006860;fontStyle=0;connectable=0;" vertex="1" parent="pipelines-2">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-pipelines-2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#006860;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="pipelines-1" target="pipelines-2" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-3" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#89C9BD;fillColor=#FFFFFF;" vertex="1" parent="1">
+          <mxGeometry x="540" y="462" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-3-title" value="开发线复验候选，提交 PR 或 MR" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="pipelines-3">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-3-sub" value="candidate → PR / MR" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#006860;fontStyle=0;connectable=0;" vertex="1" parent="pipelines-3">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-pipelines-3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#006860;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="pipelines-2" target="pipelines-3" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-4" value="" style="rounded=1;absoluteArcSize=1;arcSize=22;strokeWidth=2;strokeColor=#89C9BD;fillColor=#E3F6F1;" vertex="1" parent="1">
+          <mxGeometry x="540" y="576" width="480" height="82" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-4-title" value="交付线确认远端合并，核对本地基线" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=22;fontColor=#172C47;fontStyle=1;connectable=0;" vertex="1" parent="pipelines-4">
+          <mxGeometry x="0" y="7" width="480" height="36" as="geometry"/>
+        </mxCell>
+        <mxCell id="pipelines-4-sub" value="done" style="text;strokeColor=none;fillColor=none;whiteSpace=wrap;html=0;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=19;fontColor=#006860;fontStyle=1;connectable=0;" vertex="1" parent="pipelines-4">
+          <mxGeometry x="0" y="42" width="480" height="30" as="geometry"/>
+        </mxCell>
+        <mxCell id="to-pipelines-4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;endArrow=block;endFill=1;strokeWidth=2.5;strokeColor=#006860;exitX=0.5;exitY=1;entryX=0.5;entryY=0;endSize=6;" edge="1" source="pipelines-3" target="pipelines-4" parent="1">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

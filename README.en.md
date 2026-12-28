@@ -54,13 +54,13 @@ Review generated files and commit the shared files, configuration, and `.gitigno
 
 Run `factory web --port 4317` and open [127.0.0.1:4317](http://127.0.0.1:4317). Both screenshots show an isolated sample project.
 
-**Find what needs your attention.** Two of eight tickets are running and two need input. Use the shortcuts on the right to find pending questions and human reviews.
+**Find what needs your attention.** Two of eight tickets are running and two need input. Use the shortcuts at ① to find pending questions and human reviews. To inspect a running ticket, open APP-128 at ②.
 
-![Read-only board showing eight storefront tickets, worker capacity and pending actions](docs/images/board.png)
+![Read-only board showing eight storefront tickets, worker capacity and pending actions](docs/images/board-guide.png)
 
-**Open APP-128 to check progress.** Automated checks have finished and independent review is underway. The timeline shows when each stage ran. The board displays titles and hides ticket bodies and raw logs.
+**Read the timeline.** The counters at ① show the first attempt with no repairs. The latest event at ② shows that automated checks have finished and independent review is underway. The board displays titles and hides ticket bodies and raw logs.
 
-![Eight events in the first attempt for APP-128, from drafting to independent review](docs/images/ticket.png)
+![Eight events in the first attempt for APP-128, from drafting to independent review](docs/images/ticket-guide.png)
 
 ## Find a guide by task
 

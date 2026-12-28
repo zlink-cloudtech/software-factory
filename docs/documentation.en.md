@@ -40,6 +40,12 @@ Under the [page hierarchy conventions](https://github.com/deepseek-ai/deepseek-h
 
 When an example explains a single parameter, place it beside that parameter. When readers need a complete walkthrough and maintainers need to look up many options individually, split the tutorial and reference. Link each step to the options it uses. Independent search needs, maintenance schedules, or verification methods can also justify a separate page.
 
+## Update a diagram
+
+Edit the `.drawio` source in `docs/images/` with draw.io. For a UI walkthrough, keep the original screenshot and edit the markers on top of it. Export to a PNG with the same base name and reference that PNG from Markdown. Commit the source and export together.
+
+For example, export `workflow.drawio` and `workflow.en.drawio` to `workflow.png` and `workflow.en.png`. Open the [workflow page](architecture.en.md#workflow-core) in both languages and check labels and arrowheads at reading size. Use `npm pack --dry-run` to confirm that the package includes the images.
+
 ## Page manifest and incoming links
 
 This repository uses repository-relative paths in `docs/.factory-pages.json` to register the primary root `README.md` and the primary human-facing pages under `docs/`. Examples include `"README.md": "tutorial"` and `"docs/documentation.md": "reference"`. Translations inherit their primary page's type. Leave `AGENTS.md` and `.agents/notes/` out of the manifest.

@@ -40,6 +40,12 @@ factory docs check --base "$(git rev-parse origin/main)"
 
 一个示例能说明某个参数时，就近放在该参数下。读者需要从头完成一项任务，而维护者又要单独查阅大量选项时，把教程和参考拆开，在用到选项的步骤链接相应条目。独立检索、维护周期或验证方式不同也可以成为拆页理由。
 
+## 更新图示
+
+用 draw.io 打开 `docs/images/` 中的 `.drawio` 源文件。给界面加标记时，保留原始截图，在底图上编辑标记。导出同名 PNG，Markdown 只引用导出的 PNG。源文件和导出图一起提交。
+
+例如，修改流程图后，把 `workflow.drawio` 和 `workflow.en.drawio` 分别导出为 `workflow.png` 和 `workflow.en.png`。打开两种语言的[流程说明](architecture.md#流程核心)，按正文宽度检查文字和箭头，再用 `npm pack --dry-run` 核对图片随包发布。
+
 ## 页面清单与入链
 
 本仓库在 `docs/.factory-pages.json` 中用仓库相对路径登记根 `README.md` 和 `docs/` 下供人阅读的主文。例如 `"README.md": "tutorial"` 和 `"docs/documentation.md": "reference"`。译文继承主文类型。`AGENTS.md` 和 `.agents/notes/` 不登记。

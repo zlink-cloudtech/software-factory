@@ -8,20 +8,14 @@ Why does a checked specification sometimes wait for development? Why run tests a
 
 ## Workflow core
 
-```mermaid
-flowchart TD
-  A["factory add"] --> B["spec → clarify → tech → spec-check"]
-  B --> C{"spec-gate"}
-  C -->|pipelines| D["Issue · planned"]
-  D -->|factory:ready| E["scheduler → worker"]
-  E --> F["candidate → PR / MR"]
-  F --> G["delivery → done"]
-  C -->|single queue| H["issue / skip → build → check → review"]
-  H --> I["policy → merge-queued"]
-  I --> J["integration-check"]
-  J -->|local| K["fast-forward → merged"]
-  J -->|pull-request| L["pr-ready → pr-open → sync → merged"]
-```
+![Single queue tickets finish at merged. Pipelines wait for Issue authorization and finish at done after delivery.](images/workflow.en.png)
+
+<details>
+<summary>View the diagram in Chinese</summary>
+
+![单队列与三条生产线的中文流程图](images/workflow.png)
+
+</details>
 
 The diagram shows successful paths. For the date filter, the product planner confirms that the end date counts. The technical planner links that condition to implementation and test tasks. An independent reviewer supplies excerpts. The engine checks for tasks and evidence for every criterion. Missing coverage can stop work before coding.
 

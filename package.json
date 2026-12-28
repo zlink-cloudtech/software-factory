@@ -24,6 +24,10 @@
     "README.en.md",
     "docs/images/board.png",
     "docs/images/ticket.png",
+    "docs/images/board-guide.png",
+    "docs/images/ticket-guide.png",
+    "docs/images/workflow.png",
+    "docs/images/workflow.en.png",
     "skills/factory-*/**",
     "THIRD_PARTY.md"
   ],
