@@ -282,8 +282,8 @@ A new room defaults to its own Coordinator. Send plain text in the main group co
 
 | Owner action | Example message | Expected result |
 |---|---|---|
-| Submit | `factory CLI需要支持查看版本` | One `ORCA-…` ID, type, entry and queue state. For an ambiguous request, use the code from the summary in the very next message, e.g. `确认提交 ABCD1234`, within 24 hours. |
-| Clarify | `ORCA-0123456789abcdef R1 Q1 A Q2 保留原输出` | Use the actual ID, round and question numbers. Answer one or more questions per round in any order. When prompted to choose between tickets, reply with the target ID. Check progress again for stale rounds. |
+| Submit | `提交需求：factory CLI需要支持查看版本` | One `ORCA-…` ID, type, entry and queue state. For an ambiguous request, use the code from the summary in the very next message, e.g. `确认提交 ABCD1234`, within 24 hours. |
+| Clarify | Reply in your own words, one answer per line or bullet. Review the preview and reply `ok` or 确认. | Answers map in order to the remaining questions. Confirm immediately after the preview within 15 minutes, or cancel. Choose the ticket first if several are waiting. To skip ahead, use `ORCA-0123456789abcdef R1 Q2 保留原输出`. |
 | Check progress | `查进度 ORCA-0123456789abcdef` or `查进度 #31` | Look up the stage, next action and known PR by ticket or linked Issue. Answer CLI tickets through their original channel. |
 | Recover | `查进度` | Provide an ID when prompted. If the receipt is uncertain, check `factory status` before resending. Queued tickets wait for the service if it is offline. |
 
@@ -299,7 +299,7 @@ factory planning run --watch
 
 If the service runs in another checkout, set `orcaIntakeRoot` to its absolute path in the installation project's `.factory/local.json`. Both checkouts must bind the same repository and seven role IDs. Keep machine paths out of version control. The planning service sends questions and Issue notifications back to the original room. Readiness still requires a human.
 
-Only the Coordinator should use `factory intake --message <UUID>` with the current native wake envelope. The first version accepts active text messages from the local owner addressed to a single Coordinator in the bound main room. Images, threads, forwarded events and bot answers are unsupported. Keep credentials out of group chat. These examples use isolated checks. Verify the actual desktop settings, receipts and board separately.
+Only the Coordinator should use `factory intake --message <UUID>` with the current native wake envelope. The first version accepts active text messages from the local owner addressed to a single Coordinator in the bound main room. Images, threads, forwarded events and bot answers are unsupported. Keep credentials out of group chat. Progress notifications verify the original message and one-time schedule. For both on-time and delayed runs, any Orca scheduling footer must match the scheduled time. If a notification is missing or fails verification, send `status <ticket ID>` in the original room to avoid duplicate submissions. Queries show factory records. Cross-check the repository after someone closes an Issue or merges a PR manually.
 
 ### Native group dispatch
 

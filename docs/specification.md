@@ -59,7 +59,7 @@ factory spec show APP-128
 
 通过检查后，引擎会在首次开发前按 `issues.provider` 创建 Issue。省略配置也会使用 `gh`（github.com）。`glab` 对应 gitlab.com。单队列项目可设 `{"issues":{"provider":"none"}}` 关闭建单。启用生产线时，两个提供商设置必须一致且不能关闭建单。
 
-提前核对 `origin`、本机工具的登录权限和材料的公开范围。发布内容包括工单标识、类型、摘要，以及 `goal`、`scope`、`nonGoals`、`tasks`、`acceptance` 中的内容。工厂会拦截疑似凭证和私人路径，不发送原始对话或评审记录。请在起草前脱敏。
+提前核对 `origin`、本机工具的登录权限和材料的公开范围。发布内容包括工单标识、类型、摘要，以及 `goal`、`scope`、`nonGoals`、`tasks`、`acceptance` 中的内容。工厂会拦截疑似凭证和私人路径，不发送原始对话或评审记录。请在起草前脱敏。示例可以使用行内的 npm 作用域包名，或用 `/tmp/<missing-dir>` 等预定义占位符代替真实的临时目录。
 
 ### 发布超时或失败
 

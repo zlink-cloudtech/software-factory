@@ -59,7 +59,7 @@ Compare the saved answers with the latest specification. A machine can detect an
 
 After checks pass, the engine uses `issues.provider` to create an Issue before development. Omitting the setting selects `gh` (github.com). Use `glab` for gitlab.com. Single-queue projects can set `{"issues":{"provider":"none"}}` to skip publication. Pipeline projects require matching, enabled providers.
 
-Verify `origin`, local CLI authorization, and who can see the material. Publication includes the ticket identifier, type, digest, and content from `goal`, `scope`, `nonGoals`, `tasks`, and `acceptance`. The factory rejects suspected credentials and private paths and excludes raw conversations and review records. Redact sensitive material before drafting.
+Verify `origin`, local CLI authorization, and who can see the material. Publication includes the ticket identifier, type, digest, and content from `goal`, `scope`, `nonGoals`, `tasks`, and `acceptance`. The factory rejects suspected credentials and private paths and excludes raw conversations and review records. Redact sensitive material before drafting. For examples, use inline scoped npm package names or a predefined placeholder such as `/tmp/<missing-dir>`. Keep actual private paths out of the ticket.
 
 ### Publication timed out or failed
 

@@ -122,6 +122,7 @@ test('each read-only prompt describes just its expected output shape', () => {
   }
   assert.ok(draft.includes(JSON.stringify(template)))
   assert.match(clarify, /"question".*"options"/)
+  assert.match(clarify, /每个列出的路径最多用一次.*没有列表时，所有问题都必须省略 field/)
   assert.ok(clarify.includes(JSON.stringify({ spec: template })))
   assert.match(check, /"coverage".*"findings"/)
   assert.match(check, /禁止输出 verdict/)

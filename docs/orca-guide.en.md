@@ -24,6 +24,8 @@ Suppose the first question in round one asks which time zone defines a day. Repl
 
 > ORCA-0123456789abcdef R1 Q1 Use the store’s time zone.
 
+**On 0.8.1 and later**, you can also reply in plain language, for example “Use the store’s time zone.” Check that the preview matches the right question, then send `ok` as your very next message within 15 minutes. To file a separate request while questions are pending, start with “Submit a request” as in step 1.
+
 If the round has expired, check progress and answer the latest question. Include the full ID when several tickets are active.
 
 ## 4. Check progress and find the Issue
