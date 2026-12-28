@@ -39,6 +39,12 @@ Check the following before starting.
 2. Run `git pull --ff-only` to update the base. If that fails, compare the branches and preserve local changes.
 3. Create the authorization labels `factory:ready`, `factory:merge`, and `factory:repair` and the status labels `factory:in-progress`, `factory:in-review`, `factory:blocked`, and `factory:merged`.
 
+### Developing the factory itself
+
+Workers receive the project's path restrictions before planning, implementation, and repair. The engine still checks the actual diff. Changes matching `protectedPaths` are blocked before PR creation, even with human review.
+
+This repository lists the CLI entry point and selected planning and development files in the shared configuration `.factory/config.json` under `merge.humanPaths`. The factory can open PRs for those changes. Delivery requires an independent reviewer's approval of the current commit. Approvals from the author or delivery account and approvals on older commits do not count. The adapters directory, scheduler, merge policy, and approval modules remain protected. This repository allows 90 minutes per worker invocation. Other projects retain their defaults.
+
 <a id="ready"></a>
 
 ## From Issue to development job
