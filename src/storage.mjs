@@ -76,6 +76,11 @@ function canonical(dir) {
   if (stat(dir)) return fs.realpathSync(dir)
   return join(canonical(dirname(dir)),basename(dir))
 }
+function storageHome(fallback) {
+  const path = process.env.FACTORY_HOME ?? fallback ?? join(homedir(),'.factory')
+  if (typeof path !== 'string' || !(isAbsolute(path) || path.startsWith('~/'))) throw Error('Storage home must be an absolute path')
+  return canonical(path.startsWith('~/') ? join(homedir(),path.slice(2)) : path)
+}
 function locate(root) {
   const checkout = fs.realpathSync(root)
   const dot = join(checkout,'.git')
@@ -96,9 +101,7 @@ function locate(root) {
   const local = join(config,'local.json')
   const options = directory(config) && stat(local) ? read(local).storage : undefined
   if (options?.provider && options.provider !== 'sqlite') throw Error('Unsupported storage provider')
-  const path = process.env.FACTORY_HOME ?? options?.path ?? existing?.home ?? join(homedir(),'.factory')
-  if (typeof path !== 'string' || !(isAbsolute(path) || path.startsWith('~/'))) throw Error('Storage home must be an absolute path')
-  const home = canonical(path.startsWith('~/') ? join(homedir(),path.slice(2)) : path)
+  const home = storageHome(options?.path ?? existing?.home)
   for (const base of common ? [primary,checkout,common] : []) {
     for (const target of [home,join(home,'projects'),join(home,'backups')]) {
       if (target === base || target.startsWith(base+sep)) throw Error('Storage must be outside the checkout')
@@ -231,7 +234,8 @@ function exclusive(base,fn) {
 }
 
 export function projects(root) {
-  const {home} = locate(root)
+  // A global board must not consult the launch directory's Git metadata or local config.
+  const home = root === undefined ? storageHome() : locate(root).home
   const parent = join(home,'projects')
   if (!directory(parent)) return []
   return fs.readdirSync(parent,{withFileTypes:true}).filter(d=>d.isDirectory() && uuid.test(d.name))

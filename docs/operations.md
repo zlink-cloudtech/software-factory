@@ -64,7 +64,7 @@ factory status
 
 - **处理一批**。`factory run` 处理当前可执行工单后退出。如果存在 `held`、`failed`、`needs-human` 或 `needs-clarification`，退出码为 1。仅有 `rejected`、`pr-ready` 或 `pr-open` 不会导致非零退出。
 - **持续接单**。`factory run --watch` 持续轮询。用 Ctrl+C 停止。收到 `SIGINT` 或 `SIGTERM` 时退出码分别为 130 和 143。
-- **只看进度**。另开终端运行 `factory web --port 0`，打开打印出的本机地址。默认端口 4317，指定 0 自动选端口。仅监听 `127.0.0.1`，`/` 是看板，`/api/board` 提供只读 JSON。标题可见，正文和原始日志隐藏。
+- **只看进度**。在任意目录运行 `factory web`，打开打印出的本机地址。默认汇总[同一存储根下的已登记项目](storage.md#board)。只看当前项目及其配置时，在项目根目录运行 `factory web --current`。默认端口 4317，指定 `--port 0` 自动选端口。仅监听 `127.0.0.1`，`/` 是看板，`/api/board` 提供只读 JSON。标题可见，正文和原始日志隐藏。
 
 ### 重启与重试
 

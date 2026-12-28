@@ -31,7 +31,7 @@ const RUNNERS = TARGETS
 const TEAM_RE = /^[a-z][a-z0-9-]{0,62}$/
 const TICKET_RE = /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i
 
-const HELP = `软件工厂 factory —— 在当前目录（目标项目根目录）运行
+const HELP = `软件工厂 factory —— 项目命令在目标项目根目录运行，汇总看板可在任意目录运行
 
 用法：
   factory build [orca|codex|dsh] [--team <团队>] [--out <目录>]
@@ -70,7 +70,9 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
                                                         默认 software。skill 交付 <name>/SKILL.md，readme 交付 README.md
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
-  factory [--state-dir <绝对路径>] storage status|migrate|backup\n  factory storage migrate [--include-worktrees]       核验后合并旧工作树状态\n  factory storage import-room <目录>                  导入历史派单摘要\n  factory web [--all] [--port <端口>]                           本机只读看板，默认 4317，0 自动分配
+  factory [--state-dir <绝对路径>] storage status|migrate|backup\n  factory storage migrate [--include-worktrees]       核验后合并旧工作树状态\n  factory storage import-room <目录>                  导入历史派单摘要
+  factory web [--all | --current] [--port <端口>]      本机只读看板，默认汇总所有已登记项目，--current 只看当前项目
+                                                        默认端口 4317，0 自动分配
   factory advise <id>                                   估计待审候选需额外专家复核的概率，仅提供建议，不改变工单状态
                                                         requestedModel 为请求模型，model 为服务返回的模型标识
   factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
@@ -614,10 +616,12 @@ const commands = {
   },
 
   async web(args) {
-    const { values } = parse(args, { all:{type:'boolean'}, port: { type: 'string', default: '4317' } }, { max: 0 })
+    const { values } = parse(args, { all: { type: 'boolean' }, current: { type: 'boolean' },
+      port: { type: 'string', default: '4317' } }, { max: 0 })
+    if (values.current && values.all) fail('--current 和 --all 不能同时使用')
     if (!/^\d+$/.test(values.port) || Number(values.port) > 65535) fail('端口必须为 0 到 65535 之间的整数')
     const { serve } = await load('web.mjs')
-    const server = await serve(root, values.all ? {} : loadConfig(), { port: Number(values.port), all:values.all })
+    const server = await serve(root, values.current ? loadConfig() : {}, { port: Number(values.port), all: !values.current })
     onInterrupt = () => server.close()
     print(`只读看板 http://127.0.0.1:${server.address().port}/  按 Ctrl+C 关闭`)
   },

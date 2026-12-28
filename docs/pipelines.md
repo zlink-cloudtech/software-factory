@@ -91,6 +91,8 @@ Depends on: none
 | `candidate` | 核对复验结果和 `pr`。已关联请求时到远端确认状态 |
 | `quarantined` | 租约过期、复验失败或执行结果不明时，先核对工作树、提交及远端请求 |
 
+当 Issue 同时标有 `factory:ready` 和 `factory:blocked` 时，先核对本次执行。看板的工单详情能标出受保护路径拦截和实现阶段超时，隐藏具体路径和原始错误。在执行端用 `factory status` 核对本次工单，再检查保留的工作树。若任务必须改动 `protectedPaths` 中的文件，请交由维护者处理。若执行超时，先确认原进程已退出。
+
 需要人工恢复时先停止调度器。只有 `quarantined` 或 `candidate` 任务可以按当前分配执行 `factory pipeline retry <key> <fence>` 或 `factory pipeline cancel <key> <fence>`。重试要求授权仍有效且未关联 PR。远端写入结果不明时先核实，避免重复提交。
 
 <a id="workers"></a>

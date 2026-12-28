@@ -168,7 +168,7 @@ test('dotted dependencies appear on the board, SIGTERM closes the server', { tim
   assert.equal(factory(cwd, 'init').status, 0)
   assert.equal(factory(cwd, 'add', 'GW.1', 'title', 'body').status, 0)
   assert.equal(factory(cwd, 'add', 'GW.2', 'title', 'body', '--after', 'GW.1').status, 0)
-  const child = spawn(process.execPath, [bin, 'web', '--port', '0'], { cwd })
+  const child = spawn(process.execPath, [bin, 'web', '--current', '--port', '0'], { cwd })
   t.after(() => child.kill('SIGKILL'))
   const [output] = await once(child.stdout, 'data')
   const url = output.toString().match(/http:\/\/127\.0\.0\.1:\d+\//)[0]
