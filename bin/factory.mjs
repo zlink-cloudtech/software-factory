@@ -23,6 +23,24 @@ captureApprovalKeys()
 
 const source = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
 const root = process.cwd()
+// Version is a command-line short circuit: it reports the package that runs
+// this file and ignores --state-dir, project state, network and telemetry.
+if (process.argv.slice(2).some(arg => arg === '--version' || arg === '-V')) {
+  let pkg
+  try {
+    pkg = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))
+  } catch (err) {
+    console.error(`错误：无法读取 factory CLI 的 package.json（${join(source, 'package.json')}）：${err.message}`)
+    process.exit(1)
+  }
+  const { name, version } = pkg ?? {}
+  if (typeof name !== 'string' || !name.trim() || typeof version !== 'string' || !version.trim()) {
+    console.error(`错误：无法读取 factory CLI 的包名或版本（${join(source, 'package.json')} 缺少 name 或 version）`)
+    process.exit(1)
+  }
+  process.stdout.write(`${name} ${version}\n`)
+  process.exit(0)
+}
 const {telemetry:createTelemetry} = await import('../src/telemetry.mjs')
 const telemetry = createTelemetry()
 // Keep draft text, answers and quoted findings in explicit spec inspection.
@@ -93,6 +111,7 @@ const HELP = `软件工厂 factory —— 项目命令在目标项目根目录�
   factory run [--watch]                                 执行工单队列；存在 held/failed/needs-human 时退出码非零
   factory metrics [--all] [--hours 48 | --days 30]                          比较相邻两个窗口的阶段用量、耗时与失败次数
   factory retro [--write | --all]                               生成复盘；--write 写入文件
+  factory --version | -V                                显示当前 CLI 的包名和版本号
   factory help | -h | --help                            显示本帮助
 
 默认使用 standard。团队定义位于 ${join(source, 'teams')}。
