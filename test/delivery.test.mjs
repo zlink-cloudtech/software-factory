@@ -26,7 +26,7 @@ function fixture(t,provider='gh') {
       provider==='gh'?'github.com':'gitlab.com','--method'])
     const url = path.replace(/^(repos\/org\/repo|projects\/org%2Frepo)/,'').split('?')[0]
     state.calls.push(url)
-    if (method==='PUT' || (method==='POST' && (provider==='glab' || fields[1].startsWith('query=mutation')))) {
+    if (method==='PUT' || (method==='POST' && (provider==='glab' || url.startsWith('/actions/') || fields[1].startsWith('query=mutation')))) {
       state.writes.push({method,url,fields})
       return JSON.stringify(state.onWrite?.()??{})
     }
@@ -306,6 +306,80 @@ test('operator and project authority are checked again before writing',async t=>
   m.responses['/merge_requests/7/resource_label_events']=()=>[
     {id:1,label,action:'add',user:{username:'ops',bot:true,state:'active'}}]
   assert.equal((await m.scan()).reason,'unauthorized')
+})
+
+function unassignedRunner(t) {
+  const s=gh(t)
+  s.node.commits.nodes[0].commit.statusCheckRollup.state='FAILURE'
+  const run={id:71,name:'ci',app:{id:9,slug:'github-actions'},head_sha:head,status:'completed',conclusion:'cancelled'}
+  s.job={...run,head_branch:'feature',runner_id:0,runner_name:'',steps:[],run_id:91,run_attempt:1,
+    check_run_url:'https://api.github.com/repos/org/repo/check-runs/71'}
+  s.workflow={id:91,run_attempt:1,status:'completed',conclusion:'failure',event:'pull_request',
+    head_sha:head,head_branch:'feature',head_repository:{full_name:'org/repo'},pull_requests:[{number:7}]}
+  s.notes=[{path:'.github',annotation_level:'failure',
+    message:'The job was not acquired by Runner of type hosted even after multiple attempts'}]
+  Object.assign(s.responses,{
+    ['/commits/'+head+'/check-runs']:()=>({total_count:1,check_runs:[run]}),
+    '/actions/jobs/71':()=>s.job,'/actions/runs/91':()=>s.workflow,
+    '/check-runs/71/annotations':()=>s.notes
+  })
+  return s
+}
+
+test('GitHub retries only an unassigned hosted job once and waits for new checks',async t=>{
+  const s=unassignedRunner(t)
+  assert.deepEqual(await s.scan(),{number:7,head,base,status:'waiting',reason:'infrastructure',attempt:1})
+  assert.equal((await s.scan()).reason,'retry-unconfirmed')
+  assert.deepEqual(s.writes,[{method:'POST',url:'/actions/jobs/71/rerun',fields:[]}])
+  s.workflow.run_attempt++
+  assert.equal((await s.scan()).reason,'ci-unknown')
+  assert.equal(s.writes.length,1)
+})
+
+test('GitHub only retries a complete batch of verified hosted runner cancellations',async t=>{
+  const s=unassignedRunner(t)
+  const rules=s.responses['/rules/branches/main']()
+  rules[1].parameters.required_status_checks.push({context:'ci2',integration_id:9})
+  const second={...s.job,id:72,name:'ci2',check_run_url:'https://api.github.com/repos/org/repo/check-runs/72'}
+  const jobs=[s.job,second]
+  const other={...s.job,id:73,name:'other',conclusion:'failure'}
+  const all={total_count:3,jobs:[...jobs,other]}
+  Object.assign(s.responses,{
+    '/rules/branches/main':()=>rules,
+    ['/commits/'+head+'/check-runs']:()=>({total_count:2,check_runs:jobs}),
+    '/actions/jobs/72':()=>second,'/check-runs/72/annotations':()=>s.notes,
+    '/actions/runs/91/jobs':()=>all
+  })
+  assert.equal((await s.scan()).reason,'ci-unknown')
+  other.conclusion='success'
+  all.total_count=101
+  assert.equal((await s.scan()).reason,'ci-unknown')
+  all.total_count=3
+  second.runner_id=54
+  assert.equal((await s.scan()).reason,'ci-unknown')
+  second.runner_id=0
+  assert.equal((await s.scan()).reason,'infrastructure')
+  assert.equal((await s.scan()).reason,'retry-unconfirmed')
+  assert.deepEqual(s.writes,[{method:'POST',url:'/actions/runs/91/rerun-failed-jobs',fields:[]}])
+})
+
+test('GitHub never replays ordinary cancellations, stale jobs or revoked grants',async t=>{
+  for (const change of [
+    s=>s.job.steps.push({name:'test'}),s=>s.job.runner_id=33,s=>s.job.head_sha=base,
+    s=>s.workflow.event='push',s=>s.workflow.pull_requests=[],s=>s.workflow.head_branch='other',
+    s=>s.workflow.status='in_progress',s=>s.notes[0].message='Cancelled by a user',
+    s=>s.notes.push({...s.notes[0]}),s=>s.options.beforeSubmit=()=>false,
+    s=>s.options.beforeSubmit=()=>{s.pr.labels=[];return true}
+  ]) {
+    const s=unassignedRunner(t)
+    change(s)
+    assert.equal((await s.scan()).status,'blocked')
+    assert.equal(s.writes.length,0)
+  }
+  const s=unassignedRunner(t)
+  s.onWrite=()=>{throw Error('lost response')}
+  for (let i=0;i<2;i++) assert.equal((await s.scan()).reason,'retry-unconfirmed')
+  assert.equal(s.writes.length,1)
 })
 
 test('only explicit infrastructure job failures are retried once per job and three times per SHA',async t=>{

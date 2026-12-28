@@ -140,6 +140,9 @@ export function gitlab({api,page,repository,baseBranch,allowed}) {
       repo.merge_trains_enabled===next.merge_trains_enabled && repo.merge_method===next.merge_method
   }
   const cancel = ({number})=>api('/merge_requests/'+number+'/cancel_auto_merge','POST')
-  const retry = job=>api('/jobs/'+job+'/retry','POST')
+  async function retry(job) {
+    const result = await api('/jobs/'+job+'/retry','POST')
+    return positive(result.id) && result.id!==job
+  }
   return {list,read,events,operator,inspect,submit,queued,unchanged,cancel,retry,repairSource}
 }
