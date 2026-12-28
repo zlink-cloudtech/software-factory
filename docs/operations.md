@@ -65,13 +65,32 @@ factory update agents dsh
 
 - **Orca** 刷新项目文件、已绑定机器人的技能和工厂已托管的 `SOUL.md`，保留 `bot.json`、机器人 ID、会话和群。只安装项目文件时仅更新项目。显式指定 `orca` 才可添加 `--team-name` 或 `--bot-prefix`。可单独使用，也可同时使用。它们只用于精确核对当前项目的原生绑定，不能改名、改绑或选择历史实例。上例适用于团队名为 `MyName` 且前缀为 `MyName Dev` 的安装。未绑定、参数重复或名称不匹配时，命令在下载和写入前停止。旧版具名团队如缺少固定 ID，先用 `factory bots --native` 核对成员，再用 `factory install orca --bots --wait` 绑定现有机器人。
 - **Codex** 刷新 `.codex/agents/` 和 `.factory/tools/codex/`。默认保留已激活插件的缓存。显式指定 `codex --activate` 会在项目更新后调用 Codex 注册本地市场并启用插件，刷新缓存。若激活失败，项目文件已更新，核对市场来源后可重试同一命令。
-- **DSH** 原地更新 `.factory/tools/dsh/`，保留已有 profile 的链接和登记。不会重启 DSH，下次启动时加载新技能。
+- **DSH** 原地更新 `.factory/tools/dsh/`，保留已有 profile 的链接和登记。更新已链接的插件前，会调用本机 DSH 预检各关联 profile 的候选组合。旧版仅有技能的插件也会获得 Agent Preset。重启 DSH 并新建会话后使用，已有会话保留原组合。
 
 ### 平台原生启用
 
 Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管理器，使用 `factory install codex --activate` 或 `factory install orca --activate`。Codex 将项目登记为本地市场并安装插件。Orca 如果要求审批，请核对来源、权限和内容，用它提供的指纹执行 `factory install orca --activate --approve <fingerprint>`。插件内容变化时旧指纹会失效。
 
-`factory install dsh` 默认把 `.factory/tools/dsh` 项目包通过 `dsh plugin --profile web add link:<project/.factory/tools/dsh>` 原生注册到 DSH 的 `web` profile。该步骤需要本机 `dsh` 命令，可能触发 profile 重启，`.factory/tools/dsh` 目录须保留。同名包重装时链接到当前项目。可用 `--profile headless` 注册到其他 profile，`--project-only` 只安装项目包不调用 DSH，`--dry-run` 不调用 DSH。`factory install dsh` 的注册确认失败时项目文件已安装，修复后重试即可。
+#### DSH 预设和技能
+
+在目标项目运行 `factory install dsh`。默认只向 DSH 的 `web` profile 注册一个本地插件，预设和技能都来自 `.factory/tools/dsh`，请保留此目录。重启 DSH Web 并新建会话。内置预设和默认模型保持原样，工厂技能仅挂载在工厂预设内。
+
+在 DSH Web 新建会话，选择 Agent Preset **Software Factory · standard**（默认团队，ID 为 `software-factory.standard`）。例如，请协调员分别委派产品与技术规划，再汇总差异。协调员通过原生 `subagent` 的 `agent_preset` 委派 `spec`、`tech`、`build`、`review` 和 `repair`。每个岗位也可手选。`approve` 仅供人工按需选择，用于整理证据，无审批权。需要 DSH 共享任务板时，在会话中开启 Team。插件将岗位技能和预设一起注册，保留你的默认预设、模型和权限配置。
+
+子任务共享当前工作区。仅在已分配的隔离工作树里授权实现或修复。其他岗位的预设不添加写文件和 Shell 工具。手选预设无法强制只读，宿主插件可能提供额外工具，请核对 DSH 会话的实际权限。交付继续由 `factory start` 调度 `dsh headless` 并执行机器门禁，Team 任务板不触发提交或合并。
+
+#### Headless、更新与移除
+
+需要命令行岗位时单独运行 `factory install dsh --profile headless`。它只注册到 `headless`。这个入口沿用逐岗调度和默认模型，不提供预设选择参数。配置好模型后，可从项目根目录试用只读岗位。
+
+```sh
+dsh headless --json --permission-mode read-only --approval-policy never 'Load standard-dsh-spec and list questions to clarify before exporting a report'
+```
+
+- 用 `factory install dsh --dry-run` 查看项目计划。预览不调用 DSH。`--project-only` 只部署项目文件，不注册新链接。已链接的目录仍受保护。
+- 用 `factory update agents dsh` 原地刷新旧插件，保留登记和链接。多个 profile 共用同一目录时先统一更新，再按需安装。已在运行的会话需要重新打开。
+- 工厂写入前会检查受管文件和 DSH 有效组合。若提示冲突，先备份个人修改，用 `dsh --profile web --dump-config` 在本机核对同名预设、重复 ID 和禁用补丁。恢复受管文件及原有链接，或选择独立 profile。不要把完整配置贴到公开工单。
+- 移除时按目标执行 `dsh plugin --profile web remove software-factory-standard-dsh` 或 `dsh plugin --profile headless remove software-factory-standard-dsh`。保留其他 profile 还在用的目录。自定义团队请替换包名中的 `standard`。
 
 `factory install codex` 生成的 `.factory/tools/codex` 是 Codex 原生插件目录，用户在 Codex 原生插件市场中选择启用。
 
