@@ -6,7 +6,11 @@ Start in a project chat. Ask the coordinator to turn a short request into a tick
 
 ## 1. Find the project coordinator
 
-Open the target project in Codex. Enable `factory-standard` in the plugin marketplace and check that the `standard-coordinator` skill is available. If it is missing, check the [project setup](../README.en.md#getting-started) and [plugin activation](operations.en.md#enabling-natively-on-the-platform).
+Open the target project in Codex and go to **Plugins**. Search for `factory-standard` at ①, open the matching plugin at ② and make sure it is enabled. Return to the project chat and look for the `standard-coordinator` skill.
+
+![Codex Plugins with the search field at ① and the factory-standard result at ②](images/codex-plugin.png)
+
+If you get no results, check [project setup](../README.en.md#getting-started) and [marketplace registration](operations.en.md#enabling-natively-on-the-platform).
 
 Send this in a new chat. Substitute a small change from your own project if you prefer.
 

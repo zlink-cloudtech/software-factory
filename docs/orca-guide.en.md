@@ -6,7 +6,11 @@ Use a factory group already bound to your project. The machine owner can submit 
 
 ## 1. Send a request in the main group conversation
 
-Open the project group. Check that **Reply** targets your team’s Coordinator, usually the default in new groups. As the machine owner, send the following as plain text in the main conversation. Omit quote markers, screenshots and forwarded content. Avoid side threads.
+Open the project group. Check **Replies** at ① below the message field. If it already shows your team’s **Coordinator**, keep it. If it shows the Approver or another role, select the Coordinator from the menu. The team prefix may differ.
+
+![Orca group composer with the Coordinator selected in the Replies menu at ① and the message field at ②](images/orca-reply.png)
+
+As the machine owner, send the following plain text in the main group conversation at ②. Omit quote markers, screenshots and forwarded content. Avoid side threads.
 
 > Submit a request: Add an order date filter to the order list. Include both dates. Include every order on the selected day. Keep other filters when clearing the dates.
 

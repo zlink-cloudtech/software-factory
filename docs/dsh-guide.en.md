@@ -6,7 +6,11 @@ Where does a single day start and end? Ask the product planner what store staff 
 
 ## 1. Choose the factory preset
 
-Start a **new session** in DSH Web. Under **Agent Preset**, select **Software Factory · standard**, the default team’s coordinator. If it is missing, check [Web registration](operations.en.md#dsh-presets-and-skills), restart DSH Web and start a fresh session. A plugin installed only for `headless` will not appear here.
+Start a new session in DSH Web. Open the mode menu above the composer at ① (Standard mode in the screenshot). Select ② **Software Factory · standard**, the coordinator preset with no role suffix.
+
+![DSH Web with the mode menu at top left, the coordinator option on the right and the selected preset at bottom left](images/dsh-preset.png)
+
+Once the same preset appears at ③, select an available model and enter your request. If the preset is missing, check [Web registration](operations.en.md#dsh-presets-and-skills), restart DSH Web and start a fresh session. A plugin installed only for `headless` will not appear here.
 
 ## 2. Give each planner a question
 

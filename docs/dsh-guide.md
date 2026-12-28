@@ -6,7 +6,11 @@
 
 ## 1. 选择工厂预设
 
-在 DSH Web **新建会话**，在 **Agent Preset** 中选择 **Software Factory · standard**。这是默认团队的协调员。找不到时，确认插件已[注册到 Web](operations.md#dsh-预设和技能)，重启 DSH Web，再开一个新会话。只安装到 `headless` 的插件不会出现在这里。
+在 DSH Web 新建会话。点开输入框上方的 ① 模式菜单（图中为“标准模式”），选择 ② **Software Factory · standard**。这是协调员，名称后面没有岗位后缀。
+
+![DSH Web 预设选择过程，左上为模式菜单，右侧为协调员选项，左下为选中后的输入框](images/dsh-preset.png)
+
+看到 ③ 显示同名预设后，选择可用模型，再输入需求。如果菜单里没有工厂预设，确认插件已[注册到 Web](operations.md#dsh-预设和技能)，重启 DSH Web 并新建会话。只安装到 `headless` 的插件不会出现在这里。
 
 ## 2. 让两个岗位各查一个问题
 

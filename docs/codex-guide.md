@@ -6,7 +6,11 @@
 
 ## 1. 找到项目里的协调员
 
-在 Codex 打开要改的项目，在插件市场启用 `factory-standard` 插件，确认能找到 `standard-coordinator` 技能。如果找不到，先检查[项目安装](../README.md#首次接入)和[插件启用状态](operations.md#平台原生启用)。
+在 Codex 打开目标项目，进入**插件**。在 ① 搜索 `factory-standard`，点开 ② 同名插件，确认已启用。回到项目会话，确认能找到 `standard-coordinator` 技能。
+
+![Codex 插件页，① 为搜索框，② 为 factory-standard 插件](images/codex-plugin.png)
+
+如果没有搜索结果，先核对[项目安装](../README.md#首次接入)和[插件市场登记](operations.md#平台原生启用)。
 
 在新会话里发送下面这段话。可以换成你自己项目里的一处小改动。
 
