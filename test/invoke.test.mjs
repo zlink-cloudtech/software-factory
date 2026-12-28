@@ -223,22 +223,24 @@ test('native usage distinguishes absent counters from measured zero and excludes
 })
 
 test('truncated, malformed and failed native events never expose provider diagnostics', () => {
+  // macOS temporary checkouts have /private/ in legitimate stack frames.
+  const diagnostic = 'PRIVATE_RUNNER_DIAGNOSTIC_7e42'
   for (const [runner,raw] of [
     ['codex',jsonl(message)],
-    ['codex',jsonl(message,{type:'turn.failed',message:'private'})],
-    ['codex',jsonl({type:'item.completed',item:{type:'command_execution',text:'private'}},{type:'turn.completed'})],
-    ['codex',jsonl(message,{type:'turn.completed'})+'\nprivate data'],
-    ['dsh',jsonl({type:'text',text:'private'})],
-    ['dsh',jsonl({...done,reason:{kind:'cancelled'},text:'private'})],
+    ['codex',jsonl(message,{type:'turn.failed',message:diagnostic})],
+    ['codex',jsonl({type:'item.completed',item:{type:'command_execution',text:diagnostic}},{type:'turn.completed'})],
+    ['codex',jsonl(message,{type:'turn.completed'})+'\n'+diagnostic],
+    ['dsh',jsonl({type:'text',text:diagnostic})],
+    ['dsh',jsonl({...done,reason:{kind:'cancelled'},text:diagnostic})],
     ['dsh',jsonl({type:'status',phase:'turn_end',reason:{kind:'failed'}},done)],
-    ['dsh',jsonl({type:'error',message:'private'},done)],
+    ['dsh',jsonl({type:'error',message:diagnostic},done)],
     ['dsh',jsonl(done,done)],
     ['dsh',jsonl({...done,text:' '})],
-    ['dsh','{"type":"tool_result","text":"private']
+    ['dsh','{"type":"tool_result","text":"'+diagnostic]
   ]) {
     assert.throws(() => nativeResult(runner,raw), error => {
       assert.equal(error.message,runner+' 未返回有效的完成事件')
-      assert.doesNotMatch(error.stack,/private/)
+      assert.ok(!error.stack.includes(diagnostic))
       return true
     })
   }
