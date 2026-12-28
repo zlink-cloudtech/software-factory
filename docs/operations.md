@@ -14,7 +14,8 @@ factory install <orca|codex|dsh> [--dry-run] [--team team] [--bots] [--takeover]
 factory install orca [--team template] [--team-name "display name"] [--bot-prefix prefix] [--project-only] [--dry-run]
 factory install orca --team-name MyName --setup [--dry-run]
 factory install orca --bots --wait
-factory group [--dry-run | --wait]
+factory group [--dry-run | --wait | --confirm <digest>] [--foreground]
+factory intake --check
 factory install dsh [--profile name | --project-only] [--dry-run] [--team team]
 factory install codex --activate
 factory install orca --activate [--approve fingerprint]
@@ -83,6 +84,31 @@ Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管�
 `factory install orca` 生成项目版 Orca 配置、七份岗位定义与原生侧栏。七个岗位的 `SOUL.md` 和 `SKILL.md` 位于 `.factory/tools/orca/bots/<role>/`，项目级 `orca.yaml` 提供启动命令，`orca-plugin.json` 提供静态侧栏。安装默认只在项目内写入，不需要预建原生 bot，也不改 `HOME`。
 
 在普通终端运行 `factory run --watch` 即可。执行队列的是独立的 `factory run` 进程。默认运行器由 `runner` 指定，`runners` 可按岗位覆盖。任何岗位使用 `orca` 都要求已命名的活动实例、七个不同的已绑定机器人 ID 和对应的本机原生群。核验失败时不会领取工单，也不会改走私聊。
+
+### 在群里提需求和查进度
+
+新建的群由本队 Coordinator 默认接待。打开群主对话，直接发送纯文字，无需提及机器人。已有群若由 Approver 接话，可先显式提及本队 Coordinator。提及其他岗位适合咨询，不会自动登记。只认工厂返回的工单 ID 和状态，拆分建议本身没有入队。
+
+| 机主想做什么 | 群消息示例 | 核对结果 |
+|---|---|---|
+| 登记需求 | `factory CLI需要支持查看版本` | 收到唯一的 `ORCA-…`、类型、入口和队列状态。歧义消息会先收到摘要和确认码，在 24 小时内用下一条消息回复 `确认提交 ABCD1234`，替换示例码。 |
+| 澄清 | `ORCA-0123456789abcdef R1 Q1 A Q2 保留原输出` | 用实际工单号、轮次和题号回答。支持逐题、同轮多题和按题号跳答。并行时若提示选择，回复目标工单号。旧轮次须重新查询。 |
+| 查进度 | `查进度 ORCA-0123456789abcdef` 或 `查进度 #31` | 按工单或关联 Issue 查看阶段、下一步及已知 PR。CLI 工单沿用原入口作答。 |
+| 恢复 | `查进度` | 按提示补编号。回执不明时先用 `factory status` 核实，避免重发。服务离线时已入队的工单会等待领取。 |
+
+机主可用 `factory group --dry-run` 查看 `reply.current` 与 `reply.expectedName`。普通升级保留已有选择。校准时打开目标群，在输入框的 **回复** 菜单选择本队 Coordinator，或核对预览后在该群打开时执行 `factory group --confirm <digest>`。macOS 拒绝后台菜单时，机主可在命令末尾显式加 `--foreground`，这会占用前台。锁屏或校验失败时先恢复界面，再重新预览。核对 `reply.status` 为 `ready`，群成员齐全只证明绑定成功。
+
+在受信任的主分支配置[三条生产线](pipelines.md)后，更新已绑定机器人并检查入口，然后常驻运行需求线。
+
+```sh
+factory update agents orca
+factory intake --check
+factory planning run --watch
+```
+
+若由另一份检出运行服务，在安装项目的 `.factory/local.json` 中用 `orcaIntakeRoot` 指向其绝对路径。两边必须绑定同一仓库及七个相同岗位 ID。不要将本机路径提交入库。只有需求服务可以发出原群澄清与正式 Issue 通知，入池后仍须人工标就绪。
+
+`factory intake --message <UUID>` 仅供 Coordinator 使用，UUID 来自本次原生唤醒头。首版只处理本机机主在绑定群主对话中发给单个 Coordinator 的当前文字消息，不支持图片、子线程、转发和机器人代答。不要在群内提供凭据。以上为隔离验收示例，真机需另核对回读、消息回执与看板是否一致。
 
 ### 项目团队实例
 

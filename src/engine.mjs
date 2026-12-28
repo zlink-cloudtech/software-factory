@@ -42,7 +42,7 @@ function save(root, item, create = false, event) {
   return saveTicket(storage(root,{create:true}),item,create,event ?? {at:item.updatedAt,stage:item.state})
 }
 
-export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type, entry, needsHuman = false}) {
+export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type, entry, needsHuman = false, origin}) {
   validId(id)
   if (typeof title !== 'string' || !title.trim() || typeof body !== 'string' ||
       typeof needsHuman !== 'boolean' || !Array.isArray(dependsOn)) throw Error('Invalid ticket')
@@ -52,7 +52,8 @@ export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type,
       throw Error('Unknown dependency: ' + dep)
   }
   type = requirementType(type,kind)
-  return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),type,entry:planningEntry(type,entry),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
+  return save(root, {id,title,body,needsHuman,kind:ticketKind(kind),type,entry:planningEntry(type,entry),
+    ...(origin && {origin}),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
 }
 export function status(root) {
   return readTickets(storage(root)).map(item => {
@@ -97,17 +98,35 @@ export function retry(root, id) {
     if (item.external || item.id !== id || !['failed','held'].includes(item.state)) throw Error('Only failed/held tickets may retry')
     const {title,body,dependsOn,createdAt,attempt,needsHuman} = item
     return save(root, {id,title,body,needsHuman,kind:ticketKind(item.kind),type:requirementType(item.type,item.kind),
-      entry:item.entry,planning:item.planning,issue:item.issue,dependsOn,createdAt,attempt,state:'queued'})
+      entry:item.entry,planning:item.planning,issue:item.issue,origin:item.origin,dependsOn,createdAt,attempt,state:'queued'})
   } finally { release() }
 }
 
 export function answerSpec(root,id,questionId,value) {
+  return answerBatch(root,id,[{questionId,value}],true)
+}
+
+// All answers for one message commit together under the same lock as CLI
+// answers. A stale member invalidates the batch before anything is saved.
+export function answerBatch(root,id,batch,sequential=false) {
   if ('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) throw Error('工人不能代答澄清问题')
   const release = acquire(root,'retry-' + validId(id))
   try {
     const item = ticket(root,id)
     if (item.id !== id || item.state !== 'needs-clarification') throw Error('工单未等待澄清')
-    answer(item.planning,questionId,value)
+    if (!Array.isArray(batch) || batch.length < 1 || batch.length > 5) throw Error('Invalid answer batch')
+    const plan=item.planning
+    if (!sequential) {
+      const offset=plan.answers.filter(a=>a.round===plan.pending.round).length
+      const active=[plan.pending,...(plan.remaining ?? [])].map((q,i)=>({...q,position:q.position ?? offset+i+1}))
+      const order=batch.map(a=>a.questionId)
+      const selected=order.map(key=>active.find(q=>q.questionId===key))
+      if (selected.some(q=>!q) || new Set(order).size!==order.length) throw Error('请重新核对当前问题')
+      plan.pending=selected[0]
+      plan.remaining=[...selected.slice(1),...active.filter(q=>!order.includes(q.questionId))]
+    }
+    for (const {questionId,value} of batch) answer(plan,questionId,value)
+    const {questionId} = batch.at(-1)
     if (item.planning.pending) return transition(root,item,item.state,{questionId:item.planning.pending.questionId})
     item.state = 'queued'
     return transition(root,item,'queued',{questionId})
@@ -994,7 +1013,7 @@ export async function developIssue(root,config,invoke,{issue,id,base,signal}) {
   return {id,base,head:item.head,check:candidate.check,review:candidate.review}
 }
 
-export async function run(root, config, invoke, {watch=false,signal,readConfig,autoMerge,workspaces=workspaceProvider(root,config)}={}) {
+export async function run(root, config, invoke, {watch=false,signal,readConfig,autoMerge,onPlanning,workspaces=workspaceProvider(root,config)}={}) {
   root = fs.realpathSync(root)
   if (config.pipelines && (!['gh','glab'].includes(config.pipelines.provider) ||
       config.pipelines.provider !== issuePolicy(config).provider)) throw Error('Planning requires matching external Issue provider')
@@ -1071,7 +1090,12 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,a
       for (const item of [...ready,...items.filter(t=>t.state === 'queued')]) {
         if (active.size >= concurrency || signal?.aborted) break
         if (active.has(item.id) || !item.dependsOn.every(id=>done.has(id))) continue
-        const job = processTicket(root,config,invoke,item,serialize,signal,allocate,leases,readConfig)
+        const job = processTicket(root,config,invoke,item,serialize,signal,allocate,leases,readConfig).then(async () => {
+          if (!config.pipelines || !item.origin || !onPlanning || signal?.aborted) return
+          // An unavailable room must never turn a durable Issue into a retry.
+          try { await onPlanning(item) }
+          catch { console.error('群通知未确认，请按工单 ID 查询进度。', item.id) }
+        })
         active.set(item.id,job)
         job.then(() => finished(item.id), err => finished(item.id,err))
       }

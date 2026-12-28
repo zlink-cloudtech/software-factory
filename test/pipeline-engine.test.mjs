@@ -158,3 +158,36 @@ test('without pipelines the existing local workflow still builds, reviews and in
   assert.equal(readFileSync(join(root,'result'),'utf8'),'implemented')
   assert.equal(existsSync(log),false)
 })
+
+test('group receipt, clarification, independent spec gate and Issue notification share a single ticket',operator,async t=>{
+  const {intake,notifyRoom}=await import('../src/adapters/orca-intake.mjs')
+  const {randomUUID}=await import('node:crypto')
+  const {root,log}=fixture(t)
+  const locate=()=>({groupId:'one',botId:'coordinator',sessionId:'group'})
+  const send=text=>intake(root,config,{}, {message:randomUUID()},{
+    verify:()=>{},locate,receive:(_,id)=>({id,text,createdAt:Date.now()})
+  })
+  const notifications=[]
+  const onPlanning=item=>notifyRoom(root,config,{},item,undefined,{
+    locate,post:(_,request)=>notifications.push(request)
+  })
+  const initial=send('factory CLI需要支持查看版本')
+  const [pending]=await run(root,config,async input=>input.phase==='clarify' ?
+    {text:JSON.stringify({questions:[{question:'Which version format?'}]})} : specReply(input),{onPlanning})
+  assert.equal(pending.state,'needs-clarification',pending.error)
+  assert.equal(notifications.length,1)
+  assert.ok(!existsSync(log))
+  assert.equal(send('查进度 '+initial.id).questions.length,1)
+  assert.equal(send(initial.id+' R1 Q1 SemVer').state,'queued')
+  const phases=[]
+  const [plan]=await run(root,config,async input=>{
+    phases.push(input.phase)
+    return specReply(input)
+  },{onPlanning})
+  assert.deepEqual(phases,['clarify','tech','spec-check'])
+  assert.equal(plan.state,'planned',plan.error)
+  assert.equal(send('查进度 #42').id,initial.id)
+  assert.equal(notifications.length,2)
+  assert.ok(notifications.every(n=>n.prompt.includes(initial.id) && !n.prompt.includes('SemVer')))
+  assert.equal(readFileSync(log,'utf8').split('POST ').length,2)
+})

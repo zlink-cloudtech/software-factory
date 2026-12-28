@@ -109,3 +109,27 @@ export function readTurn(seat, token, db = database, expectedPrompt) {
   }
   return { ...result, text:turn.reply }
 }
+
+// Resolve the room-message UUID in Orca's wake envelope. Never consume a
+// turn by timestamp, nor interpret a peer relay or automation as the owner.
+export function ownerEvent(seat, id, db = database, now = Date.now()) {
+  if (typeof id!=='string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw Error('缺少本次原生群消息 ID。')
+  const key = "CAST(X'" + Buffer.from(id).toString('hex') + "' AS TEXT)"
+  const {room,messages:m} = snapshot(db,seat.groupId,
+    "json((SELECT record FROM bot_group_messages WHERE group_id=g.id AND id=" + key + "))")
+  const members = verifyRoom(room,seat)
+  const turn = m?.turns?.[0]
+  const allowed = new Set(['id','groupId','author','text','followUps','createdAt','turns'])
+  if (room.hostId!=='local' || !members.some(m=>m.botId===seat.botId && m.sessionId===seat.sessionId) ||
+      id!==m?.id || m.groupId!==seat.groupId || Object.keys(m).some(k=>!allowed.has(k)) ||
+      m.author?.kind!=='owner' || Object.keys(m.author).length!==1 ||
+      !Array.isArray(m.turns) || m.turns.length!==1 || !valid(turn?.operationId) ||
+      turn.botId!==seat.botId || turn.botName!==seat.botName || turn.sessionId!==seat.sessionId ||
+      turn.handedOff?.length || turn.outcome!==undefined || typeof m.text!=='string' || !m.text.trim() ||
+      !Number.isSafeInteger(m.createdAt) || now<m.createdAt || now-m.createdAt>10*60*1000) {
+    throw Error('无法核实当前机主消息。请在原群主对话向本队 Coordinator 发送纯文字。')
+  }
+  const name = '@'+seat.botName
+  const text = m.text.startsWith(name) && /^\s/.test(m.text.slice(name.length)) ? m.text.slice(name.length).trim() : m.text
+  return {id,text,createdAt:m.createdAt}
+}

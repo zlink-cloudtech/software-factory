@@ -5,9 +5,11 @@ import { inspectRoster, purpose } from './roster.mjs'
 import { withDesktop } from './orca-groups.mjs'
 
 export function setupPlan(team, instance) {
+  const names = botMap(team, undefined, instance)
   return {
     group: orcaGroupName(instance),
-    bots: Object.entries(botMap(team, undefined, instance)).map(([role, name]) =>
+    newGroupReply: names.coordinator,
+    bots: Object.entries(names).map(([role, name]) =>
       ({ role, name, purpose: purpose(team, role) }))
   }
 }
@@ -39,7 +41,8 @@ export async function guideSetup(team, instance, {
     }
     if (report.ready) return report
     if (first) {
-      log('准备 ' + plan.group + '。请在 Orca 核对本机、名称与 Agent，逐个确认 Create bot。Ctrl+C 可退出。')
+      log('准备 ' + plan.group + '。新群默认回复人是 ' + plan.newGroupReply + '，已有群保留原设置。')
+      log('请在 Orca 核对本机、名称与 Agent，逐个确认 Create bot。Ctrl+C 可退出。')
       log('已有创建卡片请先处理，勿重复新建。')
       first = false
     }

@@ -70,11 +70,13 @@ test('ordinary terminal setup previews offline, binds seven new IDs and verifies
   const setup=JSON.parse(preview.stdout).setup
   assert.deepEqual(setup.bots.map(b=>b.name),plan.bots.map(b=>b.name))
   assert.equal(setup.group,'Payments Team')
+  assert.equal(setup.newGroupReply,'Pay Coordinator')
   assert.equal(existsSync(join(cwd,'.factory')),false)
   for (const flag of ['--wait','--project-only','--bots','--takeover']) assert.equal(run(...args,flag).status,2)
   assert.equal(run('codex','--setup').status,2)
   const rows=roster(plan.bots.length).bots
-  const record={name:plan.group,members:rows.map(b=>({botId:b.id}))}
+  const record={id:'room',hostId:'local',revision:1,replyMode:{kind:'bot',botId:'id-approve'},
+    name:plan.group,members:rows.map(b=>({botId:b.id}))}
   const db=join(home,'Library/Application Support/Orca/orchestration.db')
   mkdirSync(dirname(db),{recursive:true})
   execFileSync('sqlite3',[db,"CREATE TABLE bot_groups(id,record); INSERT INTO bot_groups VALUES ('room','"+JSON.stringify(record)+"');"])
@@ -109,16 +111,26 @@ test('ordinary terminal setup previews offline, binds seven new IDs and verifies
   const result=run(...args)
   assert.equal(result.status,0,result.stderr)
   assert.equal(JSON.parse(result.stdout).group.status,'ready')
+  assert.equal(JSON.parse(result.stdout).group.reply.current,'approve')
   const bound=JSON.parse(readFileSync(join(cwd,'.factory/installs/orca.json')))
   assert.equal(bound.orcaBotIds.spec,'id-spec')
   assert.equal(bound.orcaBotIds.tech,'id-tech')
   assert.equal(readFileSync(join(home,'.orca/bots/id-spec/SOUL.md'),'utf8'),'owner')
   assert.equal(run('orca','--setup').status,0)
-  const group=()=>spawnSync(process.execPath,[cli,'group','--wait'],{cwd,env,encoding:'utf8',timeout:5000})
+  const inspect=(...flags)=>spawnSync(process.execPath,[cli,'group',...flags],{cwd,env,encoding:'utf8',timeout:5000})
+  const group=()=>inspect('--wait')
   writeFileSync(log,'')
   const ready=group()
   assert.equal(ready.status,0,ready.stderr)
   assert.equal(JSON.parse(ready.stdout).status,'ready')
+  const groupPreview=JSON.parse(inspect('--dry-run').stdout)
+  assert.equal(groupPreview.reply.expectedName,'Pay Coordinator')
+  assert.equal(groupPreview.reply.status,'mismatch')
+  const confirm=['--confirm',groupPreview.reply.confirmation]
+  assert.equal(inspect('--dry-run',...confirm).status,2)
+  assert.equal(inspect('--wait',...confirm).status,2)
+  execFileSync('sqlite3',[db,"UPDATE bot_groups SET record=json_set(record,'$.revision',2)"])
+  assert.match(inspect(...confirm).stderr,/预览已失效/)
   execFileSync('sqlite3',[db,"UPDATE bot_groups SET record=json_set(record,'$.members[0].botId','replacement')"])
   assert.match(group().stderr,/成员与绑定的岗位/)
   assert.doesNotMatch(readFileSync(log,'utf8'),/computer/)

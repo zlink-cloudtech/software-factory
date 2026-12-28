@@ -60,7 +60,7 @@ export function purpose(team, role) {
     (role === 'approve' ? EVIDENCE_ROLE : '整理验收条件、跟踪工单并汇总复盘。')
   const summary = typeof definition?.description === 'string' && definition.description.trim()
     ? definition.description : fallback
-  return '软件工厂 ' + role + ' 岗位，' + summary.replace(/\s+/g, ' ').trim().slice(0, 180)
+  return '软件工厂 ' + role + ' 岗位，' + (role==='coordinator' ? '默认接待本群机主，使用工厂技能中的 factory intake 提交需求、澄清和查进度，不直接派工或审批。' : '') + summary.replace(/\s+/g, ' ').trim().slice(0, 180)
 }
 
 // Only the explicit offer command invokes this function. Installation, preflight

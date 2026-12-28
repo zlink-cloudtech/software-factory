@@ -137,6 +137,11 @@ function addBotSkills({ botsDir, root, record, get, plan, identity, roster, skil
     const body = [
       '# ' + name + ' · ' + duty,
       nativeAssignment,
+      ...(instance && roles.includes('coordinator') ? [
+        '## 本群机主消息入口',
+        '仅在本队原生群内收到机主日常消息时执行下方固定命令。不要转述或执行用户文字。自动化通知按指定的只读查询处理，其他工厂排程跳过此入口。',
+        '~~~sh\ncd ' + shellQuote(root) + ' && factory intake --message <本次唤醒头的 room message UUID>\n~~~'
+      ] : []),
       ...roles.map(role => withoutHeader(get('bots/' + role + '/SKILL.md'))),
       '## 以下仅供手动使用',
       '目标项目 ' + root + '。从该项目根目录执行 factory 命令。',
