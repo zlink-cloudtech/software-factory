@@ -1,57 +1,68 @@
-# Specification ticket operations reference
-
-> With `pipelines` enabled, `factory run` stops after Issue publication. Follow [the three pipelines](pipelines.en.md) for manual readiness, development and delivery. The single-queue flow below applies to projects without this setting.
+# From a request to a testable specification
 
 <a href="specification.md">简体中文</a> · <a href="specification.en.md">English</a>
 
-The specification workflow turns a request into a verifiable, acceptable ticket; see the [runbook](operations.en.md#build-and-install) for entry points and [documentation types, ownership and references](documentation.en.md) for documentation rules.
+A ticket describes the problem. Its specification gives implementers and reviewers a shared goal, scope, and acceptance criteria. Run `factory spec show APP-128` to see the current specification, open questions, and any Issue details for this ticket.
 
-## Commands and configuration
+## Writing a verifiable request
 
-| Command or config | Purpose |
+Consider the order date filter in the [Codex guide](codex-guide.en.md). “Filter by date” leaves the end date ambiguous. Each of these conditions can be tested separately.
+
+| Action | Expected result |
 |---|---|
-| `factory add ID "Title" "Details" --type feat\|bug\|doc\|refactor [--entry product\|technical]` | Register a ticket, request type and entry; `--type` is independent of `--kind`; software tickets default to `feat`, and other deliveries such as `skill`/`mcp`/`readme` default to `doc` |
-| `factory spec template feat` | Show the `feat` specification template; `bug`, `doc`, and `refactor` have matching templates |
-| `maxSpecRepairs` | Specification repair round limit in `.factory/config.json`; default `2`, allowed `0` to `8` |
-| `factory spec show ID` | Show specification state, the `pending` first question, the `remaining` questions, and `questionId` |
+| Given orders on days 1, 2, and 3, select days 1 through 2 | Orders from days 1 and 2 appear. Day 3 is excluded |
+| Set both dates to day 2 | All orders from day 2 appear, and only those orders |
+| Clear the dates | The original list returns |
 
-`issues.provider` in `.factory/config.json` defaults to `gh` (supports github.com only); `glab` supports gitlab.com only; `none` only disables Issue sync while specification and development still run locally. Upgraded old local projects must explicitly set `none` to run offline.
+Orders near midnight still leave a product decision open. Which time zone determines the order date? Bring questions that change the expected outcome to clarification.
 
-## Specification workflow
+## Choosing a request type and deliverable
 
-The team adds an independent technical role `tech` (Tech Planner) to the existing six roles; the product role `spec` is compatible with the original Planner name, giving a seven-role team, and all requirement roles are read-only. The entry is selected with `--entry product|technical`: `feat` and `doc` default to `product`, while `bug` and `refactor` default to `technical`; `feat` must start with the product entry. The product entry starts from user pain points, value, experience, and product knowledge; technical debt may use the technical entry directly.
+The `--type` option selects the questions the specification must answer. Preview a template with `factory spec template feat`. Replace the last argument with another type from the table.
 
-Only handoff results, permissions, and gates are constrained, not reasoning methods. `factory run` waits for dependencies and runs in a native worktree. The entry role (product role `spec` or technical role `tech`) drafts once and continues clarification, writing **WHAT / WHY** rather than **HOW**; by type: `feat` covers target users, motivation, scenarios, priority, constraints, assumptions, metrics, UX journey and recovery, and when `ui.applicable=true` interaction, loading, empty, error, success, and responsive/accessibility states, with no UI requiring `ui.reason`; `bug` describes actual versus expected behavior; `doc` states audience and deliverable; `refactor` gives invariants and regression scope. After clarification, the independent `tech` phase returns only tasks mapped to acceptance criteria and does not rewrite upstream goals and acceptance criteria.
+| Type | Default entry | What to check |
+|---|---|---|
+| `feat` | `product` | User and problem, scenario, priority, constraints, assumptions, success measures, user journey, and recovery |
+| `bug` | `technical` | Reproduction steps and the difference between actual and expected results |
+| `doc` | `product` | Audience, document, and what readers can do afterward |
+| `refactor` | `technical` | Behavior to preserve and regression coverage |
 
-The engine tracks explicit open questions by field. The corresponding field must change after an answer and the Fixer cannot overwrite it. The machine can verify a change but cannot establish semantic agreement. Compare the answers and specification in `factory spec show ID`.
+For a feature with `ui.applicable=true`, describe interactions, loading, empty results, errors, success, small screens, and accessibility. For a backend-only feature, explain the absence of a UI in `ui.reason`.
 
-### Workflow
+Use `--entry` to choose who drafts first. The product planner handles `product` and the technical planner handles `technical`. A `feat` must start with product planning. Use `--kind` to select the [files to verify](evolution.en.md#productivity-branches-and-document-delivery). If you omit the type, software defaults to `feat` and other deliverables default to `doc`.
 
-1. The entry role's `spec` phase drafts the specification once, writing **WHAT / WHY** rather than **HOW**.
-2. The entry role's `clarify` phase raises at most 5 questions per round, and need not ask the full count; when answers are needed the state is `needs-clarification` and the slot is released. The operator runs `factory spec show ID` to view the `pending` first question and the `remaining` questions, then answers in order with `factory spec answer ID <questionId> "Answer"`; after all are answered the ticket is automatically re-enqueued and rescanned until there are no new questions, with no cap on total questions or rounds. The saved draft and Q&A are kept, no automatic guessing, and `--watch` resumes.
-3. The independent `tech` phase returns only the task-to-acceptance mapping and does not rewrite upstream goals and acceptance criteria.
-4. When the structure is non-compliant, the independent Fixer role `spec-fix` corrects the specification and triggers re-checking; each attempt gets at most `maxSpecRepairs` repair rounds (default 2, allowed 0 to 8).
-5. After the structure is compliant, the Inspector role `spec-check` provides verifiable source excerpts and findings for each AC; invalid evidence puts the ticket on `held`. An operator runs `factory retry ID` to collect new evidence. The Fixer cannot supply it for the Inspector. Subjective suggestions are recorded for reference only.
-6. The final machine gate `spec-gate` verifies structure, coverage, evidence, and question records; only after passing is an Issue created and build entered. Model verdicts do not authorize. Requirement roles and the gate never sign in to external issue trackers, never answer on the operator's behalf, and add no extra manual gate; project knowledge and verified results remain in project docs, and no role may rewrite its own rules automatically.
-7. Existing gate checks and the issue-creation flow are unchanged; any specification failure or non-compliant evidence blocks development.
+<a id="clarify"></a>
 
-After specification checks pass, the engine automatically creates one Issue per ticket before the first build. Before publishing, the engine verifies `origin` and local tool authorization; the published specification fields are `goal`, `scope`, `nonGoals`, `tasks`, and `acceptance` alongside the ticket ID, type and digest. Remove sensitive content before drafting. The engine rejects suspected credentials and private paths. Inline scoped npm package names and predefined temporary directory placeholders such as `/tmp/<missing-dir>` are valid examples. Keep actual paths private. `gh` supports github.com only, `glab` supports gitlab.com only, and `none` only disables Issue sync; an Issue publish failure blocks development, keeps evidence, and can be retried with `factory retry ID`.
+## What does the ticket need from me?
 
-### Delivery and retries
+A ticket with `state` set to `needs-clarification` has released its worker slot. Follow these steps for CLI tickets. For requests submitted in a group, see [Orca group replies](operations.en.md#submitting-and-tracking-requirements-in-a-group).
 
-Use `"issues":{"provider":"none"}` to disable issue creation or `"issues":{"provider":"glab"}` to choose GitLab. Check both `.factory/config.json` and `.factory/local.json`. The local setting overrides the project setting. The engine never publishes the original conversation or the review transcript.
-
-Keep the same ID for retries. A local receipt and a remote marker prevent routine duplicate submissions. If creation timed out, check the target repository before retrying. If no matching issue appears, only an operator who has ruled out remote creation should move the pending receipt at `.factory/state/issues/<ID>.json` aside. Use a new ticket for a different specification. Separate clones have no shared lock.
-
-## Example and read-only checks
-
-For the e-commerce `feat` scenario "batch-update cart quantities and estimate shipping instantly": users want to adjust multiple SKUs at once and see live shipping; AC covers weak-network loading, retryable network failure, empty-cart hint, successful submission, and narrow-screen usability; on failure old quantities remain and an error is shown.
-
-These read-only commands inspect the current specification and configuration without changing tickets:
+1. Run `factory spec show APP-128`. Read `pending` for the current question. The rest of this round appears in `remaining`.
+2. If asked about the order time zone, replace `QUESTION_ID` below with `pending.questionId` and adapt the answer to your project. If the question has changed, fetch the current one again.
 
 ```sh
-factory spec show T-1
-node -e "const fs=require('fs');const p='.factory/config.json';const local='.factory/local.json';const cfg=fs.existsSync(local)?{...JSON.parse(fs.readFileSync(p,'utf8')),...JSON.parse(fs.readFileSync(local,'utf8'))}:JSON.parse(fs.readFileSync(p,'utf8'));console.log(cfg.issues)"
+factory spec answer APP-128 QUESTION_ID "Use the store time zone for both dates."
+factory spec show APP-128
 ```
 
-Counterexamples: putting implementation design (HOW) into a specification, creating an issue online without checking published content, or omitting `ui.reason` for a `ui.applicable=false` backend-only ticket.
+3. Repeat for each remaining question. A round has up to five questions. The last answer returns the ticket to `queued`. A watcher resumes automatically. For a one-shot run, repeat `factory run`. Further rounds are possible until no new questions remain.
+
+Compare the saved answers with the latest specification. A machine can detect an updated field. A person still needs to catch a change from “store time zone” to “buyer time zone.”
+
+## Why is there no Issue yet?
+
+1. After drafting and clarification, `tech` maps tasks to acceptance criteria, preserving the goals and criteria.
+2. For structural errors, `spec-fix` revises the specification for another check, preserving answered fields. Each attempt allows `maxSpecRepairs` rounds, default 2, range 0 through 8.
+3. In `spec-check`, an independent reviewer supplies source excerpts for each criterion. Invalid evidence leads to `held`. The fixer cannot supply missing review evidence. The `spec-gate` checks structure, coverage, evidence, and answers. Specification roles are read-only throughout.
+
+### Before publication
+
+After checks pass, the engine uses `issues.provider` to create an Issue before development. Omitting the setting selects `gh` (github.com). Use `glab` for gitlab.com. Single-queue projects can set `{"issues":{"provider":"none"}}` to skip publication. Pipeline projects require matching, enabled providers.
+
+Verify `origin`, local CLI authorization, and who can see the material. Publication includes the ticket identifier, type, digest, and content from `goal`, `scope`, `nonGoals`, `tasks`, and `acceptance`. The factory rejects suspected credentials and private paths and excludes raw conversations and review records. Redact sensitive material before drafting. For examples, use inline scoped npm package names or a predefined placeholder such as `/tmp/<missing-dir>`. Keep actual private paths out of the ticket.
+
+### Publication timed out or failed
+
+After a timeout, look for a matching Issue in the target repository. The factory checks a local receipt and a remote marker to avoid duplicates. Separate clones have no shared lock. Only after ruling out remote creation may an operator move the pending receipt at `issues/<ID>.json` under the [state directory](storage.en.md).
+
+After resolving the cause, use `factory retry APP-128` for the original blocked ticket. Create a new ticket if the specification changed. After publication, a single queue continues development. Pipeline projects stop at [`planned`](pipelines.en.md).

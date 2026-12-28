@@ -1,48 +1,22 @@
-# Three pipelines and delivery boundaries
+# How tickets move through the three pipelines
 
 <a href="pipelines.md">简体中文</a> · <a href="pipelines.en.md">English</a>
 
-Planning, development and delivery operate independently. Observability spans all three. For entry points see the [runbook](operations.en.md#build-and-install), for current modules see [architecture](architecture.en.md#workflow-core), and for the specification workflow see [specification ticket operations](specification.en.md).
+**Does your ticket say `planned` with no implementation underway?** In projects with `pipelines` enabled, planning ends here. Find the published Issue, check that an operator marked it ready, then see whether the scheduler assigned it. Software Factory itself uses this workflow. For projects without this setting, see the [single-queue runbook](operations.en.md).
 
-## Pipelines and external handoff pools
-
-| Pipeline | Responsibility | External handoff pool |
+| Identifier you have | Where to look | When this part ends |
 |---|---|---|
-| Planning | Product and technical planners map goals to verifiable requirements | Publish an Issue through `gh` or `glab` |
-| Development | One authorized Issue goes to one team for implementation and independent inspection | Submit one PR or MR by default |
-| Delivery | Check risk, approvals, CI and the current base, then confirm the remote result | A PR or MR targets one branch |
+| Local ticket such as `APP-128` | `factory spec show APP-128` | Planning publishes an Issue and records its remote number |
+| Issue number | `key`, `state`, and `reason` in `factory pipeline status` | Development verifies the candidate and opens a pull request (PR) or merge request (MR) |
+| PR or MR number | Remote checks, approvals, and delivery scan results | Delivery verifies the merge on the local base and marks the linked job `done` |
 
-The factory has **no built-in requirements management**: people may also create Issues in `gh`/`glab`. Only an authorized person may mark `factory:ready`, and the mark becomes invalid when the Issue revision changes. Priorities use P0–P3, and dependencies must be complete or merged. One Issue maps to one task; Technical Planner may split subtasks freely; delivery defaults to a unified PR. System handoffs occur only through the Issue and PR external pools.
+[Configure](#setup) · [Authorize development](#ready) · [Verify delivery](#deliver) · [Recover a job](#recovery) · [Use multiple machines](#workers)
 
-## Planning and knowledge
-
-- Product and technical planners divide the work: one draft, at most 5 clarification items per round, and after all are answered scanning continues until no new items remain; after clarification the independent `tech` phase outputs only tasks and the acceptance mapping.
-- Structural problems go to the independent `spec-fix` for revision; the Inspector `spec-check` provides verbatim excerpts for each item, and an Issue is created only after the machine gate passes. Gate checks, issue creation, and blocking on failure remain unchanged.
-- Product and technical knowledge bases use L0–L2 progressive disclosure: L0 is the cross-system overview, L1 subsystem boundaries, and L2 implementation details; teams may reuse verified conclusions in the project knowledge base but cannot assume automatic mastery of history.
-
-## Iteration plan and acceptance
-
-1. **Planning** — stop at Issue publication. Check manual grants, revisions and priority on both hosts. An unapproved Issue must never start a build.
-2. **Scheduling** — compete for the same task, expire a lease, restart the scheduler and reject stale results. Verify team capacity and dependencies.
-3. **Development** — validate native worker execution against a pinned base. Recheck evidence on a separate checkout before publication.
-4. **Delivery** — exercise human and factory PRs, revoked labels, decision escalation, native approval and ambiguous writes. Confirm a merge before releasing dependencies.
-5. **Observability** — test export with a local receiver and an unavailable endpoint. Review knowledge access, stage cost and missing samples every two days.
-
-## Execution and delivery pipelines
-
-- The engine performs centralized scheduling; Workers pull by capability and capacity, maintain heartbeats, leases, generations, and reconciliation, use native platform `worktree`, and dispatch through native team groups.
-- Delivery uses independent polling; the `factory:merge` and `factory:repair` labels are handled separately, and manual PRs may be adopted. Risk rules take precedence over model suggestions.
-- Decision or Agent advice is independent and optional and may only escalate risk, never downgrade or release; service failures go to a human. Approval binds the candidate SHA, and mandatory conditions (checks, base, and protection rules) must all be satisfied before entering the merge queue.
-- Native platform merge queues take priority; failures are classified and recovered; after merge the result is verified and dependencies are released.
-
-## Observability
-
-- OTel supports metrics, traces, and logs; OTLP transport and query are separated. Telemetry is for observability only and **cannot decide the gate**.
-- Roles, workflow, knowledge base, and tooling are continuously reviewed, with conclusions recorded in their owning pages; deployment addresses, credentials, and unverified switches are excluded.
+<a id="setup"></a>
 
 ## Enable a project
 
-This repository opts into three pipelines. In other projects, commit the fields below in `.factory/config.json` alongside the base branch, checks and protected paths. Replace the repository and operator login. For GitLab set both provider fields to `glab`. The project team is the default. Set `pipelines.teams` for multiple teams.
+In a dedicated trusted clone, merge the following fields into `.factory/config.json`, preserving the base, checks, and protected paths. Substitute your repository and operator accounts. For GitLab, set both providers to `glab`. Omit `pipelines.teams` to use the project team.
 
 ~~~json
 {
@@ -57,26 +31,69 @@ This repository opts into three pipelines. In other projects, commit the fields 
 }
 ~~~
 
-Run from the base branch of a dedicated, trusted clone. Commit policy and point both `origin` URLs at the matching github.com or gitlab.com repository. Read-only status uses local snapshots. Writes recheck configuration. Stop, synchronize clones and restart on policy changes. The factory leaves local branches intact. Fast-forward them when the remote base advances.
+The example sets `autoMerge` to `false`. Development can still push branches, open requests, and update labels. Delivery scans require a separate opt-in. The polling interval `pollSeconds` defaults to 60 seconds and accepts 5 through 3600.
 
-1. `factory planning run` or `factory run` stops at `planned` after Issue creation. Projects without `pipelines` retain their existing flow. Manual Issues also need a title, goal, scope and acceptance criteria. Example body follows.
+Check the following before starting.
+
+1. Commit policy to `baseBranch`. Use a clean worktree with both `origin` URLs pointing to the configured github.com or gitlab.com repository. After a policy change, stop services, synchronize all clones, and restart.
+2. Run `git pull --ff-only` to update the base. If that fails, compare the branches and preserve local changes.
+3. Create the authorization labels `factory:ready`, `factory:merge`, and `factory:repair` and the status labels `factory:in-progress`, `factory:in-review`, `factory:blocked`, and `factory:merged`.
+
+<a id="ready"></a>
+
+## From Issue to development job
+
+**Choose the source of the request.** Both `factory planning run` and `factory run` perform [specification checks](specification.en.md) and leave the ticket at `planned` after publication. Use `factory planning run --watch` for continuous intake. Alternatively, create an Issue directly on the platform with a title and a body like this one.
 
 ~~~text
 Type: feat
-Goal: Help operators locate a blocked delivery
-Scope: Show the gate name on the dashboard
-Acceptance: A blocked row shows the gate name without revealing ticket text
+Goal: Let store staff find orders by date
+Scope: Add a date range to the order list
+Acceptance: A one-day range includes all orders placed that day
 Priority: P1
 Team: web
 Capabilities: js
 Depends on: none
 ~~~
 
-2. Provision `factory:ready`, `factory:in-progress`, `factory:in-review`, `factory:blocked`, `factory:merged`, `factory:merge` and `factory:repair`. An operator adds the ready label after final edits. Remove and reapply it after changes. Priority defaults to `P2`. List dependencies as `#12, #19`. `factory scan` refreshes local observations. `factory pipeline status` shows assignments, fencing values and holds.
+This example selects the team and capability configured above. Priority runs from `P0` to `P3` and defaults to `P2`. List dependencies by Issue number in the same repository, such as `#12, #19`. Each Issue maps to one development job that can contain subtasks.
 
-3. `factory development run` processes a batch and can open PRs and write labels. `factory start` continuously scans and develops. Run intake separately with `factory planning run --watch`. To enable delivery writes, review branch protection and commit `delivery.autoMerge` as `true`. The daemon then polls delivery. `factory delivery scan` can also advance delivery once.
+**Have an operator mark the final revision ready.** Only accounts listed in `operators` may grant `factory:ready`. If the title, body, or routing changes, remove the label, review the revision, and reapply it. A visible label alone does not establish a current grant.
 
-   Tip: before starting the scheduler, confirm the dedicated clone is on a clean base branch and run `git pull --ff-only` in that clone; if it cannot fast-forward, stop and compare local and remote differences — do not force-reset or discard local changes.
+| Mode | Action | What to check |
+|---|---|---|
+| Inspect eligibility | Run `factory scan` to refresh local records while no scheduler is running | Inspect the snapshot with `factory pipeline status` and read any authorization errors |
+| Run one batch | `factory development run` scans and runs one batch and can write to the remote | Check the assigned team, commit, and request number |
+| Keep developing | `factory start` scans and schedules continuously | Check status in another terminal. Planning runs separately |
+
+<a id="deliver"></a>
+
+## Why dependencies can still wait after a merge
+
+Review branch protection before enabling delivery writes. Commit `delivery.autoMerge` set to `true` at the top level. The running service then polls delivery. **`factory delivery scan` performs a delivery pass** and may write to the remote.
+
+1. **Authorization and checks.** An operator must grant `factory:merge`, including for requests created by people. The factory checks the candidate commit, base, protections, continuous integration (CI), and platform approvals. It prefers the native merge queue and can process serially where supported.
+2. **Risk review.** Set `pipelines.delivery.escalation` to `none`, `decision`, or `agent`. The decision service uses `approval` and escalates at or above the threshold. Timeouts and invalid responses also require human review. Results can be reused for the same candidate, base, and policy. Advice can only add review requirements.
+3. **CI repair.** Automatic repair requires a registered factory branch, failed CI, merge authorization, and `factory:repair`. Checks, review, and remote revision verification precede a push. Manual requests, conflicts, authorization changes, or exhausted budgets stop automatic repair.
+4. **Base synchronization.** For `awaiting-base`, run `git pull --ff-only` on the scheduler’s base branch and wait for another delivery scan. The linked job becomes `done` only after the base contains the merge commit and the Issue is synchronized. Its dependents can then be claimed.
+
+<a id="recovery"></a>
+
+## Troubleshoot development jobs
+
+Read `factory pipeline status`. The `key` identifies a job and `fence` identifies the assignment. An expired assignment cannot submit a result even for the same job.
+
+| State | First check |
+|---|---|
+| `held` | Read `reason` and verify the Issue content, operator, and time of authorization |
+| `queued` | Check dependencies, team, capabilities, free capacity, and base |
+| `leased` | A worker claimed the job. Check its heartbeat and worktree before considering another run |
+| `candidate` | Check verification and `pr`. Inspect any linked request on the remote |
+| `quarantined` | For an expired lease, failed verification, or uncertain outcome, inspect worktrees, commits, and remote requests |
+
+Stop the scheduler before manual recovery. Only jobs in `quarantined` or `candidate` accept `factory pipeline retry <key> <fence>` or `factory pipeline cancel <key> <fence>` for the current assignment. Retry requires valid authorization and no attached PR. Reconcile uncertain remote writes before submitting again.
+
+<a id="workers"></a>
 
 ## Multiple machines and recovery
 
@@ -84,12 +101,10 @@ Run one scheduler per project. Have all workers connect to it. Separate schedule
 
 Run `factory start --scheduler --roster /private/workers.json`. Each object in the roster array has `id`, `token` and `teams`. Use the project team format and a unique, long random token. A loopback client runs `factory worker connect http://127.0.0.1:4319 --id worker1 --token-file /private/worker1`. Use absolute paths outside the repository and `0600` permissions for roster, token and private key. For remote hosts configure `--host`, `--cert` and `--key` and connect over HTTPS.
 
-Use trusted machines and code. Native worktrees provide no security sandbox. The scheduler reconstructs one commit from a payload under 1 MiB. It repeats checks and review in separate worktrees before publication, so install the corresponding agent on the scheduler too. For an expired lease or failed verification inspect worktrees, PRs and commits first. Stop the scheduler and use `factory pipeline retry <key> <fence>` or `factory pipeline cancel <key> <fence>`. Direct retry is denied after PR attachment.
+Use trusted machines and code. Native worktrees cannot isolate OS permissions. The scheduler reconstructs a candidate from a single-commit patch. Keep the payload below 1 MiB. Install the runner on the scheduler too, since it checks and reviews the candidate in a separate worktree before publication.
 
-## Delivery and monitoring operations
-
-Manual PRs need an operator to apply the merge label too. Set `pipelines.delivery.escalation` to `none`, `decision` or `agent`. Decision uses project `approval` without an approval agent. Scores at or above the threshold, timeouts and invalid responses require a human. Results are reused for the same candidate, base and policy. Native approval rules remain mandatory. Where supported, serial processing substitutes for a missing native queue. Reconcile uncertain writes first.
-
-Only registered factory branches with both merge and repair grants qualify for automatic repair after CI failure. Checks, review and remote version verification precede every repair push. Manual PRs, conflicts, changed authorization and exhausted budgets stop automatic repair.
+## Monitoring and verification
 
 Use `factory context` for the index and `factory knowledge read 1 path/to/detail.md` for a scoped read from the first source. Point `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP receiver. `factory web` can use `FACTORY_PROMETHEUS_URL` to query stage executions over 48 hours. Convert deltas to cumulative series in the backend. Totals span projects on the same backend. Unknown usage stays absent.
+
+Test both a working receiver and an unreachable endpoint. Telemetry helps compare duration and sample coverage and cannot authorize merges. See [retrospectives](evolution.en.md) for analysis.

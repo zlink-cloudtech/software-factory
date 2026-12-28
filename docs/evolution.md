@@ -1,38 +1,73 @@
-# 复盘与演进
+# 怎样用复盘结果改进下一批工单
 
-参考 agent-plugins 的 product-knowledge-sync 与 architecture-evolution-check 理念：产品知识随交付同步，架构变化先校验再更新。
+<a href="evolution.md">简体中文</a> · <a href="evolution.en.md">English</a>
+
+同一类工单反复被拦截时，先查它们在哪个阶段停下，再判断该改需求、测试还是手册。复盘报告能定位问题集中的阶段。要解释原因，还得回到具体工单的检查记录。
+
+[读懂统计](#metrics) · [选择交付物](#生产力分支与文档交付) · [哪些结论能写入手册](#晋升门槛) · [跟踪上游规范](#持续学习文档规范)
 
 ## 每周复盘工单
 
-在目标仓库根目录，先 `factory context` 查产品与架构资料：
+先在目标仓库根目录查看资料、报告和阶段统计。下面的命令不会创建改进工单。
 
 ```sh
-factory context "复盘"
-factory retro --write
-# 审核并提交 .agents/notes/factory/ 新增文件，再执行：
-factory add IMP-WEEKLY "每周复盘：减少 held" "依据退回原因选择改进项，只改文档，不改引擎。对比下周同类 held 数量。" --require-human
-factory run
+factory context
+factory retro
+factory metrics --hours 24
 ```
 
-报告只含聚合计数与固定类别。请由独立审查者核对派单、检查和合并证据，提取可复现的问题，再拆成工单。旧记录中的模型投票只供追溯，不能作为当前门禁依据。上例通过 `--require-human` 明确要求人工确认。运行至 `needs-human` 后按[运行手册](operations.md#合并门禁与人工批准)核对并决定，批准后再次运行 `factory run`。
+假设报告显示多张 README 工单都在检查阶段失败。按以下顺序追查。
+
+1. **定位失败**。对照[运行记录](architecture.md#证据)，区分“缺少译本”和“安装示例执行失败”。两者都可能发生在检查阶段，处理办法不同。
+2. **复现一个样本**。若检查记录指向缺少译本，核对生效的语言配置，再用 `factory docs check` 验证。补齐译本后复查。请独立评审者核对派单、检查和合并证据。
+3. **只改已证实的问题**。例如在写作指南中加上译文核对步骤。下轮比较同类工单中因缺译失败的比例，同时报告分子和分母。样本不足时暂不下结论。
+
+需要留存时，`factory retro --write` 在 `.agents/notes/factory/` 写入草稿。报告包含工单标识、计数和固定类别，不含原始日志。相同内容按摘要复用。审阅并处理新增文件，保持下次运行的工作树干净。
+
+<a id="metrics"></a>
+
+## 阶段指标与改进复盘
+
+`factory retro` 在累计统计后列出阶段用量与覆盖样本数。在项目运行 `factory metrics`，比较最近 48 小时与之前 48 小时。用 `--hours 24` 改为比较连续两个 24 小时窗口。窗口按阶段结束时间左开右闭。CLI 读取各工单每次尝试下的本地 `metrics.jsonl`，旧记录没有采样。报告不包含提示、工具输出或报错原文。
+
+| 容易误读的指标 | 怎样解读 |
+|---|---|
+| 用量为 `null` | 没有上报，不能按零计。先看有数据的样本数，再比较总量 |
+| P95 耗时 | 对阶段耗时样本按最近秩计算，单位为毫秒。集成已包含集成检查，不能重复求和 |
+| 输入 token | 已包括缓存命中，不能再加一次 |
+| 执行步数 | Codex 统计完成的事件项，DSH 统计结束的模型步骤。只在同一运行器内比较。Orca 群回执和普通命令文本没有这项计数 |
+
+隔日复盘时，对照 `factory retro`、两个统计窗口、Issue 交付结果与 CI，先核对覆盖率，再定位原因。把可复现的问题转成有基线、目标与验证方法的改进任务，下轮核对实际效果。定时调度由操作员本机配置，安装工厂不会自动创建外部任务。
 
 ## 生产力分支与文档交付
 
-技能、MCP 与 README 变更可作为独立工单进入同一流程，用 `--kind` **显式选择**交付类型（省略即 `software`）。类型只改变验收证据和岗位提示，不改变阶段、权限、评审、合并门禁或修复规则，也不放宽保护路径。
+工单的 `--kind` 指定交付文件和岗位手册，省略时为 `software`。它与[需求类型](specification.md)分别设置。只改普通手册章节时无需选择 `readme`，因为该类型要求本次实际改到 README 文件。
+
+| 类型 | 机器检查的文件 | 评审者还要核对 |
+|---|---|---|
+| `readme` | `README.md` 中有一级标题和正文 | 按安装与快速开始示例实际操作，检查结果、链接及译本 |
+| `skill` | `<name>/SKILL.md` 的 `name` 与目录同名，含非空 `description` 和正文 | 验证触发与不触发示例，核对引用文件 |
+| `mcp` | JS、TS 或 Python 注册实现和含断言的独立测试文件 | 用模拟依赖离线验证正常输入、错误与权限边界，禁用真实凭证 |
+
+例如，在确认需要更新 README 后，可用下列工单要求核实安装示例。
 
 ```sh
-factory add DOC-1 "整理接入文档" "更新 README 的安装与快速开始，保持命令可运行。" --kind readme
-factory add MCP-1 "补齐 MCP 对账工具" "新增对账工具，并对接后端接口。" --kind mcp
-factory add SKILL-1 "编写发布技能" "编写发布流程技能，含触发与不触发示例。" --kind skill
+factory add DOC-1 "Verify the quickstart" "Update README.md and its translations. Test installation in a clean checkout and document the expected output." --kind readme --require-human
 ```
 
-- `skill` 交付 `<名称>/SKILL.md`：与目录同名的 `name`、非空 `description`、正文，并附触发与不触发示例；引用文件需核实存在。
-- `mcp` 交付 MCP 服务的工具、资源或注册实现，以及含断言的独立离线测试。测试使用模拟依赖覆盖正常输入、错误和权限边界，**禁止使用真实凭证**，须**可离线运行**。
-- `readme` 交付含一级标题和非空正文的 `README.md`，并核对安装、快速开始、链接与实际命令。
+[交付检查实现](../src/productivity.mjs)只对本次变更的 Git 文件做静态检查。项目测试、独立评审和保护规则照常适用。岗位按需读取 `.factory/tools/<platform>/skills/<name>/SKILL.md`，缺失时使用 CLI [随包技能](../src/shared-skills.mjs)。手册不授予额外权限，不执行附带脚本。
 
-`src/productivity.mjs` 用 `acceptance` 定义交付要求，`inspectDelivery` 只检查本次变更的 Git blob 形态。候选和集成均需通过静态检查和项目测试。候选检查失败可由 `repair` 修复，通过后由独立的 `review` 核对内容并记录疑点。是否转人工由引擎按[合并策略](operations.md#合并门禁与人工批准)判定。
+## 晋升门槛
 
-`deliveryPrompt` 按交付类型附上 `skills/factory-skill-creator/SKILL.md`、`skills/factory-mcp-builder/SKILL.md` 或 `skills/factory-readme-creator/SKILL.md`。岗位同时参考 `skills/factory-docs/SKILL.md`。手册只供阅读，不执行附带脚本，不授予额外权限。
+1. 提供可复现的验证记录，包括评审、检查和看板统计。仅在模拟数据上复现（如 L2 测试夹具）还不足以证明真实项目也有同样表现。
+2. 写明适用范围和缺口，去掉时间、密钥、私人路径及原文。
+3. 从 `.agents/notes/` 晋升到 `docs/` 时，单独建立带 `--require-human` 的工单。操作员核对证据并批准候选后，仍须通过集成检查才可合入。
+
+## 分类与保护
+
+- 需求或用户可见行为发生变化时，随工单更新产品库，说明变化。
+- 模块边界、依赖或分层有变化时，先检查影响、兼容性和缺口，再单独更新架构库。
+- 放宽 `protectedPaths`、项目检查、`merge` 策略或 `delivery` 配置必须单独评审，由维护者处理。机器人不得修改自身规则，人工批准也不能放行受保护路径。
 
 ## 持续学习文档规范
 
@@ -46,23 +81,3 @@ factory add SKILL-1 "编写发布技能" "编写发布流程技能，含触发�
 所有要求都有分类和依据、适用项均通过验收、独立复核没有遗漏时结束本轮学习。遇到无法验证的项目要列明阻碍，不能将其归为已完成。
 
 本仓用[维护技能](../.agents/skills/maintain-docs/SKILL.md)跟踪 DeepSeek Harness。核实上游提交后运行 `node scripts/check-doc-upstream.mjs <checkout> <sha>`。即使上游没有变动，也要复查[文档类型与归属](documentation.md)。上游差异为空不能证明前一轮没有遗漏。
-
-## 晋升门槛
-
-1. 提供可复现的验证记录，包含评审、检查和看板统计。L2 夹具不算验证。
-2. 写明适用范围和缺口，去掉时间、密钥、私人路径及原文。
-3. 从 `.agents/notes/` 晋升到 `docs/` 时，单独建立带 `--require-human` 的工单。操作员核对证据并批准候选后，仍须通过集成检查才可合入。
-
-## 分类与保护
-
-- 产品库更新：需求、行为等知识，随同步工单更新并附说明。
-- 架构库更新：模块边界、依赖、分层变化，先做演化检查（影响、兼容性、缺口）再更新；与产品库分开更新。
-- 放宽 `protectedPaths`、项目检查、`merge` 策略或 `delivery` 配置必须单独评审，由维护者处理。机器人不得修改自身规则，人工批准也不能放行受保护路径。
-
-## 阶段指标与改进复盘
-
-`factory retro` 在累计统计后列出阶段用量与覆盖样本数。在项目运行 `factory metrics`，比较最近 48 小时与之前 48 小时。用 `--hours 24` 改为比较连续两个 24 小时窗口。窗口按阶段结束时间左开右闭。CLI 读取各工单每次尝试下的本地 `metrics.jsonl`，旧记录没有采样。报告不包含提示、工具输出或报错原文。
-
-每阶段统计样本数、失败次数、耗时总和与按最近秩计算的 P95 毫秒数。集成耗时包含集成检查，不要重复求和。各计数器报告总量和有数据的样本数，未上报的总量为 null。输入 token 已包括缓存命中，不能再次累加。Codex 按完成的事件项统计步骤，DSH 按结束的模型步骤统计。Orca 群回执与普通命令文本没有这些计数，步骤数应在相同运行器内比较。
-
-隔日复盘时，对照 `factory retro`、两个统计窗口、Issue 交付结果与 CI，先核对覆盖率，再定位原因。把可复现的问题转成有基线、目标与验证方法的改进任务，下轮核对实际效果。定时调度由操作员本机配置，安装工厂不会自动创建外部任务。

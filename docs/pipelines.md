@@ -1,48 +1,22 @@
-# 三条生产线与交付边界
+# 三条生产线如何交接工单
 
 <a href="pipelines.md">简体中文</a> · <a href="pipelines.en.md">English</a>
 
-需求、开发、交付独立推进。可观测性子系统贯穿三条生产线。运行入口见 [运行手册](operations.md#构建与安装)，模块现状见[架构说明](architecture.md#流程核心)，规格流程见[规格工单操作参考](specification.md)。
+**工单显示 `planned`，却没有人开始写代码？** 在启用 `pipelines` 的项目里，这是需求线的终点。接下来要找到这张工单发布的 Issue，确认授权人已经标记就绪，再查看开发调度器有没有领到它。软件工厂仓库采用这种方式。没有该配置的项目请看[单队列运行手册](operations.md)。
 
-## 三条生产线与外部交接池
-
-| 生产线 | 职责 | 外部交接池 |
+| 你手上的编号 | 在哪里查 | 这一段何时结束 |
 |---|---|---|
-| 需求 | 产品和技术 Planner 把用户问题转化为可验证的规格 | 通过 `gh` 或 `glab` 发布 Issue |
-| 开发 | 一个授权 Issue 交给一个团队实现与独立审查 | 默认提交一个 PR 或 MR |
-| 交付 | 核验风险、审批、CI 和最新基线，确认远端结果 | PR 或 MR 对应一个目标分支 |
+| 本地工单，如 `APP-128` | `factory spec show APP-128` | 需求线发布 Issue，记下远端编号 |
+| Issue 编号 | `factory pipeline status` 的 `key`、`state`、`reason` | 开发线复验候选，提交拉取请求（PR）或合并请求（MR） |
+| PR 或 MR 编号 | 远端检查、审批和交付扫描结果 | 交付线核实合并结果已进入本地基线，关联任务变为 `done` |
 
-工厂**无内置需求管理**：人工也可以在 `gh`/`glab` 创建 Issue。只有授权人可以标记 `factory:ready`，Issue 版本变化后该标记失效；优先级按 P0–P3 管理，依赖必须已完成或已合入。一个 Issue 对应一个任务；Technical Planner 可自由拆分 subtasks；默认统一以 PR 交付。系统交接只通过 Issue 与 PR 两个外部池发生。
+[配置项目](#setup) · [授权开发](#ready) · [确认交付](#deliver) · [恢复任务](#recovery) · [多机部署](#workers)
 
-## 需求拆解与知识
-
-- 产品与技术 Planner 分工：一次起草，每轮最多 5 项澄清，全部答完继续扫描直至无新增问题；澄清后独立 `tech` 阶段只生成 tasks 与验收映射。
-- 结构问题交独立 `spec-fix` 修订，Inspector `spec-check` 逐条给出原文摘录证据；机器门禁通过后才创建 Issue。门禁检查、建单与失败阻断流程不改。
-- 产品与技术知识库采用 L0–L2 渐进式披露：L0 为跨系统总览，L1 为子系统边界，L2 为实现细节；团队还可复用项目知识库中的经验证结论，但不假设自动掌握历史。
-
-## 迭代计划与验收
-
-1. **需求**。验证建单后停机待命，双平台均检查人工授权、版本与优先级，无授权不得编码。
-2. **调度**。并发抢同一任务，模拟租约过期和重启，拒绝旧结果，检查团队容量和任务依赖。
-3. **开发**。核对原生 Worker 在指定基线上执行，发布前在独立工作树复验候选。
-4. **交付**。覆盖人工和工厂 PR、授权撤销、决策升级、原生审批及写入结果不明的情况。确认合并后再释放依赖。
-5. **可观测性**。分别使用本地接收端和不可达端点验收。每两天复核知识读取、阶段成本与样本缺口。
-
-## 执行与交付生产线
-
-- 集中调度由引擎维护，Worker 按能力与容量拉取；Worker 维护心跳、租约、代次与对账，工作树由平台原生 `worktree` 提供，派单使用团队原生群。
-- 交付采用独立轮询；`factory:merge` 与 `factory:repair` 标签分开处理，人工 PR 可被接管；风险规则优先于模型建议。
-- Decision 或 Agent 建议独立且可选，只能升级风险，不能降级或放行；服务失败转人工。审批绑定候选 SHA，强制条件（检查、基线和保护规则）齐备才进入合并队列。
-- 原生平台的合并队列优先；失败按类型分类恢复；合并后核对结果并释放依赖。
-
-## 可观测性
-
-- OTel 支持 metrics、traces、logs；OTLP 传输与查询分离，遥测只用于观测，**不能决定门禁**。
-- 岗位、流程、知识库和工具持续复盘，结论沉淀到对应归属页；不包含具体部署地址、凭证或未经验证的开关。
+<a id="setup"></a>
 
 ## 从单项目启用
 
-本仓库已选择三条生产线。其他项目在 `.factory/config.json` 合入下列字段，保留自己的基线、检查命令和受保护路径。填写真实仓库与操作员账号。GitLab 项目同时把两个平台字段改成 `glab`。默认团队来自项目配置，使用多团队时再指定 `pipelines.teams`。
+在专用的可信克隆中，把下列字段合入 `.factory/config.json`，保留原有基线、检查和保护路径。换成自己的仓库和操作员账号。GitLab 项目把两个提供商都设为 `glab`。省略 `pipelines.teams` 时沿用项目团队。
 
 ~~~json
 {
@@ -57,26 +31,69 @@
 }
 ~~~
 
-从专用可信克隆的基线分支运行。提交策略文件，保持 `origin` 拉取和推送地址都指向对应的 github.com 或 gitlab.com 仓库。只读状态使用本地快照。写入前检查配置，策略发生变化时停止并同步各克隆后重启。工厂不会替操作者重置本地分支，远端基线前进后需快进同步。
+示例中的 `autoMerge` 为 `false`。开发线仍能推送分支、创建请求和更新标签。交付扫描需要另行开启。轮询间隔 `pollSeconds` 默认 60 秒，可设为 5 到 3600 秒。
 
-1. `factory planning run` 或 `factory run` 在建单后停在 `planned`。未配置 `pipelines` 的项目沿用原流程。人工单也要有标题、目标、范围和验收标准。可以用以下正文起步。
+启动前确认以下三项。
+
+1. 项目策略已提交到 `baseBranch`。工作树干净，`origin` 的拉取和推送地址都指向配置的 github.com 或 gitlab.com 仓库。策略变化后先停止服务，同步各克隆再重启。
+2. 运行 `git pull --ff-only` 同步基线。如果无法快进，先核对分支差异，保留本地修改。
+3. 预建授权标签 `factory:ready`、`factory:merge`、`factory:repair`，以及状态标签 `factory:in-progress`、`factory:in-review`、`factory:blocked`、`factory:merged`。
+
+<a id="ready"></a>
+
+## 从 Issue 到开发任务
+
+**先确定需求来源。** `factory planning run` 与 `factory run` 都会执行[规格检查](specification.md)，发布 Issue 后该工单停在 `planned`。持续接收新需求用 `factory planning run --watch`。也可以在平台上直接创建 Issue，写明标题，并参照下面的正文。
 
 ~~~text
 Type: feat
-Goal: Help operators locate a blocked delivery
-Scope: Show the gate name on the dashboard
-Acceptance: A blocked row shows the gate name without revealing ticket text
+Goal: Let store staff find orders by date
+Scope: Add a date range to the order list
+Acceptance: A one-day range includes all orders placed that day
 Priority: P1
 Team: web
 Capabilities: js
 Depends on: none
 ~~~
 
-2. 预建 `factory:ready`、`factory:in-progress`、`factory:in-review`、`factory:blocked`、`factory:merged`、`factory:merge` 和 `factory:repair` 标签。授权人在内容定稿后添加就绪标签，修改后移除并重新添加。优先级默认 `P2`，依赖可写 `#12, #19`。`factory scan` 刷新本地快照，`factory pipeline status` 查看分配、代次和阻断原因。
+示例指定了上面配置的团队及能力。优先级从 `P0` 到 `P3`，默认 `P2`。有依赖时填写同一仓库的编号，如 `#12, #19`。一张 Issue 对应一个开发任务，任务内部可以再拆分。
 
-3. `factory development run` 执行一批，可创建 PR 和写入标签。`factory start` 持续扫描并执行开发。需求线可单独用 `factory planning run --watch`。若需要交付写入，在评估分支保护后提交 `delivery.autoMerge` 为 `true`。此时常驻进程会轮询交付池，`factory delivery scan` 也会实际推进一次交付。
+**再由授权人标记就绪。** 只有 `operators` 中的人员可以在定稿后添加 `factory:ready`。标题、正文或分派条件有变时，移除标签，重新核对后再添加。仅看标签是否存在，无法确认这次授权仍然有效。
 
-   提示：启动调度器之前，先在相应克隆中确认专用克隆位于干净的基线分支，并执行 `git pull --ff-only`；如果不能快进，先停下核对本地与远端的差异，不要强制重置或放弃本地修改。
+| 运行方式 | 做什么 | 如何确认 |
+|---|---|---|
+| 先看分配条件 | 没有常驻调度器时运行 `factory scan` 刷新本地记录 | 用 `factory pipeline status` 查看快照，未获授权时看阻断原因 |
+| 执行一批 | `factory development run` 扫描并执行一批，可写入远端 | 查分配的团队、提交和请求编号 |
+| 持续开发 | `factory start` 持续扫描和调度 | 另开终端查看状态。需求线独立运行 |
+
+<a id="deliver"></a>
+
+## 合并后为什么依赖还在等
+
+启用交付写入前先评估分支保护，再将顶层 `delivery.autoMerge` 设为 `true` 并提交。随后常驻进程会轮询交付。**`factory delivery scan` 会实际推进一次交付**，可能写入远端。
+
+1. **授权与检查。** 包括人工创建的请求在内，授权人都要添加 `factory:merge`。工厂核对候选提交、基线、保护规则、持续集成（CI）结果和平台审批。优先使用平台合并队列，缺少队列时按平台能力串行处理。
+2. **风险复核。** `pipelines.delivery.escalation` 可选 `none`、`decision` 或 `agent`。决策服务复用 `approval`，达到阈值时转人工。超时或无效响应也转人工。相同候选、基线和策略可复用结论。建议只能增加复核要求，无法放宽原有规则。
+3. **失败修复。** 只有已登记的工厂分支在 CI 失败且同时获得合并和 `factory:repair` 授权时才自动修复。推送前重做检查和评审，核对远端版本。人工请求、冲突、授权变化或额度耗尽都会停止自动修复。
+4. **同步基线。** 出现 `awaiting-base` 时，先在调度端的基线分支执行 `git pull --ff-only`，再等下一次交付扫描。只有确认合并提交已在基线中并完成 Issue 同步，关联任务才会变为 `done`，依赖它的任务才能被领取。
+
+<a id="recovery"></a>
+
+## 按开发任务状态排障
+
+读取 `factory pipeline status`。其中 `key` 标识任务，`fence` 标识本次分配。即使任务编号相同，过期的分配也不能提交结果。
+
+| 状态 | 优先检查 |
+|---|---|
+| `held` | 读 `reason`，检查 Issue 内容、授权人及授权时间 |
+| `queued` | 前置任务是否完成，团队、能力、空闲名额和基线是否匹配 |
+| `leased` | 执行端已领取，核对心跳和工作树，避免重复执行 |
+| `candidate` | 核对复验结果和 `pr`。已关联请求时到远端确认状态 |
+| `quarantined` | 租约过期、复验失败或执行结果不明时，先核对工作树、提交及远端请求 |
+
+需要人工恢复时先停止调度器。只有 `quarantined` 或 `candidate` 任务可以按当前分配执行 `factory pipeline retry <key> <fence>` 或 `factory pipeline cancel <key> <fence>`。重试要求授权仍有效且未关联 PR。远端写入结果不明时先核实，避免重复提交。
+
+<a id="workers"></a>
 
 ## 多机与恢复
 
@@ -84,12 +101,10 @@ Depends on: none
 
 调度端使用 `factory start --scheduler --roster /private/workers.json`。名册为对象数组，每项包含 `id`、`token` 和 `teams`，团队结构同项目配置，令牌应为独立生成的长随机值。客户端默认回环示例为 `factory worker connect http://127.0.0.1:4319 --id worker1 --token-file /private/worker1`。名册、令牌和私钥使用库外绝对路径及 `0600` 权限。跨机指定 `--host`、`--cert` 和 `--key` 并通过 HTTPS 连接。
 
-仅接入可信机器与代码。原生工作树不提供安全沙箱。调度端从单提交补丁重建对象，传输包须小于 1 MiB。发布前在独立工作树重新检查和评审，所以调度端也要安装对应 Agent。租约失效或复验失败时先核对工作树、远端 PR 与提交，再停调度器并用 `factory pipeline retry <key> <fence>` 或 `factory pipeline cancel <key> <fence>` 处理。已关联 PR 禁止直接重试。
+仅接入可信机器与代码。原生工作树无法隔离系统权限。调度端从单提交补丁重建候选，传输包应小于 1 MiB。发布前调度端还要在独立工作树中重新检查和评审，因此也需要安装对应的运行器。
 
-## 交付与观测操作
-
-人工 PR 同样需要授权人添加合并标签。`pipelines.delivery.escalation` 选择 `none`、`decision` 或 `agent`。选择 Decision 时复用项目 `approval`，无需运行审批 Agent。概率达到阈值转人工，超时或无效应答也转人工。同一候选、基线和策略复用结论。模型无法代替平台审批。缺少原生队列时按平台能力串行处理，远端写入不明时先对账。
-
-只有本厂已登记的分支同时具备合并和修复授权且 CI 失败时才自动修复。重新检查、评审并核对远端版本后才推送。人工 PR、冲突、授权变化或超出修复上限均停止自动修复。
+## 观测与验收
 
 使用 `factory context` 读取索引，`factory knowledge read 1 path/to/detail.md` 按需读取第一个知识源中的内容。设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 指向 OTLP/HTTP 接收端。`factory web` 可用 `FACTORY_PROMETHEUS_URL` 查询最近 48 小时的阶段执行总量。后端需将增量转为累计值。同一后端的多个项目会汇总，未知用量留空。
+
+验收时分别测试正常接收和接收端不可达的情况。遥测可用于比较耗时和样本覆盖，不能决定是否合并。分析方法见[复盘与演进](evolution.md)。
