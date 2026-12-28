@@ -93,6 +93,8 @@ Read `factory pipeline status`. The `key` identifies a job and `fence` identifie
 | `candidate` | Check verification and `pr`. Inspect any linked request on the remote |
 | `quarantined` | For an expired lease, failed verification, or uncertain outcome, inspect worktrees, commits, and remote requests |
 
+When an Issue has both `factory:ready` and `factory:blocked`, inspect the latest attempt. The board's ticket details identify protected path violations and build timeouts while hiding paths and raw errors. Run `factory status` on the worker to identify the attempt, then inspect the retained worktree. Ask a maintainer to handle changes that require editing files in `protectedPaths`. After a timeout, confirm the original process has exited.
+
 Stop the scheduler before manual recovery. Only jobs in `quarantined` or `candidate` accept `factory pipeline retry <key> <fence>` or `factory pipeline cancel <key> <fence>` for the current assignment. Retry requires valid authorization and no attached PR. Reconcile uncertain remote writes before submitting again.
 
 <a id="workers"></a>

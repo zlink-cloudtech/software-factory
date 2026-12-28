@@ -41,8 +41,11 @@ factory storage status
 
 若不同来源的工单或证据编号冲突，或存在活动锁、链接、损坏的事件和迁移期间的文件变化，迁移会中止。保留原件和备份，核对冲突来源。工厂只提供本机存储，没有自动恢复命令。
 
+<a id="board"></a>
+
 ## 查找其他项目和历史群记录
 
-- 同一存储根下，`factory web --all` 可查看已登记项目。即使检出目录已删除，只要保留原存储，仍可查看历史。旧项目迁移前不会出现在跨项目统计中。
+- `factory web` 和 `factory web --all` 从任意目录汇总已登记项目。依次使用 `--state-dir`、`FACTORY_HOME`、`~/.factory`，忽略启动目录的项目配置和 Git 指针。若项目单独设置了 `storage.path`，请用 `factory --state-dir /absolute/path web` 查看那里的项目。
+- 保留原存储即可在删除检出目录后查看历史。旧项目迁移前不会出现在跨项目统计中，可在项目根目录运行 `factory web --current` 查看旧队列。
 - `factory metrics --all --hours 48` 和 `factory retro --all` 分别汇总阶段指标和复盘。如何比较相邻时间段见[指标解读](evolution.md#metrics)。
 - `factory storage import-room <directory>` 导入旧群回执的脱敏摘要。原生 Orca 群活动单列，不能当作完整工单。缺少时间戳时按修改时间估算日期，耗时和用量仍为未知。

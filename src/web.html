@@ -90,6 +90,8 @@ function detail(t){
  const close=link('返回概览',()=>{selected='';render()})
  const box=div('panel pad',div('row',node('code',t.id),close),node('h2',t.title),field('类型',kindName(t.kind)),field('当前状态',states[t.state]),field('尝试次数 / 修复轮次',t.attempt+' / '+t.round),field('前置工单',t.dependsOn.join('、')||'无'))
  if(t.projectId)box.prepend(node('span',projectName(t.projectId),'project'))
+ if(t.blocker==='protected-path')box.append(field('拦截原因','改动涉及受保护路径，请核对项目的 protectedPaths 和本次差异。'))
+ if(t.blocker==='build-timeout')box.append(field('失败原因','实现阶段超时，请核对工作树和执行进程，再决定是否重试。'))
  if(t.review||t.approval)box.append(field('历史评审 / 机器人审批',(t.review||'—')+' / '+(t.approval||'—')))
  if(t.needsHuman)box.append(field('工单要求','必须人工确认'))
  if(t.state==='needs-clarification'){

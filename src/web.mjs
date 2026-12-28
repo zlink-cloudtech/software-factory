@@ -109,6 +109,19 @@ function* eventHistory(store, directory, id, attempt) {
   }
 }
 
+// Only expose known categories. The raw error can contain paths and runner output.
+function blocker(item, directory) {
+  if (item.state === 'held' && typeof item.error === 'string' && item.error.startsWith('Protected path: '))
+    return 'protected-path'
+  if (item.state === 'failed' && item.attempt && item.error === 'build 执行失败，详情见 error.json') {
+    try {
+      const { stage, message } = JSON.parse(evidence(directory, 'error.json'))
+      if (stage === 'build' && typeof message === 'string' && /^build 超时 \(\d+ ms\)$/.test(message)) return 'build-timeout'
+    } catch { /* Missing or incomplete diagnostics leave the cause unknown. */ }
+  }
+  return null
+}
+
 function summarize(store, item) {
   const { id, state } = item
   if (!states.includes(state) || label(id) !== id) throw new Error('Invalid record')
@@ -142,7 +155,7 @@ function summarize(store, item) {
     // Never expose URLs or other remote metadata from a queue record.
     prNumber: ['pr-open', 'merged', 'rejected'].includes(state) && Number.isSafeInteger(item.pr?.number) && item.pr.number > 0
       ? item.pr.number : null,
-    merge, needsHuman: item.needsHuman === true,
+    merge, needsHuman: item.needsHuman === true, blocker: blocker(item, directory),
     approvalAdvice: advice,
     // Preserve the old dashboard field for consumers of System One receipts.
     systemOne: advice?.provider === 'systemOne' ? {status:advice.status,probability:advice.probability} : null,
@@ -214,7 +227,7 @@ function configuration(root, config) {
 // A selector is matched exclusively against the registry, never used as a path.
 // Extend colliding prefixes together so even identically named projects differ.
 function board(root, config, all, selected) {
-  const stores = all ? projects(root) : [storage(root)].filter(s => s.provider === 'files' || s.id)
+  const stores = all ? projects() : [storage(root)].filter(s => s.provider === 'files' || s.id)
   let width = 8
   while (all && new Set(stores.map(s => s.id.slice(0, width))).size < stores.length) {
     if (++width > 32) throw Error('Duplicate project')
@@ -247,7 +260,10 @@ function board(root, config, all, selected) {
 
 export async function serve(root, config, { port = 4317, all = false } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid board port')
-  root = realpathSync(root)
+  if (!all) root = realpathSync(root)
+  // A temporary checkout can be removed while the server is still running.
+  if (!regular(page)) throw new Error('Board page unavailable')
+  const html = readFileSync(page)
   // Read once at startup. Never accept a Prometheus address or query from a client.
   const probe = prometheus(process.env.FACTORY_PROMETHEUS_URL)
   const server = createServer((req, res) => {
@@ -272,7 +288,7 @@ export async function serve(root, config, { port = 4317, all = false } = {}) {
     if (req.method !== 'GET') return send(405, 'GET only')
     const route = req.url.split('?')[0]
     try {
-      if (route === '/' && regular(page)) return send(200, readFileSync(page), 'text/html')
+      if (route === '/') return send(200, html, 'text/html')
       if (route === '/api/telemetry') {
         // A fixed endpoint: any query string is refused, and remote failures
         // stay isolated from /api/board.
