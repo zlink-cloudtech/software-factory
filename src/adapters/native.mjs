@@ -49,5 +49,5 @@ export function nativeFiles(ctx, renderSkill) {
     jsonFile('.codex-plugin/plugin.json', { ...meta, skills: './skills/' }),
     ...skills
   ]
-  return [{ path: 'cordis.patch.yml', content: dshPatch(team.id) }, ...skills]
+  return [{ path: 'cordis.patch.yml', content: dshPatch(team) }, ...skills]
 }

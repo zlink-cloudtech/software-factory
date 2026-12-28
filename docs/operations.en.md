@@ -66,13 +66,32 @@ When you omit the target, all installed platforms are checked first, and files a
 
 - **Orca** refreshes project files, bound bots' skills, and factory-managed `SOUL.md` files, while keeping `bot.json`, bot IDs, sessions, and groups. When only project files are installed, only the project is updated. `--team-name` or `--bot-prefix` may be added only when `orca` is explicitly specified. Either may be used alone or both together. They only verify the exact native binding of the current project; they cannot rename, rebind, or select historical instances. The example above applies to an installation whose team name is `MyName` and prefix is `MyName Dev`. If the project is not bound, an option is repeated, or a name does not match, the command stops before downloading or writing. For older named teams without fixed IDs, first verify members with `factory bots --native`, then bind the existing bots with `factory install orca --bots --wait`.
 - **Codex** refreshes `.codex/agents/` and `.factory/tools/codex/`. Caches of activated plugins are preserved by default. Explicitly specifying `codex --activate` calls Codex after the project update to register the local marketplace and enable the plugin, refreshing the cache. If activation fails, project files have already been updated; verify the marketplace source and retry the same command.
-- **DSH** updates `.factory/tools/dsh/` in place and keeps the links and registration of existing profiles. It does not restart DSH; new skills load on the next start.
+- **DSH** updates `.factory/tools/dsh/` in place and keeps the links and registration of existing profiles. Before updating a linked plugin, the local DSH CLI checks the proposed composition for each linked profile. An older skills-only plugin also gains Agent Presets. Restart DSH and open a new session to use them. Existing sessions keep their composition.
 
 ### Enabling natively on the platform
 
 Codex and Orca write project files by default. To also call the local plugin manager, use `factory install codex --activate` or `factory install orca --activate`. Codex registers the project as a local marketplace and installs the plugin. If Orca requires approval, verify the source, permissions, and content, then run `factory install orca --activate --approve <fingerprint>` with the fingerprint it provides. The old fingerprint becomes invalid when plugin content changes.
 
-By default, `factory install dsh` registers the `.factory/tools/dsh` project package into the DSH `web` profile via `dsh plugin --profile web add link:<project/.factory/tools/dsh>`. This step requires a local `dsh` command and may trigger a profile restart; the `.factory/tools/dsh` directory must be kept. When reinstalling a package of the same name, the link points to the current project. Use `--profile headless` to register into another profile, `--project-only` to install the project package without invoking DSH, and `--dry-run` to skip invoking DSH. If registration confirmation fails for `factory install dsh`, the project files are already installed; fix the cause and retry.
+#### DSH presets and skills
+
+Run `factory install dsh` at the project root. The default command registers a local plugin in the DSH `web` profile only. Keep `.factory/tools/dsh` in place for both the presets and the skills. Restart DSH Web and open a new session. Built-in presets and the default model stay unchanged. Factory skills mount only inside factory presets.
+
+Start a new DSH Web session and select the **Software Factory · standard** Agent Preset (default team, ID `software-factory.standard`). For example, ask the coordinator to delegate product and technical planning separately and summarize the differences. It delegates to `spec`, `tech`, `build`, `review` and `repair` through the native `subagent` tool’s `agent_preset` field. You can also select each role manually. Only a human can select `approve` on demand to assemble evidence. It has no approval authority. Turn on Team in the session for the DSH shared task board. The plugin registers role skills and presets together and preserves your default preset, model and permission settings.
+
+Children share the current workspace. Authorize implementation or repair only in an assigned isolated worktree. Other role presets add no file-writing or shell tools. Manually selecting a preset does not enforce read-only access. Host plugins may provide additional tools, so check the effective DSH session permissions. For delivery, `factory start` continues to schedule `dsh headless` and enforce machine gates. The Team board does not trigger commits or merges.
+
+#### Headless, updates and removal
+
+Run `factory install dsh --profile headless` separately to register the plugin only in `headless`. This entry point keeps per-role scheduling and the default model. It has no preset selection flag. With a model configured, try a read-only role from the project root.
+
+```sh
+dsh headless --json --permission-mode read-only --approval-policy never 'Load standard-dsh-spec and list questions to clarify before exporting a report'
+```
+
+- Preview project changes with `factory install dsh --dry-run`. The preview does not call DSH. Use `--project-only` to deploy project files without creating new links. Existing links remain protected.
+- Use `factory update agents dsh` to upgrade the linked plugin in place and preserve registration. If several profiles share this directory, update them together before installing another profile. Open new sessions after the update.
+- Factory checks managed files and the effective DSH configuration before writing. Back up edits, then inspect `dsh --profile web --dump-config` locally for duplicate preset names, duplicate IDs or disabled entries. Restore the managed files and links or choose a separate profile. Keep the full configuration out of public issues.
+- To remove a registration, run `dsh plugin --profile web remove software-factory-standard-dsh` or `dsh plugin --profile headless remove software-factory-standard-dsh`. Keep the directory while any other profile uses it. Replace `standard` with the team ID for a custom team.
 
 The `.factory/tools/codex` directory generated by `factory install codex` is a native Codex plugin directory; users enable it from the Codex native plugin marketplace.
 

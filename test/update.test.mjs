@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { dshPatch } from '../src/adapters/dsh.mjs'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -23,12 +24,12 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr)
     return JSON.parse(result.stdout)
   }
-  function oldFile(target, key, file = join(root, key)) {
+  function oldFile(target, key, file = join(root, key), content = 'old') {
     const record = join(root, '.factory/installs', target + '.json')
     const data = JSON.parse(read(record))
     assert.ok(data.hashes[key])
-    writeFileSync(file, 'old')
-    data.hashes[key] = createHash('sha256').update('old').digest('hex')
+    writeFileSync(file, content)
+    data.hashes[key] = createHash('sha256').update(content).digest('hex')
     writeJson(record, data)
   }
   return { home, root, run, json, oldFile }
@@ -78,6 +79,25 @@ test('only installed targets are updated, with full preflight and no plugin acti
   assert.equal(read(join(root, 'AGENTS.md')), 'mine')
   assert.deepEqual(json('update', 'codex').results[0].changed, [])
   assert.equal(existsSync(join(root, 'dist')), false)
+})
+
+test('DSH upgrades a managed skills-only patch in place and preserves local edits', t => {
+  const { root, run, json, oldFile } = fixture(t)
+  json('install', 'dsh', '--project-only')
+  const key = '.factory/tools/dsh/cordis.patch.yml'
+  const file = join(root, key)
+  const legacy = dshPatch('standard')
+  oldFile('dsh', key, file, legacy)
+  const refresh = (...args) => json('update', 'agents', 'dsh', ...args).results[0]
+  assert.ok(refresh('--dry-run').changed.includes(key))
+  assert.equal(read(file), legacy)
+  assert.ok(refresh().changed.includes(key))
+  assert.ok(read(file).startsWith(legacy))
+  assert.match(read(file), /@deepseek-ai\/dsh-agent-preset/)
+  assert.deepEqual(refresh().changed, [])
+  writeFileSync(file, 'local changes')
+  assert.match(run('update', 'agents', 'dsh').stderr, /拒绝覆盖/)
+  assert.equal(read(file), 'local changes')
 })
 
 test('project-only Orca retains the instance and does not require HOME bots', t => {

@@ -4,6 +4,8 @@ import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { activate as activatePlugin } from './adapters/activate.mjs'
+import { checkDshLinks } from './adapters/dsh-profile.mjs'
+import { dshPackageName } from './adapters/dsh.mjs'
 import { assertCurrentBinding } from './adapters/roster.mjs'
 import { TARGETS } from './adapters/targets.mjs'
 import { build, targets } from './build.mjs'
@@ -198,6 +200,9 @@ export function update(root, source, { target, dryRun = false, latest = false, t
         if (stable(prior) && stable(version) && newer(prior, version)) {
           throw Error(target + ' 已安装 ' + prior + '，拒绝降级至 ' + version + '，请升级 CLI 或使用 --latest')
         }
+      }
+      if (target === 'dsh' && !dryRun) {
+        checkDshLinks(join(root, '.factory', 'tools', target), join(out, target), dshPackageName(teamName))
       }
       return { apply, preview }
     })

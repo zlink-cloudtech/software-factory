@@ -389,6 +389,13 @@ const commands = {
       const plugin = target === 'dsh' && !values['project-only'] ? await load('adapters/dsh.mjs') : null
       // Validate bundle and profile before writing to the project or invoking a plugin manager.
       const preview = plugin?.installDsh({ directory: join(out, target), profile: values.profile, dryRun: true })
+      if (target==='dsh' && !dryRun) {
+        const { checkDshLinks } = await load('adapters/dsh-profile.mjs')
+        const { dshPackageName } = await load('adapters/dsh.mjs')
+        const plan = install(root, join(out,target),target,{dryRun:true,teamName})
+        checkDshLinks(join(root, '.factory', 'tools', target), join(out, target), dshPackageName(teamName),
+          {profile:preview?.profile,changing:plan.changed.some(f=>f.startsWith('.factory/tools/dsh/'))})
+      }
       const result = install(root, join(out, target), target, {
         dryRun, teamName, orcaTeam: instance, nativeRoster, takeover: values.takeover,
         botsDir: bots ? join(homedir(), '.orca', 'bots') : undefined,

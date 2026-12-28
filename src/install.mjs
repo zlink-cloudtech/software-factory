@@ -400,7 +400,7 @@ export function install(root, source, target, { dryRun = false, botsDir, takeove
       kept.push(key)
       return
     }
-    if (before && (!managed || record.hashes[key] !== before)) throw new Error('拒绝覆盖本地文件 ' + file)
+    if (before && (!managed || record.hashes[key] !== before)) throw new Error('拒绝覆盖本地文件 ' + file + '。请先备份个人修改并恢复原受管版本，再重试。')
     record.hashes[key] = digest(data)
     if (before !== record.hashes[key]) changes.push({ key, base, relative, before, data, mode })
   }
@@ -455,7 +455,7 @@ export function install(root, source, target, { dryRun = false, botsDir, takeove
     const file = fileAt(base, relative)
     const before = record.hashes[key]
     if (stat(file)) {
-      if (digest(readFileSync(file)) !== before) throw new Error('拒绝覆盖本地文件 ' + file)
+      if (digest(readFileSync(file)) !== before) throw new Error('拒绝覆盖本地文件 ' + file + '。请先备份个人修改并恢复原受管版本，再重试。')
       changes.push({ key, base, relative, before, pruneTo })
     }
     delete record.hashes[key]

@@ -63,15 +63,24 @@ test('DSH next web startup reads refreshed skills through the original profile l
     const linked = join(profile,'node_modules/software-factory-standard-dsh')
     const skill = join(linked,'skills/standard-dsh-build/SKILL.md')
     assert.ok(read(skill).includes(marker))
+    const override = join(env.DSH_HOME, 'cordis.patch.yml')
+    const disabled = '- id: preset-software-factory.standard.review\n  disabled: true\n'
+    writeFileSync(override, disabled)
+    assert.throws(() => cli(source,'update','agents','dsh'), /无法确认 DSH 预设/)
+    assert.ok(read(skill).includes(marker))
+    assert.equal(read(override), disabled)
+    writeFileSync(override, '[]\n')
     cli(source,'update','agents','dsh')
     assert.equal(read(join(profile,'package.json')),registration)
     assert.equal(realpathSync(linked),join(cwd,'.factory/tools/dsh'))
     assert.ok(!read(skill).includes(marker))
     const probe = join(cwd,'probe.cjs')
     writeFileSync(probe, `
-      module.exports = { name:'factory-refresh-check', inject:['skills'], apply(ctx) {
+      module.exports = { name:'factory-refresh-check', inject:['skills','agents','agentPresets'], apply(ctx) {
         setTimeout(async () => {
-          const rows = await ctx.skills.list({ cwd:process.cwd(), signal:AbortSignal.timeout(3000) })
+          const handle = await ctx.agents.create({sessionId:'refresh',cwd:process.cwd(),
+            setup:scope=>ctx.agentPresets.mount(scope,'software-factory.standard').then(()=>undefined)})
+          const rows = await ctx.skills.list({ scope:handle.agent,cwd:process.cwd(), signal:AbortSignal.timeout(3000) })
           const roles = rows.filter(row => row.name === 'standard-dsh-build')
           require('node:fs').writeFileSync('seen.json',JSON.stringify(roles.map(row => row.description)))
           process.exit(0)
