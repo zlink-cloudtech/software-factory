@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGroupUI, waitForGroup } from '../src/adapters/orca-group-ui.mjs'
+import { createGroupUI, setCoordinatorUI, waitForGroup } from '../src/adapters/orca-group-ui.mjs'
 import { botMap } from '../src/contract.mjs'
 
 const name = '设计 Team'
@@ -32,10 +32,64 @@ function fixture(modify = () => {}) {
 
 test('native group UI reads back the name and every chosen member before a single submit', () => {
   const {run,calls} = fixture()
-  createGroupUI({name,bots},run)
+  createGroupUI({name,bots:bots.toReversed()},run)
   assert.equal(calls.length,bots.length+4)
   assert.deepEqual(calls[2], ['type-text','--text',name,'--window-id','46','--element-index','202'])
   assert.deepEqual(calls.map(c => c.at(-1)), ['1','101','202','304','405','506','607','708','809','910','1011'])
+})
+
+function replies(change = () => {}) {
+  const clicks = []
+  const run = (cmd,...args) => {
+    if (cmd !== 'get-app-state') {
+      assert.equal(cmd,'click')
+      clicks.push(args.at(-1))
+      return
+    }
+    const items = ['所有 bots','仅在被提及时',...bots.map(b => b.name)]
+    const labels = clicks.length ? items.map(v => 'menu item ' + v) :
+      ['button 回复：' + bots.find(b => b.role === 'approve').name]
+    const state = {window:{id:153}}
+    change(labels,clicks.length,state)
+    return {...state,treeText:'App=com.stablyai.orca (pid 12)\n' +
+      labels.map((r,i) => '\t' + (clicks.length*100+i+1) + ' ' + r).join('\n')}
+  }
+  return {clicks,run}
+}
+
+test('the native replies menu must contain all seven bound names exactly once before calibration', () => {
+  const {run,clicks} = replies()
+  let checks = 0
+  setCoordinatorUI({bots,current:'approve',beforeSubmit() {
+    checks++
+    assert.deepEqual(clicks,['1'])
+  }},run)
+  assert.equal(checks,1)
+  assert.deepEqual(clicks,['1','103'])
+  const en = replies((labels,stage) => {
+    if (!stage) labels[0] = 'menu button Replies: Only when mentioned'
+    else labels.splice(0,2,'menu item radio All bots','menu item radio Only when mentioned')
+  })
+  setCoordinatorUI({bots,current:'mentions',beforeSubmit(){}},en.run)
+  assert.deepEqual(en.clicks,clicks)
+})
+
+test('wrong room, stale window, duplicate names, or stale preview never reach the write click', () => {
+  for (const mutate of [
+    rows => rows.pop(), rows => rows.push(rows[2]), rows => {rows[2]=rows[3]},
+    rows => {rows[2]=rows[2].replace('menu item ','menu item (disabled) ')},
+    (rows,state) => {state.window.id = 333}, (rows,state) => {state.treeDiff = true}
+  ]) {
+    const {run,clicks} = replies((rows,stage,state) => { if (stage) mutate(rows,state) })
+    assert.throws(() => setCoordinatorUI({bots,current:'approve',beforeSubmit:() => assert.fail()},run),/已停止/)
+    assert.deepEqual(clicks,['1'])
+  }
+  const {run,clicks} = replies()
+  const beforeSubmit = () => { throw Error('binding changed') }
+  assert.throws(() => setCoordinatorUI({bots,current:'mentions',beforeSubmit},run),/已停止/)
+  assert.deepEqual(clicks,[])
+  assert.throws(() => setCoordinatorUI({bots,current:'approve',beforeSubmit},run),/binding changed/)
+  assert.deepEqual(clicks,['1'])
 })
 
 test('unverified UI state never submits and checkbox clicks are not retried', () => {

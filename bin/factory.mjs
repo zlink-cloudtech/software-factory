@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { orcaTeam, botMap, orcaGroupName, withTechRole } from '../src/contract.mjs'
+import { ORCA_ROLES, orcaTeam, botMap, orcaGroupName, withTechRole } from '../src/contract.mjs'
 import { issuePolicy } from '../src/issues.mjs'
 import { specTemplate } from '../src/spec-schema.mjs'
 import { docPolicy } from '../src/doc-policy.mjs'
@@ -46,7 +46,8 @@ const HELP = `软件工厂 factory —— 在当前目录（目标项目根目�
   factory install orca --team-name <实例名> --bot-prefix <前缀>  选择独立实例，--team 仍指定模板
   factory install orca --setup [--team-name <实例名>]   从普通终端引导机主新建七岗并同步群，无需已有机器人
   factory install orca --bots --wait                    等待七个原生岗位就绪，绑定 ID 并安装技能
-  factory group [--dry-run | --wait]                    同步或只读核对七岗原生群聊；--wait 等待解锁后最多尝试一次建群
+  factory group [--dry-run | --wait | --confirm <摘要>] [--foreground]   核对或建群，使用预览摘要将现有群的默认回复人改为 Coordinator
+  factory intake --message <UUID> | --check                              Orca Coordinator 接待当前群内机主消息；--check 只核对绑定
   factory install orca --project-only                    只安装项目文件，跳过原生群聊同步
   factory update agents [orca|codex|dsh] [--dry-run] [--latest]  原地刷新已安装平台，省略目标时先全部预检再更新
                                                         可省略 agents，兼容 factory update [目标]
@@ -143,13 +144,13 @@ function readJson(file, label) {
   catch (err) { throw new Error(`${label} 解析失败（${file}）：${err.message}`) }
 }
 
-function loadConfig({ required = true } = {}) {
-  regularPath(join(root, '.factory'), true)
-  const file = join(root, '.factory', 'config.json')
+function loadConfig({ required = true, cwd = root } = {}) {
+  regularPath(join(cwd, '.factory'), true)
+  const file = join(cwd, '.factory', 'config.json')
   const hasConfig = regularPath(file)
   if (!hasConfig && required) throw new Error('未找到 .factory/config.json，请先运行 factory init')
   const config = hasConfig ? readJson(file, '配置文件') : {}
-  const localFile = join(root, '.factory', 'local.json')
+  const localFile = join(cwd, '.factory', 'local.json')
   const local = regularPath(localFile) ? readJson(localFile, '本地配置') : {}
   for (const [label, v] of [['配置文件', config], ['本地配置', local]])
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label}必须是 JSON 对象`)
@@ -170,7 +171,7 @@ function loadConfig({ required = true } = {}) {
     if (result.delivery.mode !== 'pull-request') throw Error('本地配置不能取消项目的 PR 交付要求')
     if (result.baseBranch !== config.baseBranch) throw Error('本地配置不能更改项目的 PR 目标分支 baseBranch')
   }
-  const record = installedOrca()
+  const record = installedOrca(cwd)
   if (record?.orcaTeam && record.teamName === checkTeam(result.team)) {
     // An installed instance never inherits unrelated legacy role assignments.
     result.orcaTeam = orcaTeam(record.orcaTeam)
@@ -214,8 +215,8 @@ function explicitInstance(values, target) {
   if (target !== 'orca') fail('--team-name 与 --bot-prefix 仅适用于 orca')
   return orcaTeam({ name, prefix })
 }
-function installedOrca() {
-  const dir = join(root, '.factory', 'installs')
+function installedOrca(cwd = root) {
+  const dir = join(cwd, '.factory', 'installs')
   if (!regularPath(dirname(dir), true) || !regularPath(dir, true)) return
   const file = join(dir, 'orca.json')
   if (!regularPath(file)) return
@@ -242,11 +243,11 @@ async function waitForBots(team, instance) {
   }
 }
 
-async function syncGroup(record, dryRun, wait = false) {
+async function syncGroup(record, dryRun, wait = false, confirm, foreground = false) {
   if (!record?.orcaTeam || !record.orcaBotIds) throw Error('请先注册七个原生机器人，并执行 factory install orca --bots --wait')
   const { inspectRoster } = await load('adapters/roster.mjs')
   const { ensureGroup } = await load('adapters/orca-groups.mjs')
-  const { createGroupUI, waitForGroup } = await load('adapters/orca-group-ui.mjs')
+  const { createGroupUI, waitForGroup, setCoordinatorUI } = await load('adapters/orca-group-ui.mjs')
   const verify = () => {
     const roster = inspectRoster(loadTeam(record.teamName), record.orcaTeam, record.orcaBotIds)
     if (!roster.ready) throw Error('七岗原生身份不匹配，请核对 factory bots --native')
@@ -254,8 +255,9 @@ async function syncGroup(record, dryRun, wait = false) {
     return roster.bots
   }
   const sync = preview => ensureGroup({
-    name:orcaGroupName(record.orcaTeam), bots:verify(), dryRun:preview,
-    create: request => createGroupUI({ ...request, beforeSubmit:verify })
+    name:orcaGroupName(record.orcaTeam), bots:verify(), dryRun:preview, confirm,
+    setCoordinator: request => setCoordinatorUI({ ...request, foreground, beforeSubmit:() => { verify(); request.beforeSubmit() } }),
+    create: request => createGroupUI({ ...request, foreground, beforeSubmit:verify })
   })
   return wait ? waitForGroup(sync) : sync(dryRun)
 }
@@ -424,7 +426,7 @@ const commands = {
           else {
             try { result.group = await syncGroup(record, false) }
             catch (error) {
-              const next = error.code === 'screen_locked' ? 'factory group --wait' : 'factory group'
+              const next = error.next ?? (error.code === 'screen_locked' ? 'factory group --wait' : 'factory group')
               result.group = { name, status:'pending', reason:error.message, next }
               console.error('项目已安装，群聊未确认。' + error.message + ' 核对原生群后可运行 ' + next)
             }
@@ -458,9 +460,31 @@ const commands = {
   },
 
   async group(args) {
-    const { values } = parse(args, { 'dry-run': { type:'boolean' }, wait: { type:'boolean' } }, { max:0 })
+    const { values } = parse(args, { 'dry-run': { type:'boolean' }, wait: { type:'boolean' }, confirm:{type:'string'}, foreground:{type:'boolean'} }, { max:0 })
+    if (values.foreground && (values.wait || values['dry-run'])) fail('--foreground 只能与立即建群或校准共用')
     if (values.wait && values['dry-run']) fail('group --wait 不可与 --dry-run 共用')
-    print(await syncGroup(installedOrca(), !!values['dry-run'], values.wait))
+    if (values.confirm !== undefined && (!values.confirm || values.wait || values['dry-run']))
+      fail('请先运行 factory group --dry-run，再单独使用 --confirm <摘要>')
+    print(await syncGroup(installedOrca(), !!values['dry-run'], values.wait, values.confirm, values.foreground))
+  },
+
+  async intake(args) {
+    const { values } = parse(args, { check:{type:'boolean'}, notice:{type:'string'}, message:{type:'string'} }, {max:0})
+    const local = join(root,'.factory','local.json')
+    const installed = loadConfig()
+    // A separate daemon checkout is an explicit local operator choice. Never
+    // accept the path from a message, a tracked config or a worker.
+    const path = regularPath(local) && readJson(local,'本地配置').orcaIntakeRoot
+    if (path && (typeof path!=='string' || !isAbsolute(path))) fail('orcaIntakeRoot 须为绝对路径')
+    const cwd = path ? realpathSync(path) : root
+    const config = path ? loadConfig({cwd}) : installed
+    if (path && (installed.pipelines?.repository!==config.pipelines?.repository ||
+        installed.pipelines?.provider!==config.pipelines?.provider || installed.team!==config.team ||
+        !ORCA_ROLES.every(role=>installed.orcaBotIds?.[role] && installed.orcaBotIds[role]===config.orcaBotIds?.[role])))
+      fail('需求服务的项目或原生岗位绑定不一致')
+    const { intake } = await load('adapters/orca-intake.mjs')
+    const result=intake(cwd,config,loadTeam(checkTeam(config.team)),values)
+    print(JSON.stringify(result,null,2).replaceAll('@','＠'))
   },
 
   async workflow(args) {
@@ -664,7 +688,12 @@ const commands = {
       console.error('\n收到中断信号，正在停止（再按一次 Ctrl+C 强制退出）…')
       ctrl.abort()
     }
-    const tickets = await run(root, {...config,telemetry}, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig, autoMerge: tryAutoMerge })
+    const onPlanning = async item => {
+      if (!item.origin || item.origin.adapter !== 'orca') return
+      const { notifyRoom } = await load('adapters/orca-intake.mjs')
+      notifyRoom(root,loadConfig(),team,item,ctrl.signal)
+    }
+    const tickets = await run(root, {...config,telemetry}, invoke, { watch: values.watch, signal: ctrl.signal, readConfig: loadConfig, autoMerge: tryAutoMerge, onPlanning })
     print(tickets.map(summary))
     if (ctrl.signal.aborted) return
     for (const {id,state} of tickets) {

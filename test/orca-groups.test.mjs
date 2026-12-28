@@ -25,7 +25,7 @@ function fixture(t) {
   const run = (create, extra) => ensureGroup({ name, bots, create, ...extra }, {
     database, lockPath, attempts:2, intervalMs:1
   })
-  return { insert, run, database, lockPath }
+  return { insert, run, database, lockPath, sql }
 }
 
 test('same desktop serializes creation, reads back seven IDs and reuses the group in any order', t => {
@@ -131,5 +131,121 @@ test('ambiguous custom groups fail closed in both preview and sync', t => {
     insert('owner',{name:'Custom'})
     insert('other',other)
     for (const dryRun of [true,false]) assert.throws(() => run(() => assert.fail(),{dryRun}),reason)
+  }
+})
+
+const defaults = {hostId:'local',revision:1,replyMode:{kind:'bot',botId:'id-approve'}}
+const selectCoordinator = "UPDATE bot_groups SET record=json_set(record,'$.replyMode.botId','id-coordinator','$.revision',2)"
+
+test('a new room reads back the coordinator or sets it once via the desktop and rechecks the bot ID', t => {
+  for (const initiallyCorrect of [true,false]) {
+    const {insert,run,sql,lockPath} = fixture(t)
+    let clicks = 0
+    const setCoordinator = request => {
+      assert.equal(existsSync(lockPath),true)
+      assert.equal(request.current,'approve')
+      request.beforeSubmit()
+      clicks++
+      sql(selectCoordinator)
+    }
+    const result = run(() => {
+      insert('room',defaults)
+      if (initiallyCorrect) sql(selectCoordinator)
+    },{setCoordinator})
+    assert.equal(result.status,'created')
+    assert.equal(result.reply.status,'ready')
+    assert.equal(result.reply.current,'coordinator')
+    assert.equal(result.reply.confirmation,undefined)
+    assert.equal(clicks,initiallyCorrect ? 0 : 1)
+    assert.equal(run(undefined,{setCoordinator}).reply.status,'ready')
+    assert.equal(clicks,initiallyCorrect ? 0 : 1)
+  }
+})
+
+test('a failed or unverified write never reports success and a retry preserves the existing room', t => {
+  for (const locked of [false,true]) {
+    const {insert,run,lockPath} = fixture(t)
+    let clicks = 0
+    const setCoordinator = () => {
+      clicks++
+      if (locked) throw Object.assign(Error('屏幕已锁定'),{code:'screen_locked'})
+    }
+    assert.throws(() => run(() => insert('room',defaults),{setCoordinator}), e =>
+      e.next === 'factory group --dry-run' && (locked ? e.code === 'screen_locked' : e.message.includes('未回读')))
+    assert.equal(existsSync(lockPath),false)
+    const result = run(() => assert.fail('duplicate room'),{setCoordinator})
+    assert.equal(result.reply.status,'mismatch')
+    assert.equal(clicks,1)
+  }
+})
+
+test('an existing custom room requires a matching preview before any write', t => {
+  const {run,insert,sql} = fixture(t)
+  const never = () => assert.fail('unexpected UI write')
+  insert('room',{...defaults,name:'Owner group'})
+  const preview = () => run(never,{dryRun:true,setCoordinator:never}).reply
+  const first = preview()
+  assert.equal(first.current,'approve')
+  assert.equal(first.expectedName,bots[0].name)
+  assert.match(first.next,/^factory group --confirm [\da-f]{24}$/)
+  assert.equal(run(never,{setCoordinator:never}).reply.status,'mismatch')
+  sql("UPDATE bot_groups SET record=json_set(record,'$.revision',2,'$.replyMode.kind','mentions')")
+  assert.throws(() => run(never,{confirm:first.confirmation,setCoordinator:never}), /预览已失效/)
+  const next = preview()
+  assert.equal(next.current,'mentions')
+  assert.notEqual(first.confirmation,next.confirmation)
+  const res = run(never,{confirm:next.confirmation,setCoordinator(request) {
+    assert.equal(request.name,'Owner group')
+    request.beforeSubmit()
+    sql("UPDATE bot_groups SET record=json_set(record,'$.replyMode.kind','bot')")
+    sql(selectCoordinator)
+  }})
+  assert.equal(res.reply.status,'ready')
+  assert.throws(() => run(never,{confirm:next.confirmation,setCoordinator:never}), /预览已失效/)
+})
+
+test('a preview cannot create a room, address another room, or outlive a change before the click', t => {
+  const {run,insert,sql} = fixture(t)
+  const never = () => assert.fail('unexpected UI write')
+  const preview = () => run(never,{dryRun:true,setCoordinator:never}).reply
+  assert.throws(() => run(never,{setCoordinator:never,confirm:'no'}), /预览已失效/)
+  insert('a',defaults)
+  const confirm = preview().confirmation
+  assert.throws(() => run(never,{confirm,setCoordinator(request) {
+    sql("UPDATE bot_groups SET record=json_set(record,'$.revision',2)")
+    request.beforeSubmit()
+    never()
+  }}), /版本/)
+  sql('DELETE FROM bot_groups')
+  insert('b',defaults)
+  assert.throws(() => run(never,{confirm,setCoordinator:never}), /预览已失效/)
+  insert('a',{...defaults,name:'Second'})
+  assert.equal(preview().confirmation,undefined)
+})
+
+test('unverified room metadata, foreign bot IDs and unrecognized reply modes only allow manual recovery', t => {
+  for (const changes of [{id:'other'}, {hostId:'remote'}, {replyMode:{kind:'unknown'}},
+    {replyMode:{kind:'bot',botId:'not-a-member'}}]) {
+    const {run,insert} = fixture(t)
+    insert('room',{...defaults,...changes})
+    const result = run(undefined,{setCoordinator:() => assert.fail()})
+    assert.equal(result.reply.status,'unknown')
+    assert.equal(result.reply.confirmation,undefined)
+    assert.match(result.reply.next,/factory group --dry-run/)
+  }
+})
+
+test('an operator preview cannot be consumed from a worker process', t => {
+  const {run,insert} = fixture(t)
+  const setCoordinator = () => assert.fail('worker attempted calibration')
+  insert('room',defaults)
+  const {confirmation:confirm} = run(undefined,{dryRun:true,setCoordinator}).reply
+  const old = process.env.FACTORY_ROLE
+  try {
+    process.env.FACTORY_ROLE = 'coordinator'
+    assert.throws(() => run(undefined,{confirm,setCoordinator}), /无权/)
+  } finally {
+    if (old === undefined) delete process.env.FACTORY_ROLE
+    else process.env.FACTORY_ROLE = old
   }
 })

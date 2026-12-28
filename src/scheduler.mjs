@@ -50,11 +50,12 @@ function item({issue,state,workerId,team,expiresAt,fence,result,reason,needsGran
   return {issue:JSON.parse(issue),state,workerId,team:JSON.parse(team),expiresAt,fence,
     result:JSON.parse(result),reason,needsGrant:!!needsGrant}
 }
-function open(dir) {
+function open(dir,readOnly=false) {
   const file = join(dir,'control.db')
   const stat = path => lstatSync(path,{throwIfNoEntry:false})
   check(stat(dir)?.isDirectory(),'Unsafe scheduler directory')
-  try { closeSync(openSync(file,'wx',0o600)) }
+  if (readOnly && !stat(file)) return
+  try { if (!readOnly) closeSync(openSync(file,'wx',0o600)) }
   catch (error) { if (error.code !== 'EEXIST') throw error }
   for (const suffix of ['','-journal','-wal','-shm']) {
     const info = stat(file + suffix)
@@ -62,7 +63,18 @@ function open(dir) {
   }
   const DatabaseSync = process.getBuiltinModule('node:sqlite')?.DatabaseSync
   check(DatabaseSync,'Scheduler requires Node.js 22.13+ with node:sqlite')
-  return new DatabaseSync(file)
+  return new DatabaseSync(file,{readOnly})
+}
+
+// Chat queries must not claim work, expire leases or initialize a scheduler.
+export function jobProgress(store,key) {
+  const db = open(store.dir,true)
+  if (!db) return
+  try {
+    db.exec('PRAGMA trusted_schema=OFF')
+    const row = db.prepare('SELECT state,result FROM jobs WHERE key=?').get(key)
+    if (row) return {state:row.state,pr:JSON.parse(row.result)?.pr?.number}
+  } finally { db.close() }
 }
 
 export function workerTeams(teams) {

@@ -1,9 +1,10 @@
 import { ORCA_ROLES } from '../contract.mjs'
+import { withoutApprovalKeys } from '../approval.mjs'
 import { spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 
 // Orca desktop 1.4.321 exposes group creation to the owner in the Bots sidebar.
-// Never focus by coordinates, send Return, edit a group, or retry a click.
+// Never focus by coordinates, send Return, edit membership, or retry a click.
 const app = 'com.stablyai.orca'
 const menu = /^(New bot or group|New bot, group chat or folder|新建 bot 或群组|新建 bot、群聊或文件夹|新 bot 或群組|新增 bot、群組聊天或資料夾)$/
 const item = /^(New group( chat)?|新建群组|新建群聊|建立群組|新增群組聊天)$/
@@ -13,6 +14,7 @@ const field = /^(Name|名称|名稱|Name your group|为你的群组命名|為群
 
 export function computer(...args) {
   const p = spawnSync('orca', ['computer', ...args, '--app', app, '--environment','local', '--no-screenshot', '--json'], {
+    env: withoutApprovalKeys(process.env),
     stdio: ['ignore','pipe','ignore'], encoding:'utf8', timeout:15000, maxBuffer:4 * 1024 * 1024
   })
   let response
@@ -20,6 +22,7 @@ export function computer(...args) {
   if (response?.error?.code === 'screen_locked') {
     throw Object.assign(Error('Orca 屏幕已锁定，请解锁后核对原生群。'), {code:'screen_locked'})
   }
+  if (response?.error?.code === 'background_unavailable') throw Error('Orca 需要前台操作。请在目标群手动选择回复人，或核对预览后由机主显式添加 --foreground。')
   if (p.status !== 0 || !response?.ok) throw Error('Orca 界面操作未确认，请检查辅助功能权限及现有群组后重试。')
   return response.result?.snapshot
 }
@@ -56,7 +59,7 @@ export function controls(snapshot) {
   if (!lines[0].startsWith('App=' + app + ' ')) return []
   const result = []
   for (const line of lines) {
-    const match = /^\t*(\d+) (button|pop up button|menu button|menu item|heading|text field|text entry area|text area|combo box|check ?box)(?= |$) ?(?:\(([^)]*)\) ?)?(.*)$/.exec(line)
+    const match = /^\t*(\d+) (button|pop up button|menu button|menu item radio|menu item|radio button|heading|text field|text entry area|text area|combo box|check ?box)(?= |$) ?(?:\(([^)]*)\) ?)?(.*)$/.exec(line)
     if (!match) continue
     const [, index, role, traits, label] = match
     const text = label.split(/, (?:Secondary Actions|Placeholder|Value): /,1)[0]
@@ -86,13 +89,9 @@ function dialog(rows, bots, name, count) {
   return choices[count] ?? only(rows, r => r.role === 'button' && submit.test(r.text))
 }
 
-export function createGroupUI({name,bots,beforeSubmit}, run = computer) {
-  if (run === computer && process.platform !== 'darwin') throw Error('自动建群目前需要 macOS Orca 桌面端。')
-  if (!name?.trim() || name.length > 64 || bots.length !== ORCA_ROLES.length || !bots.every(b => b.name?.trim())) {
-    throw Error('Orca 群名须在 64 个字符以内且需要全部岗位。')
-  }
+function actions(run, foreground) {
   let window = []
-  function act(step, find, text) {
+  return (step, find, text, check) => {
     // Re-read while Electron renders a new dialog or updates a checkbox.
     for (let i = 0; i < 4; i++) {
       const snapshot = run('get-app-state', ...window)
@@ -101,11 +100,24 @@ export function createGroupUI({name,bots,beforeSubmit}, run = computer) {
       const id = snapshot.window?.id
       if (!id || (window.length && String(id) !== window[1])) break
       window = ['--window-id',String(id)]
-      run(...(text ? ['type-text','--text',text] : ['click']), ...window, '--element-index', target.index)
+      check?.()
+      run(...(text ? ['type-text','--text',text] : ['click']), ...window, '--element-index', target.index, ...(foreground ? ['--restore-window'] : []))
       return
     }
-    throw Error('无法唯一核实 Orca 建群控件（' + step + '），已停止。请检查 Bots 侧栏、同名机器人和弹窗后重试。')
+    throw Error('无法唯一核实 Orca 群控件（' + step + '），已停止。请检查 Bots 侧栏、当前群和弹窗后重试。')
   }
+}
+
+export function createGroupUI({name,bots,beforeSubmit,foreground}, run = computer) {
+  if (run === computer && process.platform !== 'darwin') throw Error('自动建群目前需要 macOS Orca 桌面端。')
+  if (!name?.trim() || name.length > 64 || bots.length !== ORCA_ROLES.length || !bots.every(b => b.name?.trim())) {
+    throw Error('Orca 群名须在 64 个字符以内且需要全部岗位。')
+  }
+  // Orca initially replies through the first selected local member. Verify
+  // the persisted bot ID separately in case the desktop reorders members.
+  bots = ORCA_ROLES.map(role => only(bots, b => b.role === role))
+  if (bots.includes(null)) throw Error('无法核实 Orca 建群岗位。')
+  const act = actions(run,foreground)
   act('新建菜单', rows => only(rows, r => r.role.endsWith('button') && menu.test(r.text)))
   act('新建群组', rows => only(rows, r => r.role === 'menu item' && item.test(r.text)))
   act('群名', rows => dialog(rows,bots,undefined,0), name)
@@ -114,4 +126,32 @@ export function createGroupUI({name,bots,beforeSubmit}, run = computer) {
   }
   beforeSubmit?.()
   act('创建', rows => dialog(rows,bots,name,bots.length))
+}
+
+const all = ['All bots','所有 bots']
+const mentions = ['Only when mentioned','仅在被提及时','僅在被提及時']
+
+// Requires the target room in the foreground. The caller checks that the
+// roster identifies exactly one room before opening this native menu, then
+// verifies the preview revision and bound IDs again before the only write.
+export function setCoordinatorUI({bots,current,beforeSubmit,foreground}, run = computer) {
+  if (run === computer && process.platform !== 'darwin') throw Error('自动校准目前需要 macOS Orca 桌面端。')
+  const target = only(bots, b => b.role === 'coordinator')
+  const labels = current === 'all' ? all : current === 'mentions' ? mentions : [only(bots,b => b.role === current)?.name]
+  if (typeof beforeSubmit !== 'function' || !target || current === 'coordinator' || !labels[0] ||
+      bots.length !== ORCA_ROLES.length || new Set(bots.map(b => b.name)).size !== bots.length) {
+    throw Error('无法确认 Orca 当前群和回复人。')
+  }
+  const act = actions(run,foreground)
+  const button = rows => only(rows, r => r.role.endsWith('button') && labels.some(label =>
+    ['Replies: ', '回复：', '回覆：'].some(prefix => r.text === prefix + label)))
+  const item = r => ['menu item','menu item radio','radio button'].includes(r.role)
+  act('当前群的回复菜单', rows => !rows.some(item) && button(rows))
+  act('本队 Coordinator', rows => {
+    const menu = rows.filter(item)
+    if (menu.length !== bots.length + 2 || !only(menu,r => all.includes(r.text)) ||
+        !only(menu,r => mentions.includes(r.text)) ||
+        !bots.every(b => only(menu,r => r.text === b.name))) return
+    return only(menu,r => r.text === target.name)
+  }, undefined, beforeSubmit)
 }
