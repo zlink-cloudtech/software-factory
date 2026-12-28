@@ -81,7 +81,7 @@ Review branch protection before enabling delivery writes. Commit `delivery.autoM
 
 ## Troubleshoot development jobs
 
-**CI could not acquire a runner.** For a GitHub PR authorized for merge with one cancelled required check and all other required checks passing, the delivery scan verifies the current workflow, commit, branch, and PR. It reruns the job only when GitHub Actions explicitly reports that no hosted runner acquired it, no steps ran, and the workflow failed. Ordinary cancellations and test failures are excluded. The limit is one retry per job and three per commit on the same PR. For `retry-unconfirmed`, check Actions for a new attempt before submitting again.
+**CI could not acquire a runner.** For a GitHub PR authorized for merge with cancelled required checks and all other required checks passing, the delivery scan verifies the current workflow, commit, branch, and PR. It reruns a job only when GitHub Actions explicitly reports that no hosted runner acquired it, no steps ran, and the workflow failed. For a batch, every unsuccessful job in the same attempt must meet these conditions. Ordinary cancellations and test failures are excluded. The limit is one retry per job and three jobs per commit on the same PR. For `retry-unconfirmed`, check Actions for a new attempt before submitting again.
 
 Read `factory pipeline status`. The `key` identifies a job and `fence` identifies the assignment. An expired assignment cannot submit a result even for the same job.
 

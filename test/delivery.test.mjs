@@ -26,7 +26,7 @@ function fixture(t,provider='gh') {
       provider==='gh'?'github.com':'gitlab.com','--method'])
     const url = path.replace(/^(repos\/org\/repo|projects\/org%2Frepo)/,'').split('?')[0]
     state.calls.push(url)
-    if (method==='PUT' || (method==='POST' && (provider==='glab' || url.endsWith('/rerun') || fields[1].startsWith('query=mutation')))) {
+    if (method==='PUT' || (method==='POST' && (provider==='glab' || url.startsWith('/actions/') || fields[1].startsWith('query=mutation')))) {
       state.writes.push({method,url,fields})
       return JSON.stringify(state.onWrite?.()??{})
     }
@@ -334,6 +334,33 @@ test('GitHub retries only an unassigned hosted job once and waits for new checks
   s.workflow.run_attempt++
   assert.equal((await s.scan()).reason,'ci-unknown')
   assert.equal(s.writes.length,1)
+})
+
+test('GitHub only retries a complete batch of verified hosted runner cancellations',async t=>{
+  const s=unassignedRunner(t)
+  const rules=s.responses['/rules/branches/main']()
+  rules[1].parameters.required_status_checks.push({context:'ci2',integration_id:9})
+  const second={...s.job,id:72,name:'ci2',check_run_url:'https://api.github.com/repos/org/repo/check-runs/72'}
+  const jobs=[s.job,second]
+  const other={...s.job,id:73,name:'other',conclusion:'failure'}
+  const all={total_count:3,jobs:[...jobs,other]}
+  Object.assign(s.responses,{
+    '/rules/branches/main':()=>rules,
+    ['/commits/'+head+'/check-runs']:()=>({total_count:2,check_runs:jobs}),
+    '/actions/jobs/72':()=>second,'/check-runs/72/annotations':()=>s.notes,
+    '/actions/runs/91/jobs':()=>all
+  })
+  assert.equal((await s.scan()).reason,'ci-unknown')
+  other.conclusion='success'
+  all.total_count=101
+  assert.equal((await s.scan()).reason,'ci-unknown')
+  all.total_count=3
+  second.runner_id=54
+  assert.equal((await s.scan()).reason,'ci-unknown')
+  second.runner_id=0
+  assert.equal((await s.scan()).reason,'infrastructure')
+  assert.equal((await s.scan()).reason,'retry-unconfirmed')
+  assert.deepEqual(s.writes,[{method:'POST',url:'/actions/runs/91/rerun-failed-jobs',fields:[]}])
 })
 
 test('GitHub never replays ordinary cancellations, stale jobs or revoked grants',async t=>{
