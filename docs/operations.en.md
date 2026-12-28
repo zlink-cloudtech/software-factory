@@ -127,7 +127,7 @@ factory planning run --watch
 
 If the service runs in another checkout, set `orcaIntakeRoot` to its absolute path in the installation project's `.factory/local.json`. Both checkouts must bind the same repository and seven role IDs. Keep machine paths out of version control. The planning service sends questions and Issue notifications back to the original room. Readiness still requires a human.
 
-Only the Coordinator should use `factory intake --message <UUID>` with the current native wake envelope. The first version accepts active text messages from the local owner addressed to a single Coordinator in the bound main room. Images, threads, forwarded events and bot answers are unsupported. Keep credentials out of group chat. These examples use isolated checks. Verify the actual desktop settings, receipts and board separately.
+Only the Coordinator should use `factory intake --message <UUID>` with the current native wake envelope. The first version accepts active text messages from the local owner addressed to a single Coordinator in the bound main room. Images, threads, forwarded events and bot answers are unsupported. Keep credentials out of group chat. Progress notifications verify the original message and one-time schedule. For both on-time and delayed runs, any Orca scheduling footer must match the scheduled time. If a notification is missing or fails verification, send `status <ticket ID>` in the original room to avoid duplicate submissions. Queries show factory records. Cross-check the repository after someone closes an Issue or merges a PR manually.
 
 ### Project team instances
 

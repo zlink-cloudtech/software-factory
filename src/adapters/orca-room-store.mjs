@@ -89,9 +89,11 @@ export function readTurn(seat, token, db = database, expectedPrompt) {
   }
   // Orca may append a scheduling notice. Do not strip arbitrary trailing
   // instructions, whitespace, or other text that merely looks like a notice.
-  const notice = '\n\n[Orca: it is ' + new Date(by).toISOString() + ', the time you were asked to act at. This is the only run.]'
+  const suffix = new Date(by).toISOString() + ', the time you were asked to act at. This is the only run.]'
+  const expected = [expectedPrompt, ...['it is ', 'this was due at '].map(prefix =>
+    expectedPrompt + '\n\n[Orca: ' + prefix + suffix)]
   if ((instructionsLength !== undefined && instructionsLength !== expectedPrompt.length) ||
-      (record.text !== expectedPrompt && record.text !== expectedPrompt + notice)) {
+      !expected.includes(record.text)) {
     throw Error('Orca 群派单正文不匹配。')
   }
   const [turn] = turns

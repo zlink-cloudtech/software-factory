@@ -127,7 +127,7 @@ factory planning run --watch
 
 若由另一份检出运行服务，在安装项目的 `.factory/local.json` 中用 `orcaIntakeRoot` 指向其绝对路径。两边必须绑定同一仓库及七个相同岗位 ID。不要将本机路径提交入库。只有需求服务可以发出原群澄清与正式 Issue 通知，入池后仍须人工标就绪。
 
-`factory intake --message <UUID>` 仅供 Coordinator 使用，UUID 来自本次原生唤醒头。首版只处理本机机主在绑定群主对话中发给单个 Coordinator 的当前文字消息，不支持图片、子线程、转发和机器人代答。不要在群内提供凭据。以上为隔离验收示例，真机需另核对回读、消息回执与看板是否一致。
+`factory intake --message <UUID>` 仅供 Coordinator 使用，UUID 来自本次原生唤醒头。首版只处理本机机主在绑定群主对话中发给单个 Coordinator 的当前文字消息，不支持图片、子线程、转发和机器人代答。不要在群内提供凭据。进度通知会校验原始正文和一次性排程。Orca 准时或延迟执行时附加的说明必须与原定时间一致。通知未到或校验失败时，在原群发送 `status <ticket ID>`，避免重复提交。查询显示的是工厂记录，人工在仓库关闭 Issue 或合并 PR 后请同时核对仓库状态。
 
 ### 项目团队实例
 
