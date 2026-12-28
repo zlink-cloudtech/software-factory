@@ -102,6 +102,33 @@ test('GitHub queue takes precedence and is confirmed remotely',async t=>{
   assert.ok(s.writes[0].fields.includes('head='+head))
 })
 
+test('factory source changes require independent review while protected controls remain blocked',async t=>{
+  const policy=JSON.parse(fs.readFileSync(new URL('../.factory/config.json',import.meta.url),'utf8'))
+  const s=gh(t)
+  Object.assign(s.config,{merge:policy.merge,protectedPaths:policy.protectedPaths})
+  for (const file of ['bin/factory.mjs','src/engine.mjs','src/backlog.mjs','src/issues.mjs','src/planning.mjs',
+    'src/clarification.mjs','src/spec-schema.mjs','src/invoke.mjs','src/contract.mjs']) {
+    s.files[0].filename=file
+    const result=await s.scan()
+    assert.equal(result.status,'needs-human',file)
+    assert.equal(result.reason,'human-path',file)
+  }
+  for (const [login,oid] of [['dev',head],['service',head],['reviewer',base]]) {
+    s.approve(login,oid)
+    assert.equal((await s.scan()).status,'needs-human')
+  }
+  s.approve()
+  for (const file of ['.factory/config.json','.github/workflows/ci.yml','AGENTS.md','src/adapters/targets.mjs',
+    'src/approval.mjs','src/merge-policy.mjs','src/pipelines.mjs','src/delivery.mjs','src/scheduler.mjs']) {
+    s.files[0].filename=file
+    assert.equal((await s.scan()).reason,'protected-path',file)
+  }
+  assert.equal(s.writes.length,0)
+  s.files[0].filename='bin/factory.mjs'
+  s.onWrite=s.merge
+  assert.equal((await s.scan()).status,'merged')
+})
+
 test('decision sees counts only, escalation persists until an independent current approval',async t=>{
   const s = gh(t)
   s.config.pipelines.delivery.escalation='decision'

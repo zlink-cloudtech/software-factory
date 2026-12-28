@@ -173,6 +173,22 @@ test('accepts role objects from team packages and rejects invalid prompts', asyn
   }
 })
 
+test('planning, build and repair see path restrictions without receiving unrelated settings',async t=>{
+  const cwd = temporaryDirectory(t)
+  const invoke = createInvoker(cwd,{
+    runner:'command',command:[process.execPath,'-e','console.log(require("node:fs").readFileSync(0,"utf8"))'],
+    protectedPaths:['src/adapters/','**/.env*'],merge:{mode:'risk-based',humanPaths:['bin/cli.mjs']},
+    privateSetting:'DO_NOT_SHARE'
+  },team)
+  for (const [role,phase] of [['spec','spec'],['tech','tech'],['build'],['repair']]) {
+    const {text} = await invoke({...task(role,cwd),ticket:{...ticket,type:'feat'},phase})
+    assert.doesNotMatch(text,/DO_NOT_SHARE/)
+    assert.deepEqual(JSON.parse(text.split('\n').find(line=>line.startsWith('{"protectedPaths":'))),{
+      protectedPaths:['.factory/','.gitmodules','src/adapters/','**/.env*'],humanPaths:['bin/cli.mjs']
+    })
+  }
+})
+
 test('all planning phases retain team guidance and are read-only even for the repair worker',async t => {
   const cwd = temporaryDirectory(t)
   const invoke = createInvoker(cwd,{runner:'command',command:[process.execPath,'-e',`
