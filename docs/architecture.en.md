@@ -26,6 +26,7 @@ The diagram shows successful paths. For the date filter, the product planner con
 | Single-queue merge | [Policy](../src/merge-policy.mjs) assesses risk. The engine serializes integration. [PR handling](../src/pull-request.mjs) and [automatic merging](../src/auto-merge.mjs) verify the remote |
 | Assignment of authorized Issues | [Pipelines](../src/pipelines.mjs) connect [Issue checks](../src/backlog.mjs), the [scheduler](../src/scheduler.mjs), and [workers](../src/worker.mjs). A stale assignment cannot submit results for the current one |
 | Remote delivery | [Candidate verification](../src/candidate.mjs), [delivery](../src/delivery.mjs), and [repair](../src/repair.mjs) check candidate integrity, merge conditions, and repair authorization respectively |
+| Board request and LAN boundary | The [request guard](../src/web-guard.mjs) checks Host, Origin, and read-only methods. The [LAN module](../src/web-lan.mjs) validates certificates, passwords, and single-project occupancy before listening. The [background service](../src/service.mjs) registers the board in the current macOS user domain only |
 
 ## Stages and permissions
 

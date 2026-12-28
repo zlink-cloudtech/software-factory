@@ -1,8 +1,12 @@
 import { createServer } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
 import { once } from 'node:events'
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { basicAllowed, basicChallenge, hostAllowed, lanSourceAllowed, methodAllowed } from './web-guard.mjs'
+import { acquireLanLock, lanHealth, releaseLanLock, validateLanConfig } from './web-lan.mjs'
 import { approvalAdapters } from './adapters/approval/registry.mjs'
 import { planningEntry, planningRole, requirementType } from './spec-schema.mjs'
 import { ticketKind } from './productivity.mjs'
@@ -258,7 +262,7 @@ function board(root, config, all, selected) {
   }
 }
 
-export async function serve(root, config, { port = 4317, all = false } = {}) {
+export async function serve(root, config, { port = 4317, all = false, lan, lanDeps, onLanState } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid board port')
   if (!all) root = realpathSync(root)
   // A temporary checkout can be removed while the server is still running.
@@ -266,7 +270,13 @@ export async function serve(root, config, { port = 4317, all = false } = {}) {
   const html = readFileSync(page)
   // Read once at startup. Never accept a Prometheus address or query from a client.
   const probe = prometheus(process.env.FACTORY_PROMETHEUS_URL)
-  const server = createServer((req, res) => {
+  // LAN mode is explicit and validates everything before any listener exists.
+  // Foreground LAN boards always serve one project only.
+  const lanConfig = lan ? validateLanConfig(lan, lanDeps) : null
+  const single = lanConfig ? realpathSync(root) : root
+  const serveProject = lanConfig ? false : all
+  const lock = lanConfig ? acquireLanLock(process.env.FACTORY_HOME ?? join(homedir(), '.factory'), { root: single }) : null
+  const attach = handler => (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Frame-Options', 'DENY')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -274,18 +284,26 @@ export async function serve(root, config, { port = 4317, all = false } = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    return handler(req, res)
+  }
+  const handler = attach((req, res) => {
     const send = (code, body, type = 'text/plain') => {
       res.writeHead(code, { 'Content-Type': type + '; charset=utf-8' })
       res.end(body)
     }
-    const { host, origin } = req.headers
-    const suffix = req.socket.localPort === 80 ? '' : ':' + req.socket.localPort
-    if (!['127.0.0.1' + suffix, 'localhost' + suffix].includes(host) ||
-        (origin && origin !== 'http://' + host) ||
-        (req.headers['sec-fetch-site'] === 'cross-site' && req.headers['sec-fetch-dest'] !== 'document')) {
-      return send(403, 'Forbidden')
+    if (lanConfig) {
+      // Peer address first, then Host/Origin, then authentication, then method.
+      if (!lanSourceAllowed(req.socket)) return send(403, 'Forbidden')
+      if (!hostAllowed(req, 'lan')) return send(403, 'Forbidden')
+      if (!basicAllowed(req.headers.authorization, lanConfig.password)) {
+        res.setHeader('WWW-Authenticate', basicChallenge())
+        return send(401, 'Unauthorized')
+      }
+      if (!methodAllowed(req.method)) return send(405, 'GET only')
+    } else {
+      if (!hostAllowed(req, 'local')) return send(403, 'Forbidden')
+      if (!methodAllowed(req.method)) return send(405, 'GET only')
     }
-    if (req.method !== 'GET') return send(405, 'GET only')
     const route = req.url.split('?')[0]
     try {
       if (route === '/') return send(200, html, 'text/html')
@@ -300,14 +318,31 @@ export async function serve(root, config, { port = 4317, all = false } = {}) {
       if (route === '/api/board') {
         const query = new URLSearchParams(req.url.slice(route.length))
         const selected = query.get('project') || ''
-        if (query.getAll('project').length > 1 || (!all && selected)) return send(404, 'Not found')
-        const data = board(root, config, all, selected)
+        if (query.getAll('project').length > 1 || (!serveProject && selected)) return send(404, 'Not found')
+        const data = board(single, config, serveProject, selected)
         return data ? send(200, JSON.stringify(data), 'application/json') : send(404, 'Not found')
       }
       return send(404, 'Not found')
     } catch { return send(503, 'Board unavailable') }
   })
-  server.listen(port, '127.0.0.1')
-  await once(server, 'listening')
+  const server = lanConfig
+    ? createHttpsServer({ cert: lanConfig.certificate, key: lanConfig.privateKey }, handler)
+    : createServer(handler)
+  const cleanup = () => {
+    if (!lock) return
+    if (lanConfig && !lanHealth({ address: lanConfig.address, certFile: lanConfig.certificatePath }, lanDeps).ok)
+      onLanState?.({ ok: false, address: lanConfig.address, certificatePath: lanConfig.certificatePath })
+    releaseLanLock(lock)
+  }
+  server.once('close', cleanup)
+  const address = lanConfig ? lanConfig.address : '127.0.0.1'
+  try {
+    server.listen(port, address)
+    await once(server, 'listening')
+  } catch (error) {
+    server.close()
+    cleanup()
+    throw error
+  }
   return server
 }

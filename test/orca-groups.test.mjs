@@ -11,6 +11,15 @@ const name = "Alice's Factory Team"
 const bots = Object.entries(botMap()).map(([role, name]) => ({ role, name, id:'id-' + role }))
 const members = bots.map(({id}) => ({botId:id}))
 
+// Simulate a local operator inside the disposable test process, even when the suite runs under a factory worker.
+test.beforeEach(t => {
+  for (const key of ['FACTORY_WORKER','FACTORY_ROLE']) {
+    const old = process.env[key]
+    delete process.env[key]
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old })
+  }
+})
+
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'factory-groups-'))
   t.after(() => rmSync(dir, {recursive:true, force:true}))

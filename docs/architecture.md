@@ -26,6 +26,7 @@
 | 单队列如何决定合并 | [策略](../src/merge-policy.mjs)计算风险。引擎负责串行集成，[PR 模块](../src/pull-request.mjs)和[自动合并模块](../src/auto-merge.mjs)核对远端 |
 | 已授权的 Issue 由谁执行 | [生产线](../src/pipelines.mjs)连接[需求检查](../src/backlog.mjs)、[调度](../src/scheduler.mjs)和[执行端](../src/worker.mjs)。领取任务后，旧分配的结果不能代替当前结果 |
 | 谁核对远端交付 | [候选复验](../src/candidate.mjs)、[交付](../src/delivery.mjs)和[修复](../src/repair.mjs)分别检查候选、合并条件和修复授权 |
+| 谁看守看板请求和局域网边界 | [请求守卫](../src/web-guard.mjs)校验 Host、Origin 和只读方法；[局域网模块](../src/web-lan.mjs)在监听前校验证书、口令和单项目占用；[后台服务](../src/service.mjs)只在当前 macOS 用户域登记看板 |
 
 ## 阶段与权限
 

@@ -73,6 +73,12 @@ const HELP = `软件工厂 factory —— 项目命令在目标项目根目录�
   factory [--state-dir <绝对路径>] storage status|migrate|backup\n  factory storage migrate [--include-worktrees]       核验后合并旧工作树状态\n  factory storage import-room <目录>                  导入历史派单摘要
   factory web [--all | --current] [--port <端口>]      本机只读看板，默认汇总所有已登记项目，--current 只看当前项目
                                                         默认端口 4317，0 自动分配
+                                                        --lan --lan-address <私网 IPv4> --lan-cert <证书> --lan-key <私钥> --lan-password <口令文件>
+                                                        显式开启只读局域网访问：仅监听所选私网 IPv4 网卡的 HTTPS，用户名 factory
+  factory service install|start|stop|restart|status|logs|uninstall|port [web] [选项]
+                                                        管理当前项目的 macOS 用户级后台看板，登录后自动恢复
+                                                        --port <端口> 设置固定端口（下一次启动生效）；--lan 与 --lan-address/--lan-cert/--lan-key/--lan-password
+                                                        factory service start 首次单独使用 web 时自动登记；logs 在本机查看日志
   factory advise <id>                                   估计待审候选需额外专家复核的概率，仅提供建议，不改变工单状态
                                                         requestedModel 为请求模型，model 为服务返回的模型标识
   factory approve <id> --head <完整提交> --reason <理由>    本机终端确认后进入合并队列，由 run 或 watch 集成复测
@@ -617,13 +623,96 @@ const commands = {
 
   async web(args) {
     const { values } = parse(args, { all: { type: 'boolean' }, current: { type: 'boolean' },
-      port: { type: 'string', default: '4317' } }, { max: 0 })
+      port: { type: 'string', default: '4317' },
+      lan: { type: 'boolean', default: false }, 'lan-address': { type: 'string' }, 'lan-cert': { type: 'string' },
+      'lan-key': { type: 'string' }, 'lan-password': { type: 'string' } }, { max: 0 })
     if (values.current && values.all) fail('--current 和 --all 不能同时使用')
     if (!/^\d+$/.test(values.port) || Number(values.port) > 65535) fail('端口必须为 0 到 65535 之间的整数')
+    const lanParts = ['lan-address', 'lan-cert', 'lan-key', 'lan-password'].map(k => values[k])
+    const lan = values.lan ? {
+      address: values['lan-address'], cert: values['lan-cert'], key: values['lan-key'], passwordFile: values['lan-password']
+    } : undefined
+    if (!values.lan && lanParts.some(v => v !== undefined)) fail('--lan-address、--lan-cert、--lan-key、--lan-password 需要与 --lan 一起使用')
+    if (values.lan && lanParts.some(v => !v)) fail('--lan 需要同时提供 --lan-address、--lan-cert、--lan-key、--lan-password')
     const { serve } = await load('web.mjs')
-    const server = await serve(root, values.current ? loadConfig() : {}, { port: Number(values.port), all: !values.current })
+    const server = await serve(root, values.current ? loadConfig() : {}, { port: Number(values.port), all: !values.current, lan })
     onInterrupt = () => server.close()
-    print(`只读看板 http://127.0.0.1:${server.address().port}/  按 Ctrl+C 关闭`)
+    if (lan) {
+      print(`只读看板 https://${server.address().address}:${server.address().port}/  用户名 factory，按 Ctrl+C 关闭`)
+    } else {
+      print(`只读看板 http://127.0.0.1:${server.address().port}/  按 Ctrl+C 关闭`)
+    }
+  },
+
+  async service(args) {
+    if (args.includes('-h') || args.includes('--help')) { console.log(HELP); return }
+    const [action, ...rest] = args
+    const service = rest[0] === 'web' ? 'web' : rest[0] === undefined ? undefined : rest[0]
+    const optionArgs = rest[0] === 'web' ? rest.slice(1) : rest
+    if (!['install', 'start', 'stop', 'restart', 'status', 'logs', 'uninstall', 'port'].includes(action)) {
+      fail('用法：factory service install|start|stop|restart|status|logs|uninstall|port [web] [选项]')
+    }
+    if (service !== undefined && service !== 'web') fail(`暂不支持的服务：${service}（当前仅支持 web）`)
+    if (service === undefined && action !== 'install') fail('请指定服务名：factory service ' + action + ' web')
+    const { values } = parse(optionArgs, {
+      port: { type: 'string' }, lan: { type: 'boolean', default: false },
+      'lan-address': { type: 'string' }, 'lan-cert': { type: 'string' }, 'lan-key': { type: 'string' }, 'lan-password': { type: 'string' },
+      lines: { type: 'string' }
+    }, { max: 0 })
+    const lanParts = ['lan-address', 'lan-cert', 'lan-key', 'lan-password'].map(k => values[k])
+    if (!values.lan && lanParts.some(v => v !== undefined)) fail('--lan-address、--lan-cert、--lan-key、--lan-password 需要与 --lan 一起使用')
+    if (values.lan && action !== 'install' && action !== 'start') fail('--lan 仅用于 install 或 start')
+    if (values.lan && lanParts.some(v => !v)) fail('--lan 需要同时提供 --lan-address、--lan-cert、--lan-key、--lan-password')
+    const lan = values.lan ? {
+      address: values['lan-address'], certFile: values['lan-cert'], keyFile: values['lan-key'], passwordFile: values['lan-password']
+    } : undefined
+    if (values.port !== undefined && action !== 'install' && action !== 'start' && action !== 'port') fail('--port 仅用于 install、start 或 port')
+    if (values.lines !== undefined && action !== 'logs') fail('--lines 仅用于 logs')
+    const port = values.port === undefined ? undefined : Number(values.port)
+    if (values.port !== undefined && !/^\d+$/.test(values.port)) fail('端口必须为 1 到 65535 之间的整数')
+    const lines = values.lines === undefined ? undefined : Number(values.lines)
+    if (values.lines !== undefined && (!/^\d+$/.test(values.lines) || lines > 1000)) fail('--lines 必须为 0 到 1000 之间的整数')
+    const { createServiceManager } = await load('service.mjs')
+    const { validateLanConfig } = await load('web-lan.mjs')
+    const manager = createServiceManager()
+    try {
+      if (action === 'install') {
+        if (lan) {
+          // install only preflights the LAN files; it never starts the service.
+          validateLanConfig({ address: lan.address, cert: lan.certFile, key: lan.keyFile, passwordFile: lan.passwordFile })
+          print('局域网配置预检通过。')
+        }
+        if (!lan && values.port === undefined && Object.keys(loadConfig({ required: false })).length === 0) {
+          console.error('项目未启用 pipelines，仅管理只读看板服务；单队列工单仍用 factory run 处理。')
+        }
+        print(await manager.install(root, { port, lan }))
+      } else if (action === 'start') {
+        if (lan) validateLanConfig({ address: lan.address, cert: lan.certFile, key: lan.keyFile, passwordFile: lan.passwordFile })
+        const entry = join(source, 'bin', 'factory.mjs')
+        print(await manager.start(root, { port, lan, node: process.execPath, cli: entry }))
+      } else if (action === 'stop') {
+        print(await manager.stop(root))
+      } else if (action === 'restart') {
+        if (lan) validateLanConfig({ address: lan.address, cert: lan.certFile, key: lan.keyFile, passwordFile: lan.passwordFile })
+        print(await manager.restart(root, { lan, node: process.execPath, cli: join(source, 'bin', 'factory.mjs') }))
+      } else if (action === 'status') {
+        print(await manager.status(root))
+      } else if (action === 'logs') {
+        print(await manager.logs(root, { lines }))
+      } else if (action === 'uninstall') {
+        print(await manager.uninstall(root))
+      } else if (action === 'port') {
+        if (values.port === undefined || port < 1 || port > 65535) fail('factory service port web --port <1-65535>')
+        print(await manager.setPort(root, port))
+      }
+    } catch (error) {
+      if (error?.code === 'conflict' || error?.code === 'start-failed' || error?.code === 'listen-failed' || error?.code === 'unsupported') {
+        console.error('错误：' + error.message)
+        process.exitCode = 1
+        return
+      }
+      throw error
+    }
   },
 
   async pr(args) {
