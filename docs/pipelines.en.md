@@ -87,6 +87,8 @@ Review branch protection before enabling delivery writes. Commit `delivery.autoM
 
 ## Troubleshoot development jobs
 
+**CI could not acquire a runner.** For a GitHub PR authorized for merge with cancelled required checks and all other required checks passing, the delivery scan verifies the current workflow, commit, branch, and PR. It reruns a job only when GitHub Actions explicitly reports that no hosted runner acquired it, no steps ran, and the workflow failed. For a batch, every unsuccessful job in the same attempt must meet these conditions. Ordinary cancellations and test failures are excluded. The limit is one retry per job and three jobs per commit on the same PR. For `retry-unconfirmed`, check Actions for a new attempt before submitting again.
+
 Read `factory pipeline status`. The `key` identifies a job and `fence` identifies the assignment. An expired assignment cannot submit a result even for the same job.
 
 | State | First check |
@@ -96,6 +98,8 @@ Read `factory pipeline status`. The `key` identifies a job and `fence` identifie
 | `leased` | A worker claimed the job. Check its heartbeat and worktree before considering another run |
 | `candidate` | Check verification and `pr`. Inspect any linked request on the remote |
 | `quarantined` | For an expired lease, failed verification, or uncertain outcome, inspect worktrees, commits, and remote requests |
+
+When an Issue has both `factory:ready` and `factory:blocked`, inspect the latest attempt. The board's ticket details identify protected path violations and build timeouts while hiding paths and raw errors. Run `factory status` on the worker to identify the attempt, then inspect the retained worktree. Ask a maintainer to handle changes that require editing files in `protectedPaths`. After a timeout, confirm the original process has exited.
 
 Stop the scheduler before manual recovery. Only jobs in `quarantined` or `candidate` accept `factory pipeline retry <key> <fence>` or `factory pipeline cancel <key> <fence>` for the current assignment. Retry requires valid authorization and no attached PR. Reconcile uncertain remote writes before submitting again.
 

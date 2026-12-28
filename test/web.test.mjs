@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -88,6 +88,29 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   assert.equal(readFileSync(queue, 'utf8').includes('SECRET'), true)
 })
 
+test('blocker categories are limited to known failures in the current attempt', async t => {
+  const root = workspace(t)
+  const api = await start(t, root) + '/api/board'
+  const ticket = enqueue(root, { id: 'BLOCK', title: 'Build' })
+  const dir = join(root, '.factory/state/runs/BLOCK/1')
+  mkdirSync(dir, { recursive: true })
+  const diagnostic = message => writeFileSync(join(dir, 'error.json'), JSON.stringify({ stage: 'build', message }))
+  async function reason(state, error, attempt = 1) {
+    saveTicket(storage(root), { ...ticket, state, error, attempt })
+    const body = await (await fetch(api)).text()
+    assert.doesNotMatch(body, /SECRET|1800000|error\.json/)
+    return JSON.parse(body).tickets[0].blocker
+  }
+  const failure = 'build 执行失败，详情见 error.json'
+  assert.equal(await reason('held', 'Protected path: SECRET'), 'protected-path')
+  assert.equal(await reason('running', 'Protected path: SECRET'), null)
+  diagnostic('build 超时 (1800000 ms)')
+  assert.equal(await reason('failed', failure), 'build-timeout')
+  assert.equal(await reason('failed', failure, 2), null)
+  diagnostic('build 超时 (1800000 ms) SECRET')
+  assert.equal(await reason('failed', failure), null)
+})
+
 test('room dispatch progress joins only existing roles in the current attempt and round', async t => {
   const root = workspace(t)
   const api = await start(t, root) + '/api/board'
@@ -171,24 +194,37 @@ test('foreign hosts, frames, writes, arbitrary paths and linked records are reje
   assert.equal(await invalid.text(), 'Board unavailable')
 })
 
-test('factory web CLI reports the assigned loopback URL and serves the local page', { timeout: 10000 }, async t => {
+test('factory web defaults to the home registry from any directory and preserves --current', { timeout: 15000 }, async t => {
   const cwd = workspace(t)
+  delete process.env.FACTORY_HOME
   const command = (...args) => spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' })
   assert.match(command('help').stdout, /factory web/)
   assert.equal(command('web', '--port', '65536').status, 2)
   assert.equal(command('web', '--host', '0.0.0.0').status, 2)
+  assert.equal(command('web', '--current', '--all').status, 2)
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd }).status, 0)
   assert.equal(command('init').status, 0)
+  add(cwd, { id: 'A', title: 'First' })
+  const other = join(process.env.HOME, 'other')
+  mkdirSync(other)
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: other }).status, 0)
+  add(other, { id: 'B', title: 'Second' })
   const outside = join(process.env.HOME, 'outside')
-  mkdirSync(outside)
-  for (const all of [false, true]) {
-    const args = all ? ['--all'] : []
-    const child = spawn(process.execPath, [cli, 'web', '--port', '0', ...args], { cwd: all ? outside : cwd })
+  mkdirSync(join(outside, '.factory'), { recursive: true })
+  writeFileSync(join(outside, '.factory/local.json'), 'invalid unrelated config')
+  const custom = join(process.env.HOME, 'custom')
+  for (const [dir, args, ids] of [
+    [outside, [], ['A','B']], [cwd, [], ['A','B']], [outside, ['--all'], ['A','B']],
+    [cwd, ['--current'], ['A']], [cwd, ['--state-dir', custom], []]
+  ]) {
+    const child = spawn(process.execPath, [cli, 'web', '--port', '0', ...args], { cwd: dir })
     t.after(() => { if (child.exitCode === null) child.kill('SIGKILL') })
     const [output] = await Promise.race([once(child.stdout, 'data'), once(child, 'exit')])
     const url = output?.toString().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
     assert.ok(url)
     const board = await (await fetch(url + 'api/board')).json()
-    assert.equal(Array.isArray(board.projects), all)
+    assert.equal(Array.isArray(board.projects), !args.includes('--current'))
+    assert.deepEqual(board.tickets.map(t => t.id).sort(), ids)
     const page = await fetch(url)
     assert.equal(page.status, 200)
     assert.match(page.headers.get('content-type'), /text\/html/)
@@ -197,6 +233,27 @@ test('factory web CLI reports the assigned loopback URL and serves the local pag
     child.kill('SIGINT')
     assert.equal((await exit)[0], 0)
   }
+  assert.equal(existsSync(custom), false)
+})
+
+test('global board survives removal of the checkout hosting the CLI and reads new tickets', async t => {
+  const root = workspace(t)
+  const checkout = join(process.env.HOME, 'temporary')
+  mkdirSync(checkout)
+  for (const name of ['src', 'bin', 'package.json']) {
+    cpSync(fileURLToPath(new URL('../' + name, import.meta.url)), join(checkout, name), { recursive: true })
+  }
+  const child = spawn(process.execPath, ['bin/factory.mjs', 'web', '--port', '0'], { cwd: checkout })
+  t.after(() => { if (child.exitCode === null) child.kill('SIGKILL') })
+  const [output] = await Promise.race([once(child.stdout, 'data'), once(child, 'exit')])
+  const url = output?.toString().match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0]
+  assert.ok(url)
+  rmSync(checkout, { recursive: true })
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0)
+  add(root, { id: 'NEW', title: 'After launch' })
+  assert.match(await (await fetch(url)).text(), /api\/board/)
+  const board = await (await fetch(url + 'api/board')).json()
+  assert.deepEqual(board.tickets.map(t => t.id), ['NEW'])
 })
 
 test('board exposes the four ticket kinds and defaults missing kind to software', async t => {
