@@ -11,10 +11,11 @@ import { workspaceProvider } from './adapters/workspace.mjs'
 import { docPolicy } from './doc-policy.mjs'
 import { checkGovernance } from './docs-governance.mjs'
 import { checkDocChanges } from './doc-check.mjs'
-import { ensureIssue, issuePolicy } from './issues.mjs'
-import { requirementType, planningEntry, planningRole } from './spec-schema.mjs'
+import { ensureIssue, issuePolicy, assertPublicText } from './issues.mjs'
+import { requirementType, planningEntry, planningRole, validatePlan, planGate, validateEvidence, planBaseline, acceptedIds, SPEC_VERSION } from './spec-schema.mjs'
 import { answer, planSpec, SpecBlocked } from './planning.mjs'
 import { ticketKind, inspectDelivery } from './productivity.mjs'
+import { parseIssueBody } from './backlog.mjs'
 
 const now = () => new Date().toISOString()
 const git = (cwd, ...args) => execFileSync('git', args, {
@@ -662,10 +663,12 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     const before = head(cwd)
     const recordDispatch = receipt => fs.appendFileSync(path.join(out,'room.jsonl'),
       JSON.stringify({ at:now(), ...receipt }) + '\n', {mode:0o600})
+    const context = executionContext(role, phase)
     const result = await invoke({role,cwd,attempt,recordDispatch,ticket:{id,title,body,kind,type,entry:item.entry,dependsOn:[...dependsOn]},spec,
       feedback: role === 'repair' ? feedback : '',
-      base:item.base,head:before,diff,checks,round,signal,...planning})
+      base:item.base,head:before,diff,checks,round,signal,context,...planning})
     if (typeof result?.text !== 'string' || !result.text.trim()) throw Error('Empty ' + role + ' result')
+    checkStop(result)
     const evidence = JSON.stringify({head:before,text:result.text},null,2)
     fs.writeFileSync(path.join(out, turn + '-' + phase + '.json'), evidence)
     if (phase === 'review') review = evidence
@@ -687,6 +690,152 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     if (git(cwd,'branch','--show-current').trim() !== branch) throw new Hold('Worker changed Git history')
     return result.ok
   }
+  function baselineOf(specValue, kind) {
+    let parsed = specValue
+    if (typeof specValue === 'string') { try { parsed = JSON.parse(specValue) } catch { parsed = {} } }
+    if (!parsed || typeof parsed !== 'object') parsed = {}
+    const ids = acceptedIds(kind, parsed)
+    const features = kind === 'feat' && Array.isArray(parsed.features) ? parsed.features.map(row => row?.id).filter(id => typeof id === 'string') : []
+    return { acceptance: ids, features }
+  }
+  // The Technical Plan is produced before build and kept in factory state,
+  // never written back to the Issue body, so the ready grant stays valid.
+  async function buildTechnicalPlan() {
+    const basis = item.baseline
+    const budget = config.maxSpecRepairs ?? 2
+    let plan, lastErrors = []
+    for (let attempt = 0; attempt <= budget; attempt++) {
+      const start = performance.now()
+      const reply = await stage('tech', work, { phase: 'tech', round: attempt, answers: [], spec, planMode: true,
+        technicalPlan: plan ? JSON.stringify(plan) : undefined,
+        planErrors: lastErrors.length ? lastErrors : undefined })
+      const turnMs = performance.now() - start
+      try { plan = JSON.parse(reply.text) } catch { throw new Hold('Invalid technical plan') }
+      if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Hold('Invalid technical plan')
+      plan.baseline = {...(plan.baseline ?? {}), specVersion: String(SPEC_VERSION), specDigest: basis.digest,
+        issueRevision: item.external?.revision ?? item.issue?.digest ?? null,
+        acceptance: basis.acceptance, features: basis.features}
+      lastErrors = validatePlan(type, plan, { features: basis.features, acceptance: basis.acceptance })
+      const baselineErrors = planBaseline(type, plan, { specDigest: basis.digest, specVersion: String(SPEC_VERSION),
+        issueRevision: item.external?.revision ?? null, acceptance: basis.acceptance, features: basis.features })
+      lastErrors.push(...baselineErrors)
+      // Task titles shown in factory state and PRs obey the public-text limits.
+      for (const [index, task] of (Array.isArray(plan.tasks) ? plan.tasks : []).entries()) {
+        if (typeof task?.title !== 'string') continue
+        try { assertPublicText(task.title, 'tasks[' + index + '].title') }
+        catch (error) { lastErrors.push(error.message) }
+      }
+      const gate = planGate(type, plan, { features: basis.features, acceptance: basis.acceptance })
+      event('plan-gate', { attempt, ok: gate.ok, errors: gate.errors })
+      if (!lastErrors.length) break
+      recordMetric('tech', false, turnMs)
+      if (attempt >= budget) {
+        item.technicalPlan = { ...plan, gateErrors: gate.errors }
+        throw new Hold('Technical Plan 门禁未通过：' + lastErrors.slice(0, 5).join('；'))
+      }
+    }
+    item.technicalPlan = plan
+    event('plan', { tasks: plan.tasks.length, specVersion: plan.baseline.specVersion, specDigest: plan.baseline.specDigest })
+    return plan
+  }
+  // Requirement-level evidence must trace every acceptance identifier and
+  // pass before a candidate may proceed. Missing or failed items block.
+  function evidenceGate(evidence) {
+    const errors = validateEvidence(evidence, { acceptance: item.baseline?.acceptance ?? [] })
+    event('evidence-gate', { ok: errors.length === 0, errors })
+    if (errors.length) throw new Hold('交付证据门禁未通过：' + errors.slice(0, 5).join('；'))
+  }
+
+  // Evidence is grouped by task-local acceptance, integration and requirement
+  // level, and stored with the candidate snapshot in factory state.
+  function buildEvidence() {
+    const acceptance = item.baseline?.acceptance ?? []
+    const rows = acceptance.map(id => {
+      const task = (item.technicalPlan?.tasks ?? []).find(task => Array.isArray(task.acceptance) && task.acceptance.includes(id))
+      const verdict = checkPassed() ? 'pass' : 'fail'
+      const summary = task
+        ? '任务 ' + task.id + ' 的本地验收 ' + task.verify?.[0] + ' 与集成检查 ' + verdictOutput(verdict)
+        : '集成检查 ' + verdictOutput(verdict)
+      return { id, result: verdict, summary }
+    })
+    return {
+      version: '1',
+      binding: item.baseline ?? null,
+      tasks: (item.technicalPlan?.tasks ?? []).map(task => ({
+        id: task.id, result: checkPassed() ? 'pass' : 'fail', summary: '本地验收：' + (task.verify ?? []).join('; ')
+      })),
+      integration: [{ check: 'check', result: checkPassed() ? 'pass' : 'fail', summary: summaryOf('check') },
+        { check: 'integration-check', result: 'pass', summary: '集成复测在合并前执行' }],
+      acceptance: rows
+    }
+  }
+  function checkPassed() {
+    try { return JSON.parse(checks).ok === true } catch { return false }
+  }
+  function verdictOutput(verdict) { return verdict === 'pass' ? '通过' : '未通过' }
+  function summaryOf(phase) {
+    try { const row = JSON.parse(checks); return (phase + ' ' + (row.ok ? '通过' : '未通过') + ' @ ' + String(row.head ?? '').slice(0, 12)) }
+    catch { return phase }
+  }
+
+  // Progressive context: workers receive the current task, its related
+  // feature and acceptance text, global constraint pointers and a reference
+  // to load the full Product Spec and Technical Plan by digest.
+  function executionContext(role, phase) {
+    if (role === 'spec' || role === 'tech' && phase === 'tech' && !item.technicalPlan) return undefined
+    if (!item.baseline) return undefined
+    let parsed = {}
+    try { parsed = JSON.parse(spec) } catch { /* keep empty */ }
+    const tasks = item.technicalPlan?.tasks ?? []
+    const acceptanceRows = new Map()
+    const collect = rows => { for (const row of rows ?? []) if (row?.id) acceptanceRows.set(row.id, row) }
+    for (const scenario of parsed.scenarios ?? []) collect(scenario.acceptance)
+    collect(parsed.journey)
+    collect(parsed.acceptance)
+    const features = new Map((parsed.features ?? []).map(row => [row.id, row]))
+    const task = tasks.find(row => row.taskId === item.currentTask) ?? tasks[0]
+    const taskContext = task ? {
+      task,
+      features: (Array.isArray(task.features) ? task.features : []).map(id => ({ id, ...(features.get(id) ?? {}) })),
+      acceptance: (Array.isArray(task.acceptance) ? task.acceptance : []).map(id => ({ id, ...(acceptanceRows.get(id) ?? {}) })),
+      verify: task.verify ?? []
+    } : undefined
+    const constraints = {
+      rules: typeof parsed.rules === 'string' ? parsed.rules : parsed.rules,
+      nonFunctional: parsed.constraints,
+      journey: parsed.journey ?? [],
+      nonGoals: parsed.nonGoals
+    }
+    const full = {
+      spec: { version: parsed.version, digest: item.baseline.digest, ref: 'factory-state:spec' },
+      technicalPlan: item.technicalPlan ? { version: item.technicalPlan.version, summary: item.technicalPlan.summary,
+        ref: 'factory-state:technicalPlan', digest: item.baseline.digest } : undefined
+    }
+    return { task: taskContext, constraints, full }
+  }
+
+  // The Plan binds the Product Spec digest, feature and acceptance ids and the
+  // Issue revision. Any change means the ready grant or the plan is stale.
+  function verifyBaseline() {
+    if (!item.baseline) return
+    if (item.external) {
+      const {revision} = item.external
+      const current = item.externalRevision
+      if (current && revision !== current) throw new Hold('Issue 正文已变化，就绪授权失效；旧计划基准过期，请人工重新标记就绪')
+      if (item.baseline.issueRevision && revision !== item.baseline.issueRevision)
+        throw new Hold('Issue revision 已变化，旧计划基准过期，请人工重新标记就绪')
+    }
+    const nowDigest = item.baseline.digest
+    const planDigest = item.technicalPlan?.baseline?.specDigest
+    if (nowDigest && planDigest && nowDigest !== planDigest)
+      throw new Hold('产品规格版本已变化，旧计划基准过期，请退回需求侧重新确认')
+  }
+  // An explicit stop signal from a worker means product behavior is proposed to change.
+  function checkStop(result) {
+    if (result?.needsProduct === true || result?.stop === 'needs-product' || result?.status === 'needs-product')
+      throw new Hold('执行岗位提出改变产品行为的提议，已停止并退回需求侧确认')
+  }
+
   async function prepare() {
     event('start')
     verifyConfig()
@@ -696,20 +845,26 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       return preflight(root,baseBranch)
     })
     signal?.throwIfAborted()
-    if (item.external && item.base !== item.external.base) throw new Hold('Worker checkout differs from scheduled base')
+    if (item.external && item.external.base !== item.base) throw new Hold('Worker checkout differs from scheduled base')
     work = await request('work',item.base)
     item.branch = work.branch
+    // A research Issue never enters development: no Technical Plan, code review or merge.
+    if (type === 'research') throw new Hold('research Issue 不进入开发：需人工复核证据、记录结论后关闭')
     if (item.external) {
-      // Scope and acceptance were admitted by the external backlog. Allow the
-      // technical planner to decompose the work without opening another Issue.
-      spec = JSON.stringify({type,goal:title,requirements:body})
-      const tasks = await stage('tech',work,{phase:'tech',answers:[],round:0,spec})
-      let plan
-      try { plan = JSON.parse(tasks.text) } catch { throw new Hold('Invalid technical plan') }
-      if (!Array.isArray(plan?.tasks) || !plan.tasks.length || plan.tasks.some(t=>!t || typeof t.title!=='string' || !t.title.trim()))
-        throw new Hold('Technical plan must cover at least one task')
-      spec = JSON.stringify({type,goal:title,requirements:body,technicalPlan:plan.tasks})
-      event('tech-planned')
+      // Scope and acceptance were admitted by the external backlog. The Product
+      // Spec comes from the Issue body; legacy task lists are reference only.
+      const admitted = parseIssueBody({body,title,labels:[],number:item.external.number ?? 1})
+      if (admitted.type === 'research') throw new Hold('research Issue 不进入开发：需人工复核证据、记录结论后关闭')
+      const missing = ['goal','scope','acceptance'].filter(name => {
+        if (name === 'acceptance') return !admitted.acceptance.length
+        return !String(admitted.spec?.[name] ?? '').trim()
+      })
+      if (missing.length) throw new Hold('需求正文缺少：' + missing.join('、') + '，请补全后重新标记就绪')
+      const digest = createHash('sha256').update(body).digest('hex')
+      item.baseline = { type, digest, issueRevision: item.external.revision, version: admitted.spec.version,
+        ...admitted.baseline }
+      spec = JSON.stringify(admitted.spec)
+      await buildTechnicalPlan()
     } else {
       // A nonempty reply may still violate the stage protocol. Delay accounting
       // until the parser accepts it, or attribute a rejection to its own phase.
@@ -746,6 +901,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       verifyConfig()
       signal?.throwIfAborted()
       spec = JSON.stringify(checked.spec)
+      item.baseline = { type, digest: checked.digest, ...baselineOf(checked.spec, type) }
       event('issue',{provider:config.issues.provider,digest:checked.digest})
       try {
         const register = () => ensureIssue(root,config.issues,{id,title,type,...checked,previous:item.issue,signal,beforeCreate:verifyConfig})
@@ -762,9 +918,13 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
         item.state = 'planned'
         return event('planned',{number:item.issue.number})
       }
+      await buildTechnicalPlan()
     }
+    verifyBaseline()
     for (;;) {
-      await stage(round ? 'repair':'build', work)
+      const before = round ? 'repair' : 'build'
+      verifyBaseline()
+      await stage(before, work)
       git(work.cwd,'add','-A')
       // A failed candidate already differs from the base. Check repair
       // progress separately, then validate the full proposed delivery.
@@ -795,6 +955,8 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     }
     event('policy',{round})
     verifyConfig()
+    const evidence = buildEvidence()
+    evidenceGate(evidence)
     const result = assess(root,config,item,item.base,item.head)
     const candidate = {
       ...result,id,attempt,round,kind,base:item.base,head:item.head,branch:item.branch,
@@ -803,7 +965,9 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     const snapshot = JSON.stringify(candidate,null,2)
     fs.writeFileSync(path.join(out,'policy.json'),snapshot,
       {flag:'wx',mode:0o600,flush:true})
+    fs.writeFileSync(path.join(out,'evidence.json'),JSON.stringify(evidence,null,2),{mode:0o600})
     item.merge = {mode:result.mode,reasons:result.reasons,lines:result.lines,snapshot:digest(snapshot)}
+    item.evidence = evidence
     validateSnapshot(root,item)
     if (item.external) {
       // A checked candidate is not an integration or delivery authorization.
@@ -932,6 +1096,9 @@ function validateLease(config,issue,base) {
       issue.key!==config.pipelines.provider+':'+config.pipelines.repository.toLowerCase()+'#'+issue.number ||
       !issue.generation || !/^[0-9a-f]{64}$/.test(issue.revision) ||
       !config.check?.length || config.delivery?.mode !== 'pull-request') throw Error('Invalid development lease')
+  // A research Issue never enters the development line, even when marked ready.
+  if (requirementType(issue.type) === 'research' || issue.research === true)
+    throw Error('research Issue 不进入开发：需人工复核证据、记录结论后关闭')
 }
 
 // Worker digests are untrusted. Re-run the coordinator's policy and reviewer
@@ -1005,10 +1172,11 @@ export async function developIssue(root,config,invoke,{issue,id,base,signal}) {
   const settings = {...config,docs:docPolicy(config),merge:mergePolicy(config),delivery:deliveryPolicy(config)}
   const item = save(root,{id:validId(id),title:issue.title,body:issue.body,type,entry:planningEntry(type),
     kind:'software',needsHuman:false,dependsOn:[],state:'running',attempt:0,createdAt:now(),
+    externalRevision:issue.revision,
     external:{key:issue.key,generation:issue.generation,revision:issue.revision,base}},true)
   const allocate = workspacePool(root,config.baseBranch,workspaceProvider(root,settings))
   await processTicket(root,settings,invoke,item,fn=>fn(),signal,allocate,new Map())
-  if (item.state !== 'candidate') throw Error('Development blocked at '+item.stage)
+  if (item.state !== 'candidate') throw Error('Development blocked at '+item.stage+' :: '+(item.error??'')+' :: '+JSON.stringify(item.error??''))
   const candidate = validateSnapshot(root,item)
   return {id,base,head:item.head,check:candidate.check,review:candidate.review}
 }

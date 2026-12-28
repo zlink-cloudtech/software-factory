@@ -65,11 +65,11 @@ test('factory metrics counts rejected handoffs, worker failures and checks acros
   }
   const [held] = await run(root,config,invoke)
   assert.equal(held.state,'held',held.error)
-  assert.match(held.error,/tasks/)
+  assert.match(held.error,/Technical Plan/)
   const first = report(root,1)
-  assert.equal(first.tech.failures,1)
+  assert.equal(first.tech.failures,3)
   const summary = execFileSync(process.execPath,[bin,'retro'],{cwd:root,encoding:'utf8'})
-  assert.match(summary,/\| tech \| 1 \| 1 \|/)
+  assert.match(summary,/\| tech \| 6 \| 3 \|/)
   assert.ok(!summary.includes(secret))
   assert.equal(first.build,undefined)
 
@@ -84,7 +84,7 @@ test('factory metrics counts rejected handoffs, worker failures and checks acros
   const stages = report(root,3)
   const counts = Object.fromEntries(Object.entries(stages).map(([stage,s]) => [stage,[s.samples,s.failures]]))
   assert.deepEqual(counts,{
-    spec:[1,0],clarify:[1,0],tech:[2,1],'spec-check':[2,0],'spec-gate':[2,0],
+    spec:[1,0],clarify:[1,0],tech:[8,3],'spec-check':[3,0],'spec-gate':[3,0],
     build:[2,1],check:[2,1],repair:[1,0],review:[1,0],'integration-check':[1,0],integrate:[1,0]
   })
   assert.deepEqual(stages.build.usage,{

@@ -80,9 +80,10 @@ for (const provider of ['gh','glab']) {
     assert.equal(m.posts.length,1)
     const payload = m.posts[0]
     const body = provider === 'gh' ? payload.body : payload.description
-    const {goal,scope,nonGoals,tasks,acceptance} = m.request.spec
-    for (const value of [goal,scope,nonGoals,tasks[0].title,'AC1',acceptance[0].expected,acceptance[0].verify,digest])
-      assert.ok(body.includes(value))
+    const {goal,scope,nonGoals,scenarios,features} = m.request.spec
+    for (const value of [goal,scope,nonGoals,scenarios[0].title,scenarios[0].acceptance[0].expected,scenarios[0].acceptance[0].verify,'AC1','F1',features[0].title,digest])
+      assert.ok(body.includes(value),value)
+    assert.doesNotMatch(body,/任务拆解/)
     assert.doesNotMatch(JSON.stringify(m.posts),/PRIVATE/)
     assert.doesNotMatch(JSON.stringify(m.calls),/PRIVATE|下单|T-1/)
     assert.deepEqual(await m.run(),m.result)
@@ -239,8 +240,8 @@ test('missing origin provides local setup guidance without echoing git errors',o
 test('clamp the title by code point but reject oversized bodies before calling git',operator,async t => {
   const m = mock(t)
   const spec = {...m.request.spec,goal:'🌟'.repeat(121)}
-  const tasks = Array.from({length:12},(_,i) => ({id:'T'+(i+1),title:'甲'.repeat(1800),acceptance:['AC1']}))
-  await assert.rejects(m.run({spec:{...spec,tasks}}),/规格过长/)
+  const huge = {...spec, features:[...spec.features,...Array.from({length:40},(_,i)=>({id:'F'+(i+2),title:'甲'.repeat(1800),description:'乙'.repeat(1800)}))]}
+  await assert.rejects(m.run({spec:huge}),/规格过长/)
   assert.equal(m.calls.length,0)
   await m.run({spec})
   assert.equal(m.posts[0].title,'[Factory T-1] '+'🌟'.repeat(120))
@@ -287,10 +288,12 @@ test('real child processes receive the payload by stdin with approval keys remov
   assert.deepEqual(JSON.parse(result.stdout),m.result)
 })
 
-test('public inline package examples and explicit temporary path placeholders survive publication',operator,async t=>{
+test('public inline package examples and explicit temporary path placeholders survive publication unchanged',operator,async t=>{
   const m=mock(t)
-  const scope='格式 `@org/pkg 0.8.0`。检查 `--state-dir /tmp/<不存在的目录>` 和 /tmp/<missing-dir> 均未写入。'
+  const scope='格式 `@org/pkg 0.8.0`。检查 `/tmp/<不存在的目录>` 和 `/tmp/<missing-dir>` 均未写入。'
   await m.run({spec:{...m.request.spec,scope}})
-  assert.ok(m.posts[0].body.includes('＠org/pkg 0.8.0'))
+  // Published text is never silently rewritten: the original characters stay.
+  assert.ok(m.posts[0].body.includes('@org/pkg 0.8.0'))
   assert.ok(m.posts[0].body.includes('/tmp/<不存在的目录>'))
+  assert.ok(m.posts[0].body.includes('/tmp/<missing-dir>'))
 })

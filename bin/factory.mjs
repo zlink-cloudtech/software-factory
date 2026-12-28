@@ -62,7 +62,7 @@ const HELP = `软件工厂 factory —— 项目命令在目标项目根目录�
   factory docs check [--base <SHA>]                     检查笔记、归档、引用与译本
   factory docs archive <主文路径> [--dry-run]           冻结整组已实现笔记
   factory context [查询词...]                           打印项目知识上下文
-  factory add <id> <标题> <正文> [--after <id,id>] [--type feat|bug|doc|refactor] [--entry product|technical] [--kind software|skill|mcp|readme] [--require-human]
+  factory add <id> <标题> <正文> [--after <id,id>] [--type feat|bug|doc|refactor|research] [--entry product|technical] [--kind software|skill|mcp|readme] [--require-human]
   factory spec template <type>                          查看需求模板
   factory spec show <id>                                查看当前规格、待答问题和 Issue
   factory spec answer <id> <questionId> <答案>          顺序答复，本轮全部答完后重新扫描

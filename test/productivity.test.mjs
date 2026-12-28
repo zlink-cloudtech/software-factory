@@ -137,7 +137,7 @@ test('failed evidence triggers repair before review, and is rechecked on the mer
     return specReply(task) ?? {text:'evidence',verdict:{review:'PASS',approve:'MERGE'}[role]}
   })
   assert.equal(result.state,'merged',result.error)
-  assert.deepEqual(roles,['spec','spec','tech','review','build','repair','review'])
+  assert.deepEqual(roles,['spec','spec','review','tech','build','repair','review'])
   for (const phase of ['check','integration-check']) {
     const evidence = JSON.parse(readFileSync(join(root,'.factory/state/runs/demo/1/1-' + phase + '.json')))
     assert.equal(evidence.delivery.evidence.skill,'demo/SKILL.md')

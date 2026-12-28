@@ -53,7 +53,7 @@ footer{margin:22px 0 40px;color:var(--grey);font-size:12px}.warning{border:1px s
 <script>
 const $=id=>document.getElementById(id), tabs=[...document.querySelectorAll('nav button')]
 const states={planned:'已建需求',candidate:'开发候选','needs-clarification':'待澄清',queued:'排队中',running:'执行中',merged:'已合入',held:'已拦截',failed:'执行失败','needs-human':'待人工确认','merge-queued':'等待合并','pr-ready':'待创建 PR','pr-open':'已创建 PR',rejected:'已拒绝'}
-const stages={...states,start:'开始',spec:'起草规格',clarify:'逐轮澄清','clarification-required':'发现未决事项','spec-drafted':'已起草',clarified:'已澄清',tech:'技术规划','tech-planned':'已拆解技术任务','spec-check':'独立规格检查','spec-fix':'规格修复','spec-revised':'已修订','spec-gate':'规格门禁',issue:'同步 Issue','issue-ready':'Issue 已核对',build:'开发',check:'自动检查',review:'独立评审',repair:'缺陷修复',approve:'历史审批',policy:'规则检查',integrate:'集成','integration-check':'集成复测','fast-forward':'更新基线'}
+const stages={...states,start:'开始',spec:'起草规格',clarify:'逐轮澄清','clarification-required':'发现未决事项','spec-drafted':'已起草',clarified:'已澄清',tech:'技术计划','tech-planned':'历史技术规划','plan':'技术计划就绪','plan-gate':'开发前门禁','evidence-gate':'交付证据门禁','spec-check':'独立规格检查','spec-fix':'规格修复','spec-revised':'已修订','spec-gate':'规格门禁',issue:'同步 Issue','issue-ready':'Issue 已核对',build:'开发',check:'自动检查',review:'独立评审',repair:'缺陷修复',approve:'历史审批',policy:'规则检查',integrate:'集成','integration-check':'集成复测','fast-forward':'更新基线'}
 const modes={auto:'自动',manual:'人工确认','risk-based':'按风险确认'}
 const risk={'explicit-human':'工单指定人工确认','unknown-lines':'二进制或行数未知','manual-mode':'项目要求人工确认','human-path':'匹配人工复核路径','diff-limit':'变更行数超限'}
 const autoMergeLabels={merged:'远端已合并，待本地同步',waiting:'等待 GitHub 检查',blocked:'合并条件未满足',unavailable:'暂时无法核验'}

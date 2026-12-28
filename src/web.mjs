@@ -13,7 +13,7 @@ import { ROLES, TICKET_STATES as states } from './contract.mjs'
 import { prometheus } from './prometheus.mjs'
 
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
-const stages = new Set([...states, 'start', 'spec', 'spec-drafted', 'clarify', 'clarification-required', 'clarified', 'tech', 'tech-planned', 'spec-check', 'spec-fix', 'spec-revised', 'spec-gate', 'issue', 'issue-ready', 'build', 'check', 'review', 'repair', 'approve', 'policy',
+const stages = new Set([...states, 'start', 'spec', 'spec-drafted', 'clarify', 'clarification-required', 'clarified', 'tech', 'tech-planned', 'plan', 'plan-gate', 'evidence-gate', 'spec-check', 'spec-fix', 'spec-revised', 'spec-gate', 'issue', 'issue-ready', 'build', 'check', 'review', 'repair', 'approve', 'policy',
   'integrate', 'integration-check', 'fast-forward'])
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0
 const date = value => typeof value === 'string' && Number.isFinite(Date.parse(value))

@@ -70,7 +70,7 @@ test('planning publishes once and stops before development, then an admitted lea
   })
   assert.equal(plan.state,'planned',plan.error)
   assert.equal(plan.issue.number,42)
-  assert.deepEqual(phases,['spec','clarify','tech','spec-check'])
+  assert.deepEqual(phases,['spec','clarify','spec-check'])
   assert.equal(git(root,'worktree','list','--porcelain').split('worktree ').length,2)
   const calls = readFileSync(log,'utf8')
   assert.equal(calls.split('POST ').length,2)
@@ -93,7 +93,8 @@ test('planning publishes once and stops before development, then an admitted lea
     if (input.role === 'build') {
       work = input.cwd
       assert.equal(git(work,'rev-parse','HEAD'),base)
-      assert.equal(JSON.parse(input.spec).requirements,row.body)
+      assert.equal(JSON.parse(input.spec).goal,'让下单人直接提交草稿订单')
+      assert.deepEqual(input.context?.task?.acceptance?.map(row=>row.id),['AC1'])
       writeFileSync(join(work,'result'),'implemented')
     }
     if (input.role === 'review') {
@@ -184,7 +185,7 @@ test('group receipt, clarification, independent spec gate and Issue notification
     phases.push(input.phase)
     return specReply(input)
   },{onPlanning})
-  assert.deepEqual(phases,['clarify','tech','spec-check'])
+  assert.deepEqual(phases,['clarify','spec-check'])
   assert.equal(plan.state,'planned',plan.error)
   assert.equal(send('查进度 #42').id,initial.id)
   assert.equal(notifications.length,2)

@@ -45,10 +45,11 @@ function repository(url,host) {
   return slug
 }
 
-// Keep even approved fields on one line, outside Markdown/quick actions.
-// Refuse suspicious values instead of sending a silently incomplete spec.
-function publicText(value) {
-  if (typeof value !== 'string' || !value.trim()) throw new IssueError('Issue 规格字段无效')
+// Keep published fields on one line, outside Markdown/quick actions.
+// Refuse suspicious values instead of sending a silently rewritten spec:
+// each violation is reported with its field path and never edited in place.
+function publicText(value, path = 'text') {
+  if (typeof value !== 'string' || !value.trim()) throw new IssueError('Issue 规格字段无效（' + path + '）')
   const text = value.replace(/\s+/gu,' ').trim()
   // Only closed-vocabulary examples can stand for a temporary path. Never
   // match a real component, nested path, or a user-supplied placeholder name.
@@ -57,38 +58,126 @@ function publicText(value) {
     // An inline scoped package begins immediately after its opening tick.
     // Keep the entire package name visible to all credential checks below.
     .replace(/`(?=@[a-z0-9-]+\/[a-z0-9._-]+(?:`|\s|$))/gi,' ')
-  const contact = /:\/\/|www\.|[^\s@]@[\p{L}\p{N}.-]/iu
-  // A versioned API route such as /v1/users/42 is not a home directory.
-  const path = /[a-z]:[\\/]|\\\\|~\/|\/(?:home|root|tmp|private|var|mnt|Volumes|etc|opt)\/|(?<!\/(?:v\d+|api))\/users\//i
-  const absolute = /(?:^|\s)(?:\.\.|\/(?!(?:v\d+|api)\/)[\w.-]+)\//i
-  const credential = /(?:token|authorization|password|passwd|api[-_ ]?key|secret|密钥|密码|令牌|口令)\s*["']?\s*[:=]|bearer\s+\S|-----BEGIN /i
-  const key = /(?:gh[pousr]_|github_pat_|glpat-|(?<![a-z0-9])sk[-_]|AKIA|xox[baprs]-)[\w-]{6,}|eyJ[\w-]+\.[\w-]+\./i
-  if ([/[\p{Cc}\p{Cf}]/u,contact,path,absolute,credential,key].some(rule => rule.test(normalized)))
-    throw new IssueError('Issue 含疑似凭证、邮箱、链接或私人路径，请清理规格后重试')
-  return text.replaceAll('@','＠').replaceAll('`','｀')
+  const rules = [
+    ['控制字符', /[\p{Cc}\p{Cf}]/u],
+    ['联系方式或网址', /:\/\/|www\.|[^\s@]@[\p{L}\p{N}.-]/iu],
+    ['本机路径', /[a-z]:[\\/]|\\\\|~\/|\/(?:home|root|tmp|private|var|mnt|Volumes|etc|opt)\/|(?<!\/(?:v\d+|api))\/users\//i],
+    ['绝对路径', /(?:^|\s)(?:\.\.|\/(?!(?:v\d+|api)\/)[\w.-]+)\//i],
+    ['疑似凭据', /(?:token|authorization|password|passwd|api[-_ ]?key|secret|密钥|密码|令牌|口令)\s*["']?\s*[:=]|bearer\s+\S|-----BEGIN /i],
+    ['疑似凭据', /(?:gh[pousr]_|github_pat_|glpat-|(?<![a-z0-9])sk[-_]|AKIA|xox[baprs]-)[\w-]{6,}|eyJ[\w-]+\.[\w-]+\./i]
+  ]
+  const hit = rules.find(([, rule]) => rule.test(normalized))
+  if (hit) throw new IssueError('Issue 含疑似凭证、邮箱、链接或私人路径：字段 ' + path + ' 命中' + hit[0] + '，请清理并脱敏后重试')
+  return text
 }
 
-function publication({id,type,spec,digest}) {
-  if (typeof id !== 'string' || !/^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id) ||
-      !hex(digest) || !['feat','bug','refactor','doc'].includes(type)) throw new IssueError('Issue 工单或规格摘要无效')
-  const prefix = '[Factory '+publicText(id)+']'
-  const marker = '<!-- factory-ticket:'+id+' '
-  const goal = publicText(spec.goal)
-  const title = prefix+' '+Array.from(goal).slice(0,120).join('')
-  const line = text => '- `'+text+'`'
-  const body = [
-    marker+'sha256:'+digest+' -->',
-    '## 目标 · '+type,line(goal),
-    '## 范围',line(publicText(spec.scope)),
-    '## 非目标',line(publicText(spec.nonGoals)),
-    '## 任务拆解',
-    ...spec.tasks.map(t => line(publicText(t.id)+' · '+publicText(t.title)+' → '+t.acceptance.map(publicText).join(', '))),
-    '## 验收标准',
-    ...spec.acceptance.map(a => line(publicText(a.id)+' · '+publicText(a.expected)+' · 验证方式 '+publicText(a.verify)))
-  ].join('\n')
-  if (Buffer.byteLength(body) > 60000) throw new IssueError('Issue 规格过长')
-  return {prefix,marker,title,body}
+// Exposed so other published artefacts (for example Technical Plan task
+// titles shown in factory state and PRs) obey the same limits and never get
+// silently rewritten.
+export function assertPublicText(value, path) {
+  return publicText(value, path)
 }
+
+function optionalText(value, path) {
+  return value === undefined || value === null || (typeof value === 'string' && !value.trim())
+    ? undefined : publicText(value, path)
+}
+
+const LABELS = {
+  reproduce: '复现条件', actual: '实际表现', expected: '预期表现', invariants: '不变量', regression: '回归范围',
+  audience: '读者', information: '信息需求', question: '研究问题', hypothesis: '假设', budget: '投入预算', stop: '停止条件'
+}
+
+// Every section is rendered only when it has content, so a simple need never
+// carries template filler. Each piece of text is published exactly once.
+export function renderPublication({id,type,spec,digest}) {
+  if (typeof id !== 'string' || !/^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i.test(id) ||
+      !hex(digest) || typeof type !== 'string' || !['feat','bug','refactor','doc','research'].includes(type) ||
+      !spec || typeof spec !== 'object' || Array.isArray(spec)) throw new IssueError('Issue 工单或规格摘要无效')
+  const prefix = '[Factory ' + publicText(id, 'id') + ']'
+  const marker = '<!-- factory-ticket:' + id + ' '
+  const version = typeof spec.version === 'string' && spec.version.trim() ? publicText(spec.version, 'version') : String(SPEC_VERSION)
+  const goal = publicText(spec.goal, 'goal')
+  const title = prefix + ' ' + Array.from(goal).slice(0, 120).join('')
+  const lines = []
+  const section = (heading, render) => {
+    const out = []
+    render(out)
+    if (out.length) lines.push('## ' + heading, ...out)
+  }
+  const acLine = (row, path) => '- `' + publicText(row.id, path + '.id') + '` · '
+    + publicText(row.expected, path + '.expected') + ' · 验证方式 ' + publicText(row.verify, path + '.verify')
+  section('目标 · ' + type, out => out.push('- `' + goal + '`', '- 规格版本：' + version))
+  section('范围', out => out.push('- `' + publicText(spec.scope, 'scope') + '`'))
+  if (type === 'feat') {
+    if (Array.isArray(spec.stories) && spec.stories.length) section('用户故事', out => {
+      for (const [i, row] of spec.stories.entries()) {
+        const at = 'stories[' + i + ']'
+        out.push('- `' + publicText(row.id, at + '.id') + '` 作为 ' + publicText(row.as, at + '.as')
+          + '，我想 ' + publicText(row.want, at + '.want') + '，以便 ' + publicText(row.so, at + '.so'))
+      }
+    })
+    if (Array.isArray(spec.scenarios) && spec.scenarios.length) section('场景', out => {
+      for (const [i, row] of spec.scenarios.entries()) {
+        const at = 'scenarios[' + i + ']'
+        const refs = Array.isArray(row.features)
+          ? row.features.map((id, k) => publicText(id, at + '.features[' + k + ']')) : []
+        out.push('### ' + publicText(row.id, at + '.id') + ' · ' + publicText(row.title, at + '.title')
+          + ' · ' + publicText(row.priority, at + '.priority')
+          + (row.story ? ' · 故事 ' + publicText(row.story, at + '.story') : ''))
+        if (refs.length) out.push('- 功能：' + refs.map(id => '`' + id + '`').join('、'))
+        if (row.given !== undefined) out.push('- 前提：' + publicText(row.given, at + '.given'))
+        if (row.when !== undefined) out.push('- 操作：' + publicText(row.when, at + '.when'))
+        if (row.then !== undefined) out.push('- 结果：' + publicText(row.then, at + '.then'))
+        if (row.scenario !== undefined) out.push('- 场景：' + publicText(row.scenario, at + '.scenario'))
+        if (row.rationale !== undefined) out.push('- 优先级理由：' + publicText(row.rationale, at + '.rationale'))
+        if (row.test !== undefined) out.push('- 验证方法：' + publicText(row.test, at + '.test'))
+        const acceptance = Array.isArray(row.acceptance) ? row.acceptance : []
+        for (const [k, ac] of acceptance.entries()) out.push(acLine(ac, at + '.acceptance[' + k + ']'))
+      }
+    })
+    if (Array.isArray(spec.features) && spec.features.length) section('功能', out => {
+      for (const [i, row] of spec.features.entries()) {
+        const at = 'features[' + i + ']'
+        out.push('- `' + publicText(row.id, at + '.id') + '` ' + publicText(row.title, at + '.title')
+          + ' · ' + publicText(row.description, at + '.description'))
+      }
+    })
+    if (Array.isArray(spec.journey) && spec.journey.length) section('整体旅程验收', out => {
+      for (const [i, row] of spec.journey.entries()) out.push(acLine(row, 'journey[' + i + ']'))
+    })
+    const rules = optionalText(spec.rules, 'rules')
+    if (rules) section('跨场景规则', out => out.push('- `' + rules + '`'))
+    const constraints = optionalText(spec.constraints, 'constraints')
+    if (constraints) section('非功能约束', out => out.push('- `' + constraints + '`'))
+    if (spec.ui && typeof spec.ui === 'object') {
+      const entries = Object.entries(spec.ui).filter(([key, value]) => key !== 'applicable' && typeof value === 'string' && value.trim())
+      if (entries.length) section('界面与体验', out => {
+        for (const [key, value] of entries) out.push('- ' + key + '：' + publicText(value, 'ui.' + key))
+      })
+    }
+  } else {
+    for (const name of Object.keys(LABELS)) {
+      const value = optionalText(spec[name], name)
+      if (value) section(LABELS[name], out => out.push('- `' + value + '`'))
+    }
+    if (Array.isArray(spec.acceptance) && spec.acceptance.length) {
+      section(type === 'refactor' ? '回归验收' : '验收条件', out => {
+        for (const [i, row] of spec.acceptance.entries()) out.push(acLine(row, 'acceptance[' + i + ']'))
+      })
+    }
+  }
+  lines.push('## 非目标', '- `' + publicText(spec.nonGoals, 'nonGoals') + '`')
+  const body = [marker + 'sha256:' + digest + ' -->', ...lines].join('\n')
+  if (Buffer.byteLength(body) > 60000) throw new IssueError('Issue 规格过长')
+  return {prefix, marker, title, body}
+}
+
+// Compatibility name used by the durable receipt protocol.
+function publication(request) {
+  return renderPublication(request)
+}
+
 
 function receiptFile(root,id) {
   let dir

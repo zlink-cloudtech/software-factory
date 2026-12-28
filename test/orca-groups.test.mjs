@@ -10,6 +10,8 @@ import { botMap } from '../src/contract.mjs'
 const name = "Alice's Factory Team"
 const bots = Object.entries(botMap()).map(([role, name]) => ({ role, name, id:'id-' + role }))
 const members = bots.map(({id}) => ({botId:id}))
+// Creating or calibrating a native group is refused inside factory workers by design.
+const operator = {skip:'FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env}
 
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'factory-groups-'))
@@ -28,7 +30,7 @@ function fixture(t) {
   return { insert, run, database, lockPath, sql }
 }
 
-test('same desktop serializes creation, reads back seven IDs and reuses the group in any order', t => {
+test('same desktop serializes creation, reads back seven IDs and reuses the group in any order', operator, t => {
   const { insert, run, lockPath } = fixture(t)
   insert('old',{name:'Legacy Team',members:[]})
   let count = 0
@@ -77,7 +79,7 @@ test('same-name conflicts never change memberships or trigger creation', t => {
   assert.throws(() => run(() => assert.fail()), /群名冲突/)
 })
 
-test('uncertain UI result stops after one attempt and a subsequent read can reconcile it', t => {
+test('uncertain UI result stops after one attempt and a subsequent read can reconcile it', operator, t => {
   const { run, insert, lockPath } = fixture(t)
   let count = 0
   assert.throws(() => run(() => { count++ }), /尚未确认/)
@@ -89,7 +91,7 @@ test('uncertain UI result stops after one attempt and a subsequent read can reco
   assert.deepEqual(run(() => assert.fail()), {name,status:'ready',id:'late'})
 })
 
-test('UI submission alone is insufficient when the group has a different roster', t => {
+test('UI submission alone is insufficient when the group has a different roster', operator, t => {
   const { run, insert, lockPath } = fixture(t)
   assert.throws(() => run(() => insert('bad',{members:[]})), /成员与绑定的岗位/)
   assert.equal(existsSync(lockPath), false)
@@ -137,7 +139,7 @@ test('ambiguous custom groups fail closed in both preview and sync', t => {
 const defaults = {hostId:'local',revision:1,replyMode:{kind:'bot',botId:'id-approve'}}
 const selectCoordinator = "UPDATE bot_groups SET record=json_set(record,'$.replyMode.botId','id-coordinator','$.revision',2)"
 
-test('a new room reads back the coordinator or sets it once via the desktop and rechecks the bot ID', t => {
+test('a new room reads back the coordinator or sets it once via the desktop and rechecks the bot ID', operator, t => {
   for (const initiallyCorrect of [true,false]) {
     const {insert,run,sql,lockPath} = fixture(t)
     let clicks = 0
@@ -162,7 +164,7 @@ test('a new room reads back the coordinator or sets it once via the desktop and 
   }
 })
 
-test('a failed or unverified write never reports success and a retry preserves the existing room', t => {
+test('a failed or unverified write never reports success and a retry preserves the existing room', operator, t => {
   for (const locked of [false,true]) {
     const {insert,run,lockPath} = fixture(t)
     let clicks = 0
@@ -179,7 +181,7 @@ test('a failed or unverified write never reports success and a retry preserves t
   }
 })
 
-test('an existing custom room requires a matching preview before any write', t => {
+test('an existing custom room requires a matching preview before any write', operator, t => {
   const {run,insert,sql} = fixture(t)
   const never = () => assert.fail('unexpected UI write')
   insert('room',{...defaults,name:'Owner group'})
@@ -204,7 +206,7 @@ test('an existing custom room requires a matching preview before any write', t =
   assert.throws(() => run(never,{confirm:next.confirmation,setCoordinator:never}), /预览已失效/)
 })
 
-test('a preview cannot create a room, address another room, or outlive a change before the click', t => {
+test('a preview cannot create a room, address another room, or outlive a change before the click', operator, t => {
   const {run,insert,sql} = fixture(t)
   const never = () => assert.fail('unexpected UI write')
   const preview = () => run(never,{dryRun:true,setCoordinator:never}).reply

@@ -6,8 +6,8 @@ import { exampleSpec } from './spec-examples.mjs'
 import { specReply } from './worker-fixture.mjs'
 
 const bug = exampleSpec('bug')
-const {tasks, ...requirements} = bug
-function simulation(draft = requirements) {
+
+function simulation(draft = bug) {
   const item = {type:'bug',entry:'technical',base:'abc',attempt:1}
   const log = []
   const simulate = (replies,repairs = 2) => planSpec({
@@ -15,7 +15,7 @@ function simulation(draft = requirements) {
     run: async (phase,spec,feedback) => {
       log.push([phase,feedback])
       if (phase === 'spec') return JSON.stringify(draft)
-      if (phase === 'tech') assert.ok(!Object.hasOwn(JSON.parse(spec),'tasks'))
+      if (phase === 'tech') throw Error('需求线不再调用 tech 阶段')
       if (phase === 'spec-check' && !replies.length) return specReply({role:'review',phase,spec}).text
       assert.ok(replies.length, 'unexpected call ' + phase)
       return JSON.stringify(replies.shift())
@@ -26,41 +26,62 @@ function simulation(draft = requirements) {
 
 test('a separate repair precedes inspection and only checked material is returned',async () => {
   const {item,log,simulate} = simulation()
-  const bad = {tasks:[]}
-  const result = await simulate([{spec:requirements},bad,bug])
-  assert.deepEqual(log.map(([stage]) => stage),['spec','spec-drafted','clarify','clarified','tech','tech-planned',
+  const broken = {...bug,acceptance:[]}
+  const result = await simulate([{spec:broken},bug])
+  assert.deepEqual(log.map(([stage]) => stage),['spec','spec-drafted','clarify','clarified',
     'spec-gate','spec-fix','spec-revised','spec-check','spec-gate'])
-  assert.match(log[7][1],/tasks/)
+  assert.match(log[5][1],/acceptance/)
   assert.equal(result.digest,item.planning.gate.digest)
   assert.deepEqual(result.spec,bug)
   for (const check of ['PASS',{coverage:[{id:'AC1',evidence:'单'}],findings:[]}]) {
-    await assert.rejects(simulate([check]),SpecBlocked)
+    await assert.rejects(simulate([{spec:bug},check]),SpecBlocked)
     assert.equal(item.planning.gate,undefined)
   }
-  await assert.rejects(simulation().simulate([{spec:requirements},bad],0),SpecBlocked)
+  await assert.rejects(simulation().simulate([{spec:broken},{spec:broken}],0),SpecBlocked)
   await assert.rejects(simulation('PASS').simulate([]),SpecBlocked)
 })
 
+test('no implementation tasks are generated on any demand-line path or type',async () => {
+  // Both entries go through spec -> clarify -> spec-check without a tech phase.
+  for (const entry of ['technical','product']) {
+    const item = {type:'bug',entry,base:'abc',attempt:1}
+    const log = []
+    await planSpec({
+      item,repairs:2,
+      checkpoint:() => {},
+      run: async (phase,spec) => {
+        log.push(phase)
+        if (phase === 'spec') return JSON.stringify(bug)
+        if (phase === 'spec-check') return JSON.stringify({coverage:[{id:'AC1',evidence:'订单显示已提交'}],findings:[]})
+        return JSON.stringify({spec:bug})
+      }
+    })
+    assert.ok(!log.includes('tech'), JSON.stringify(log))
+    assert.deepEqual(Object.keys(JSON.parse(item.planning.spec)).sort(),Object.keys(bug).sort())
+    assert.ok(!Object.hasOwn(JSON.parse(item.planning.spec),'tasks'))
+  }
+})
+
 test('unanswered fields survive retries independently and cannot be filled by repair',async () => {
-  const {item,simulate,log} = simulation({...requirements,scope:'待澄清项：谁有权提交？',reproduce:'待补充：复现步骤'})
+  const {item,simulate,log} = simulation({...bug,scope:'待澄清项：谁有权提交？',reproduce:'待补充：复现步骤'})
   await simulate([{question:'支持什么范围？'}])
   const plan = item.planning
   assert.equal(plan.pending.field,'scope')
   answer(plan,plan.pending.questionId,bug.scope)
-  await assert.rejects(simulate([{spec:requirements}]),/必须先澄清/)
+  await assert.rejects(simulate([{spec:{...bug,scope:'待澄清项：谁有权提交？'}}]),/必须先澄清/)
   await simulate([{question:'怎么复现？'}])
   assert.equal(plan.pending.field,'reproduce')
   answer(plan,plan.pending.questionId,bug.reproduce)
-  await assert.rejects(simulate([{spec:{...requirements,scope:undefined}}]),/未回填/)
-  assert.deepEqual((await simulate([{spec:requirements},{tasks}])).spec,bug)
+  await assert.rejects(simulate([{spec:{...bug,scope:undefined}}]),/未回填/)
+  assert.deepEqual((await simulate([{spec:bug}])).spec,bug)
   assert.equal(log.filter(([s]) => s === 'spec').length,1)
   assert.ok(!log.some(([s]) => s === 'spec-fix'))
 })
 
 test('a new unresolved decision survives a failed follow-up and more than five rounds',async () => {
   const {item,simulate} = simulation()
-  await assert.rejects(simulate([{spec:{...requirements,scope:'待澄清'}},{spec:requirements}]),SpecBlocked)
-  await assert.rejects(simulate([{spec:requirements}]),SpecBlocked)
+  await assert.rejects(simulate([{spec:{...bug,scope:'待澄清'}},{spec:bug}]),SpecBlocked)
+  await assert.rejects(simulate([{spec:bug}]),SpecBlocked)
   const plan = item.planning
   for (let i=1;i<=6;i++) {
     await simulate([{question:'问题'+i}])
@@ -68,15 +89,15 @@ test('a new unresolved decision survives a failed follow-up and more than five r
   }
   assert.equal(plan.answers.length,6)
   assert.equal(plan.gate,undefined)
-  const actual = {...requirements,reproduce:'提交草稿后等待定时器触发，看板标注待答（待澄清）状态'}
-  assert.deepEqual((await simulate([{spec:actual},{tasks}])).spec,{...actual,tasks})
+  const actual = {...bug,reproduce:'提交草稿后等待定时器触发，看板标注待答（待澄清）状态'}
+  assert.deepEqual((await simulate([{spec:actual}])).spec,actual)
 })
 
 test('structural repair cannot overwrite a previously answered decision',async () => {
-  const {item,simulate} = simulation({...requirements,scope:'待确认'})
+  const {item,simulate} = simulation({...bug,scope:'待确认'})
   await simulate([{question:'范围？'}])
   answer(item.planning,item.planning.pending.questionId,bug.scope)
-  await assert.rejects(simulate([{spec:requirements},{tasks:[]},{...bug,scope:'全部订单'}]),/不得改动已答/)
+  await assert.rejects(simulate([{spec:{...bug,acceptance:[]}},{...bug,scope:'全部订单'}]),/不得改动已答/)
   assert.equal(item.planning.gate,undefined)
 })
 
@@ -101,7 +122,7 @@ test('a malformed or repeated question rejects the whole batch before any answer
 })
 
 test('a batch binds distinct fields and only the current question accepts an answer',async () => {
-  const {item,simulate} = simulation({...requirements,scope:'待确认',actual:'待确认'})
+  const {item,simulate} = simulation({...bug,scope:'待确认',actual:'待确认'})
   const first = {question:'当前表现？',field:'actual'}
   const second = {question:'适用范围？'}
   await assert.rejects(simulate([{questions:[first,{...second,field:'actual'}]}]),SpecBlocked)
@@ -112,75 +133,56 @@ test('a batch binds distinct fields and only the current question accepts an ans
   answer(plan,plan.pending.questionId,bug.actual)
   assert.equal(plan.pending.field,'scope')
   answer(plan,plan.pending.questionId,bug.scope)
-  assert.deepEqual((await simulate([{spec:requirements},{tasks}])).spec,bug)
-})
-
-test('only the technical phase supplies tasks, and technical output cannot replace acceptance',async () => {
-  const {item,simulate,log} = simulation()
-  await assert.rejects(simulate([{spec:requirements},{tasks,acceptance:[]}]),SpecBlocked)
-  assert.equal(item.planning.gate,undefined)
-  assert.deepEqual((await simulate([{tasks}])).spec,bug)
-  assert.deepEqual(log.map(([stage]) => stage),['spec','spec-drafted','clarify','clarified','tech','tech',
-    'tech-planned','spec-check','spec-gate'])
-})
-
-test('an older unregistered specification must receive a fresh task plan before review',async () => {
-  const {item,simulate,log} = simulation()
-  const old = JSON.stringify({...requirements,tasks:[{...tasks[0],title:'待补充：过期任务'}]})
-  item.planning = {answers:[],draft:old,spec:old}
-  assert.deepEqual((await simulate([{tasks}])).spec,bug)
-  assert.deepEqual(log.map(([stage]) => stage),['tech','tech-planned','spec-check','spec-gate'])
-})
-
-test('repairing an invalid task mapping cannot change the upstream goal',async () => {
-  const {item,simulate} = simulation()
-  const unknown = [{...tasks[0],acceptance:['AC9']}]
-  await assert.rejects(simulate([{spec:requirements},{tasks:unknown},{...bug,goal:'改成批量下单'}]),/不得改写/)
-  assert.equal(item.planning.gate,undefined)
-  assert.deepEqual((await simulate([bug])).spec,bug)
-})
-
-test('task suggestions from draft and clarification never override the technical plan',async () => {
-  const upstream = {...requirements,tasks:[{...tasks[0],title:'待确认：未经规划的任务'}]}
-  const {item,simulate} = simulation(upstream)
-  const result = await simulate([{spec:upstream},{tasks}])
-  assert.deepEqual(JSON.parse(item.planning.draft),requirements)
-  assert.deepEqual(result.spec,bug)
+  assert.deepEqual((await simulate([{spec:bug}])).spec,bug)
 })
 
 test('a registered legacy specification retains its exact digest and is independently reviewed',async () => {
   const {item,simulate,log} = simulation()
-  const spec = JSON.stringify(bug)
+  const spec = JSON.stringify({...bug,tasks:[{id:'T1',title:'历史任务',acceptance:['AC1']}]})
   item.planning = {answers:[],draft:spec,spec}
   item.issue = {provider:'gh',digest:createHash('sha256').update(spec).digest('hex')}
-  assert.equal((await simulate([])).digest,item.issue.digest)
+  const legacyPlan = JSON.stringify({...bug,tasks:[{id:'T1',title:'历史任务',acceptance:['AC1']}]})
+  // The registered legacy ticket keeps its digest; the stored spec is unchanged.
+  item.planning.planned = true
+  const result = await simulate([])
+  assert.equal(result.digest,item.issue.digest)
   assert.deepEqual(log.map(([stage]) => stage),['spec-check','spec-gate'])
+  void legacyPlan
 })
 
-test('task identifier and missing field corrections cannot rewrite product goals or introduce unanswered tasks',async () => {
-  const bad = {tasks:[{...tasks[0],id:'wrong'}]}
-  for (const [before,after] of [
-    [requirements,{...bug,goal:'更换用户目标'}],
-    [{...requirements,actual:undefined},{...bug,goal:'更换用户目标'}],
-    [requirements,{...bug,tasks:[{...tasks[0],title:'待澄清'}]}]
-  ]) {
-    const {item,simulate} = simulation()
-    await assert.rejects(simulate([{spec:before},bad,after]),SpecBlocked)
-    assert.equal(item.planning.gate,undefined)
-    assert.equal(item.planning.pending,undefined)
-    assert.deepEqual((await simulate([bug])).spec,bug)
-  }
+test('an older unregistered specification loses stale tasks and receives a fresh plan',async () => {
+  const {item,simulate,log} = simulation()
+  const old = JSON.stringify({...bug,tasks:[{id:'T1',title:'待补充：过期任务',acceptance:['AC1']}]})
+  item.planning = {answers:[],draft:old,spec:old}
+  const result = await simulate([])
+  assert.deepEqual(result.spec,bug)
+  assert.ok(!log.some(([stage]) => stage === 'tech'))
 })
 
-test('a missing check does not unlock another AC or a valid task title',async () => {
+test('repairing an invalid acceptance mapping cannot change the upstream goal',async () => {
   const {item,simulate} = simulation()
+  const unknown = {...bug,acceptance:[{id:'AC1',expected:'订单显示已提交',verify:''}]}
+  await assert.rejects(simulate([{spec:unknown},{...bug,goal:'改成批量下单'}]),/不得改写/)
+  assert.equal(item.planning.gate,undefined)
+  assert.deepEqual((await simulate([bug])).spec,bug)
+})
+
+test('task suggestions from draft and clarification never enter the specification',async () => {
+  const upstream = {...bug,tasks:[{id:'T1',title:'待确认：未经规划的任务',acceptance:['AC1']}]}
+  const {item,simulate} = simulation(upstream)
+  const result = await simulate([{spec:upstream}])
+  assert.ok(!Object.hasOwn(JSON.parse(item.planning.draft),'tasks'))
+  assert.ok(!Object.hasOwn(result.spec,'tasks'))
+  assert.equal(result.spec.goal,bug.goal)
+})
+
+test('missing check and repair corrections cannot rewrite answered goals',async () => {
   const extra = {id:'AC2',expected:'买家收到确认信息',verify:'检查收件箱'}
-  const broken = {...requirements,acceptance:[...bug.acceptance,{...extra,verify:''}]}
-  const linked = [{...tasks[0],acceptance:['AC1','AC2']}]
-  const fixed = {...bug,acceptance:[...bug.acceptance,extra],tasks:linked}
+  const broken = {...bug,acceptance:[...bug.acceptance,{...extra,verify:''}]}
+  const fixed = {...bug,acceptance:[...bug.acceptance,extra]}
   const other = {...bug.acceptance[0],expected:'订单被取消'}
-  await assert.rejects(simulate([{spec:broken},{tasks:linked},{...fixed,acceptance:[other,extra]}]),/不得改写/)
-  await assert.rejects(simulate([{...fixed,tasks:[{...linked[0],title:'删除订单'}]}]),/不得改写/)
+  const {item,simulate} = simulation()
+  await assert.rejects(simulate([{spec:broken},{acceptance:[]},{...fixed,acceptance:[other,extra]}]),/不得改写/)
   assert.equal(item.planning.gate,undefined)
   assert.deepEqual((await simulate([fixed])).spec,fixed)
 })

@@ -17,7 +17,7 @@ Why does a checked specification sometimes wait for development? Why run tests a
 
 </details>
 
-The diagram shows successful paths. For the date filter, the product planner confirms that the end date counts. The technical planner links that condition to implementation and test tasks. An independent reviewer supplies excerpts. The engine checks for tasks and evidence for every criterion. Missing coverage can stop work before coding.
+The diagram shows successful paths. For the date filter, the product planner confirms that the end date counts and writes it as a scenario with acceptance criteria. The demand line publishes only the product specification and creates no implementation tasks; once the Issue is ready, the development line's Technical Planner produces a Technical Plan whose tasks link to feature and acceptance identifiers or state a technical support reason. An independent reviewer supplies excerpts. The engine's product-specification gate and pre-development gate decide on structure alone: a specification missing acceptance or a type requirement, or a plan missing verification paths or coverage, stops the work before coding.
 
 | Behavior to trace | Starting module |
 |---|---|

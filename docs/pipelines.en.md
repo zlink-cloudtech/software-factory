@@ -62,9 +62,13 @@ Capabilities: js
 Depends on: none
 ~~~
 
-This example selects the team and capability configured above. Priority runs from `P0` to `P3` and defaults to `P2`. List dependencies by Issue number in the same repository, such as `#12, #19`. Each Issue maps to one development job that can contain subtasks.
+This example selects the team and capability configured above. Priority runs from `P0` to `P3` and defaults to `P2`. List dependencies by Issue number in the same repository, such as `#12, #19`. Issues published by the demand line contain only the product specification: user stories, scenarios and features, with each scenario listing its own acceptance criteria next to it. Hand-created and older-format Issues can be admitted too; their old task list is only reference input for the Technical Planner, not a plan. Missing goal, scope or acceptance blocks admission and lists each missing item.
 
-**Have an operator mark the final revision ready.** Only accounts listed in `operators` may grant `factory:ready`. If the title, body, or routing changes, remove the label, review the revision, and reapply it. A visible label alone does not establish a current grant.
+**Have an operator mark the final revision ready.** Only accounts listed in `operators` may grant `factory:ready`. If the title, body, or routing changes, remove the label, review the revision, and reapply it. A visible label alone does not establish a current grant. After the Issue body changes, the old ready grant is invalid and must be granted again.
+
+**The development line first produces an independent Technical Plan.** Once a ready codable Issue is claimed, the Technical Planner builds the plan from the product specification (version, digest, feature and acceptance identifiers, and the Issue revision): each task states its goal, dependencies, local acceptance and an executable verification path, and links acceptance identifiers or states a technical support reason, allowing many-to-many tracing. Before build, a deterministic machine gate checks that references exist, every requirement acceptance is covered, each task has a verifiable path, and dependencies form no cycle; it reads only structure and never uses model opinions or scores. A failed gate reruns the plan with the errors and never sends the request back to the demand side. The plan is stored in factory state and with the candidate delivery record, never written back to the Issue body, so it does not invalidate the ready grant.
+
+**Research never enters development.** A `research` Issue carries its own type marker and label; even when marked ready it is not claimed by the development line and produces no Technical Plan, automatic coding, review or merge. A person reviews the evidence, records the conclusion (which may be negative) and closes it; a linked development request may be filed separately.
 
 | Mode | Action | What to check |
 |---|---|---|

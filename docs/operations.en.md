@@ -58,6 +58,8 @@ factory status
 
 Return the ticket ID to the requester once it appears in the queue. `--require-human` pauses this ticket for approval before merge. If no watcher is running, check other pending work before starting `factory run`. It processes the whole eligible queue.
 
+A single-queue project keeps its existing entry, start, stop and resume semantics, and internally follows the same isolation order: the product-specification gate first, then the Technical Planner produces a Technical Plan that passes the pre-development gate, and only then does coding begin. With `issues.provider` set to `none` the whole flow completes locally without calling an external platform. A ticket missing goal, scope or acceptance is blocked with each missing item named.
+
 ### Choose how to run
 
 Before starting, check that the branch matches `baseBranch`, the worktree is clean, and no merge or rebase is in progress. Run one queue coordinator per project. The `--after` option accepts a comma-separated list of existing ticket IDs.

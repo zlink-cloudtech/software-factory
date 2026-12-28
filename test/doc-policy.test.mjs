@@ -129,7 +129,7 @@ test('a stale translation goes to repair and the commit pair is rechecked at int
     return specReply(task) ?? {text:role,verdict:{review:'PASS',approve:'MERGE'}[role]}
   })
   assert.equal(ticket.state,'merged',ticket.error)
-  assert.deepEqual(stages,['spec','clarify','tech','spec-check','build','repair','review'])
+  assert.deepEqual(stages,['spec','clarify','spec-check','tech','build','repair','review'])
   const evidence = phase => JSON.parse(readFileSync(join(root,'.factory/state/runs/pair/1',phase+'.json'),'utf8'))
   assert.equal(evidence('0-check').skipped,true)
   assert.equal(evidence('1-check').docs.ok,true)

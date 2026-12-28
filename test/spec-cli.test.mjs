@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import { commandSpecReply } from ${JSON.stringify(new URL('./worker-fixture.mjs', import.meta.url))}
 const prompt = fs.readFileSync(0, 'utf8')
 const phase = /^FACTORY_SPEC_PHASE=(\\S+)/.exec(prompt)?.[1] ?? process.env.FACTORY_ROLE
-const { ticket: { id, entry }, answers, spec } = JSON.parse(prompt.split('\\n').find(line => line.startsWith('{"ticket":')))
+const { ticket: { id, entry }, answers, spec, round } = JSON.parse(prompt.split('\\n').find(line => line.startsWith('{"ticket":')))
 fs.appendFileSync(process.argv[2], id + ' ' + phase + '\\n')
 assert.equal(entry, ['BUG', 'DOC'].includes(id) ? 'technical' : 'product')
 const reply = commandSpecReply(prompt)
@@ -84,10 +84,12 @@ function project(t, { defaultIssues = false } = {}) {
 
 test('spec template 与 add 按需求类型选择字段，非法类型不入队', t => {
   const { cli, json } = project(t)
-  for (const [type, field] of Object.entries({ feat: 'ux', bug: 'reproduce', doc: 'audience', refactor: 'invariants' })) {
+  for (const [type, field] of Object.entries({ feat: 'scenarios', bug: 'reproduce', doc: 'audience', refactor: 'invariants' })) {
     const template = json('spec', 'template', type)
     assert.ok(template[field])
-    assert.deepEqual(template.tasks[0].acceptance, [template.acceptance[0].id])
+    assert.ok(!Object.hasOwn(template, 'tasks'))
+    if (type === 'feat') assert.deepEqual(template.scenarios[0].acceptance.map(row => row.id), ['AC1'])
+    else assert.deepEqual(template.acceptance.map(row => row.id), ['AC1'])
     const entry = ['feat', 'doc'].includes(type) ? 'product' : 'technical'
     for (const item of [json('add', type, '标题', '正文', '--type', type), json('spec', 'show', type)]) {
       assert.equal(item.type, type)
@@ -117,7 +119,7 @@ test('单工位先交付独立工单，跨进程逐题澄清后沿用唯一草�
   assert.deepEqual(waiting.pending.options, ['列表', '详情页'])
   assert.deepEqual(waiting.answers, [])
   assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1)
-  const initial = ['BUG spec', 'BUG clarify', 'OTHER spec', 'OTHER clarify', 'OTHER tech', 'OTHER spec-check', 'OTHER build', 'OTHER review']
+  const initial = ['BUG spec', 'BUG clarify', 'OTHER spec', 'OTHER clarify', 'OTHER spec-check', 'OTHER tech', 'OTHER build', 'OTHER review']
   assert.deepEqual(calls(), initial)
 
   const a = waiting.pending.questionId
@@ -151,10 +153,10 @@ test('单工位先交付独立工单，跨进程逐题澄清后沿用唯一草�
   assert.equal(done.pending, undefined)
   assert.deepEqual(done.issue, { provider: 'none' })
   assert.ok(!Object.hasOwn(JSON.parse(waiting.draft), 'tasks'))
-  const finalSpec = { ...JSON.parse(waiting.draft), scope: '详情页', reproduce, tasks: exampleSpec('bug').tasks }
+  const finalSpec = { ...JSON.parse(waiting.draft), scope: '详情页', reproduce }
   assert.deepEqual(JSON.parse(done.spec), finalSpec)
   assert.deepEqual(JSON.parse(git('show', 'HEAD:BUG.txt')), finalSpec)
-  assert.deepEqual(calls(), [...initial, 'BUG clarify', 'BUG clarify', 'BUG tech', 'BUG spec-check', 'BUG build', 'BUG review'])
+  assert.deepEqual(calls(), [...initial, 'BUG clarify', 'BUG clarify', 'BUG spec-check', 'BUG tech', 'BUG build', 'BUG review'])
 })
 
 test('显式产品入口按批次跨进程续答，第六题后重新扫描才拆解任务', t => {
@@ -201,7 +203,7 @@ test('显式产品入口按批次跨进程续答，第六题后重新扫描才�
   assert.deepEqual(JSON.parse(done.spec), spec)
   assert.deepEqual(JSON.parse(git('show', 'HEAD:BATCH.txt')), spec)
   assert.deepEqual(calls(), ['BATCH spec', 'BATCH clarify', 'BATCH clarify', 'BATCH clarify',
-    'BATCH tech', 'BATCH spec-check', 'BATCH build', 'BATCH review'])
+    'BATCH spec-check', 'BATCH tech', 'BATCH build', 'BATCH review'])
 })
 
 test('技术岗不得改写产品目标，重试从技术拆解续跑，文档工单可显式走技术入口', t => {
@@ -209,20 +211,20 @@ test('技术岗不得改写产品目标，重试从技术拆解续跑，文档�
   json('add', 'ORDER', '新增下单命令', '支持提交草稿')
   const [held] = JSON.parse(cli(['run'], 1, { MOCK_CHANGE_GOAL: '1' }).stdout)
   assert.equal(held.state, 'held', held.error)
-  assert.match(held.error, /tasks/)
-  const initial = ['ORDER spec', 'ORDER clarify', 'ORDER tech']
+  assert.match(held.error, /goal/)
+  const initial = ['ORDER spec', 'ORDER clarify', 'ORDER spec-check', 'ORDER tech', 'ORDER tech', 'ORDER tech']
   assert.deepEqual(calls(), initial)
-  assert.equal(held.issue, undefined)
+  assert.deepEqual(held.issue, { provider: 'none' })
   assert.equal(json('retry', 'ORDER').state, 'queued')
   json('run')
   assert.deepEqual(JSON.parse(git('show', 'HEAD:ORDER.txt')), exampleSpec())
-  const resumed = [...initial, 'ORDER tech', 'ORDER spec-check', 'ORDER build', 'ORDER review']
+  const resumed = [...initial, 'ORDER spec-check', 'ORDER tech', 'ORDER build', 'ORDER review']
   assert.deepEqual(calls(), resumed)
   const doc = json('add', 'DOC', '下单指南', '文档更新', '--type', 'doc', '--entry', 'technical')
   assert.equal(doc.entry, 'technical')
   json('run')
   assert.deepEqual(JSON.parse(git('show', 'HEAD:DOC.txt')), exampleSpec('doc'))
-  assert.deepEqual(calls(), [...resumed, 'DOC spec', 'DOC clarify', 'DOC tech', 'DOC spec-check', 'DOC build', 'DOC review'])
+  assert.deepEqual(calls(), [...resumed, 'DOC spec', 'DOC clarify', 'DOC spec-check', 'DOC tech', 'DOC build', 'DOC review'])
 })
 
 test('只有审查结论或默认 gh 无 origin 时均不得进入开发', t => {
@@ -239,8 +241,8 @@ test('只有审查结论或默认 gh 无 origin 时均不得进入开发', t => 
     assert.match(row.error, error)
     assert.equal(row.issue, undefined)
   }
-  assert.deepEqual(calls(), ['NO-EVIDENCE spec', 'NO-EVIDENCE clarify', 'NO-EVIDENCE tech', 'NO-EVIDENCE spec-check',
-    'NO-ISSUE spec', 'NO-ISSUE clarify', 'NO-ISSUE tech', 'NO-ISSUE spec-check'])
+  assert.deepEqual(calls(), ['NO-EVIDENCE spec', 'NO-EVIDENCE clarify', 'NO-EVIDENCE spec-check',
+    'NO-ISSUE spec', 'NO-ISSUE clarify', 'NO-ISSUE spec-check'])
 })
 
 test('规格通过后先创建 Issue 再开发，重试复核同一回执且不重复创建', t => {
@@ -291,8 +293,8 @@ test('规格通过后先创建 Issue 再开发，重试复核同一回执且不�
     assert.equal(stages[2].number, issue.number)
   }
   assert.deepEqual(calls(), [
-    'ORDER spec', 'ORDER clarify', 'ORDER tech', 'ORDER spec-check', 'GET repos/Example/demo', 'GET repos/Example/demo/issues',
-    'POST repos/Example/demo/issues', 'ORDER build',
-    'ORDER spec-check', 'GET repos/Example/demo', 'GET repos/Example/demo/issues/17', 'ORDER build', 'ORDER review'
+    'ORDER spec', 'ORDER clarify', 'ORDER spec-check', 'GET repos/Example/demo', 'GET repos/Example/demo/issues',
+    'POST repos/Example/demo/issues', 'ORDER tech', 'ORDER build',
+    'ORDER spec-check', 'GET repos/Example/demo', 'GET repos/Example/demo/issues/17', 'ORDER tech', 'ORDER build', 'ORDER review'
   ])
 })

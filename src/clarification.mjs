@@ -55,7 +55,7 @@ export async function clarify(plan, call, checkpoint) {
   if (plan.pending || plan.spec) return
   const source = decode(plan.unresolved ?? plan.draft)
   if (!source) throw new SpecBlocked('保存的规格草案无效')
-  // Technical tasks from pre-split drafts are superseded by the tech phase.
+  // Pre-split drafts carried tasks; the Technical Plan now lives in development.
   if (source) delete source.tasks
   const answered = new Set(plan.answers.slice(plan.since ?? 0).map(a => a.field))
   const fields = new Set(openDecisions(source).filter(path => !answered.has(path)))
@@ -71,7 +71,7 @@ export async function clarify(plan, call, checkpoint) {
     if (!object(reply?.spec) || Object.keys(reply).length !== 1)
       throw new SpecBlocked('澄清必须返回问题或完整规格，不能用结论代替')
     for (const {field} of plan.answers) {
-      if (!field || field.startsWith('tasks[')) continue
+      if (!field) continue
       const value = quotedField(reply.spec,field)
       const prior = quotedField(source,field)
       if (answered.has(field)) {
