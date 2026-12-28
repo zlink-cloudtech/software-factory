@@ -111,7 +111,7 @@ A new room defaults to its own Coordinator. Send plain text in the main group co
 | Owner action | Example message | Expected result |
 |---|---|---|
 | Submit | `factory CLI需要支持查看版本` | One `ORCA-…` ID, type, entry and queue state. For an ambiguous request, use the code from the summary in the very next message, e.g. `确认提交 ABCD1234`, within 24 hours. |
-| Clarify | `ORCA-0123456789abcdef R1 Q1 A Q2 保留原输出` | Use the actual ID, round and question numbers. Answer one or more questions per round in any order. When prompted to choose between tickets, reply with the target ID. Check progress again for stale rounds. |
+| Clarify | Reply in your own words, one answer per line or bullet. Review the preview and reply `ok` or 确认. | Answers map in order to the remaining questions. Confirm immediately after the preview within 15 minutes, or cancel. Choose the ticket first if several are waiting. To skip ahead, use `ORCA-0123456789abcdef R1 Q2 保留原输出`. |
 | Check progress | `查进度 ORCA-0123456789abcdef` or `查进度 #31` | Look up the stage, next action and known PR by ticket or linked Issue. Answer CLI tickets through their original channel. |
 | Recover | `查进度` | Provide an ID when prompted. If the receipt is uncertain, check `factory status` before resending. Queued tickets wait for the service if it is offline. |
 

@@ -10,7 +10,7 @@ import {acquire,enqueue,status,answerBatch} from '../engine.mjs'
 import {storage} from '../storage.mjs'
 import {jobProgress} from '../scheduler.mjs'
 import {trustedProject} from '../pipeline-cli.mjs'
-import {intent} from '../orca-language.mjs'
+import {intent,casualAnswers} from '../orca-language.mjs'
 
 const hash = (...values)=>createHash('sha256').update(JSON.stringify(values)).digest('hex')
 const unavailable = {kind:'unavailable',next:'无法查看，请核对工单编号和权限。'}
@@ -31,15 +31,17 @@ function questions(t) {
   return [pending,...remaining].map((q,i)=>({...q,index:q.position ?? offset+i+1}))
 }
 
+const privateQuestions = qs=>qs.some(q=>sensitive.test([q.question,...q.options].join(' ')))
+
 function progress(store,p,t,key) {
   const issue=number(t.issue?.number)
   const info={id:t.id,state:t.state,stage:t.stage,issue}
   if (waiting(t)) {
     if (!owns(t,key)) return {...info,next:'请从原入口回答。'}
     const qs=questions(t)
-    if (qs.some(q=>sensitive.test([q.question,...q.options].join(' ')))) return {...info,next:'请在本机核对澄清问题。'}
+    if (privateQuestions(qs)) return {...info,next:'请在本机核对澄清问题。'}
     return {...info,round:qs[0].round+1,questions:qs.map(({index,question,options})=>({index,question,options})),
-      next:'回复工单 ID、R轮次和 Q题号，可一次回答多题。'}
+      next:'可以直接回答当前问题，或按顺序每行回答一题。核对预览后回复“确认”或 ok。'}
   }
   if (issue) {
     const job=jobProgress(store,p.provider+':'+p.repository.toLowerCase()+'#'+issue)
@@ -92,6 +94,26 @@ function answer(root,t,action,store,p,key) {
   return {kind:'answered',count:batch.length,...progress(store,p,updated,key)}
 }
 
+const confirmAnswers = /^(?:ok(?:ay)?|确认(?:答案|回答)?|没问题|就这样|confirm answers)[。.!！]?$/i
+const questionKey = t=>hash(t.id,t.updatedAt,questions(t).map(q=>[q.questionId,q.round,q.index]))
+
+function previewText(id,round,answers) {
+  return ['待确认 '+id+' R'+round,...answers.map(a=>'Q'+a.index+' = '+a.value),
+    '回复 ok 或确认即可记录，回复取消可放弃。'].join('\n').replaceAll('@','＠')
+}
+
+function previewAnswers(state,event,t,values,now) {
+  const qs=questions(t)
+  if (Date.parse(t.updatedAt)>event.createdAt) return expired
+  if (privateQuestions(qs)) return {kind:'declined',next:'请在本机核对澄清问题。'}
+  if (values.length>qs.length) return {kind:'clarify',id:t.id,next:'回复行数超过当前待答问题数，请核对后重试。'}
+  const answers=values.map((value,i)=>({index:qs[i].index,value}))
+  const round=qs[0].round+1
+  state.pending={kind:'answers',event:event.id,id:t.id,snapshot:questionKey(t),round,answers,until:now+15*60000}
+  return {kind:'answer-preview',id:t.id,round,preview:previewText(t.id,round,answers),answers:answers.map((a,i)=>({...a,question:qs[i].question})),
+    next:'尚未记录。请把 preview 完整逐字放在代码块中。15 分钟内有效，也可重新作答。'}
+}
+
 export function intake(root,config,team,{check,notice,message}={},{
   locate=roomSeat,receive=ownerEvent,read=readTurn,verify=trustedProject,now=Date.now()
 }={}) {
@@ -131,7 +153,25 @@ export function intake(root,config,team,{check,notice,message}={},{
     state.last={id:event.id,at:event.createdAt}
     const prior=state.pending
     delete state.pending
+    const pending=tickets.filter(t=>owns(t,key) && waiting(t))
+    if (confirmAnswers.test(event.text.trim())) {
+      if (prior?.kind!=='answers') return {kind:'chat',next:'没有可直接确认的答案预览。'}
+      const t=pending.find(t=>t.id===prior.id)
+      if (!t || event.previous!==prior.event || questionKey(t)!==prior.snapshot ||
+          !event.previousReply?.includes(previewText(prior.id,prior.round,prior.answers))) return expired
+      commit()
+      return answer(root,t,prior,store,p,key)
+    }
     if (action.kind==='cancel') return {kind:'cancelled'}
+    if (pending.length && (action.kind==='chat' || action.kind==='propose' ||
+        (event.text.trim().includes('\n') && !action.ref && ['submit','status','answer'].includes(action.kind)))) {
+      const values=casualAnswers(event.text)
+      if (values) {
+        if (pending.length===1) return previewAnswers(state,event,pending[0],values,now)
+        state.pending={kind:'select-answers',values,choices:pending.map(t=>[t.id,questionKey(t)]),until:now+15*60000}
+        return {kind:'choose',ids:pending.map(t=>t.id),next:'有多张工单在等答案，请选择工单后核对预览。'}
+      }
+    }
     if (action.kind==='status') {
       const ref=action.ref
       if (!ref) return {kind:'identify',next:'请提供工单 ID 或 Issue 编号。'}
@@ -155,7 +195,6 @@ export function intake(root,config,team,{check,notice,message}={},{
       return submitted(t)
     }
     if (action.kind!=='answer') return {kind:'chat'}
-    const pending=tickets.filter(t=>owns(t,key) && waiting(t))
     const target=action.ref
     const t=target ? pending.find(t=>matches(t,target)) : pending.length===1 ? pending[0] : undefined
     if (!target && pending.length>1) {
@@ -165,6 +204,8 @@ export function intake(root,config,team,{check,notice,message}={},{
     if (!t) return expired
     let request=action
     if (!action.answers.length) {
+      if (prior?.kind==='select-answers' && prior.choices.some(([id,s])=>id===t.id && s===questionKey(t)))
+        return previewAnswers(state,event,t,prior.values,now)
       if (prior?.kind!=='choice' || !prior.choices.some(([id,q])=>id===t.id && q===t.planning.pending.questionId)) return expired
       request=prior.action
     }

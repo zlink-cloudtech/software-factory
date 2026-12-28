@@ -117,8 +117,13 @@ export function readTurn(seat, token, db = database, expectedPrompt) {
 export function ownerEvent(seat, id, db = database, now = Date.now()) {
   if (typeof id!=='string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw Error('缺少本次原生群消息 ID。')
   const key = "CAST(X'" + Buffer.from(id).toString('hex') + "' AS TEXT)"
-  const {room,messages:m} = snapshot(db,seat.groupId,
-    "json((SELECT record FROM bot_group_messages WHERE group_id=g.id AND id=" + key + "))")
+  // A short confirmation must follow the exact preview turn. An intervening
+  // native message (even one never processed by intake) breaks that link.
+  const {room,messages} = snapshot(db,seat.groupId,
+    "(SELECT json_object('current',json(m.record),'previous',json((SELECT p.record FROM bot_group_messages p " +
+    "WHERE p.group_id=g.id AND p.rowid<m.rowid ORDER BY p.rowid DESC LIMIT 1))) " +
+    "FROM bot_group_messages m WHERE m.group_id=g.id AND m.id=" + key + ")")
+  const {current:m,previous} = messages ?? {}
   const members = verifyRoom(room,seat)
   const turn = m?.turns?.[0]
   const allowed = new Set(['id','groupId','author','text','followUps','createdAt','turns'])
@@ -133,5 +138,8 @@ export function ownerEvent(seat, id, db = database, now = Date.now()) {
   }
   const name = '@'+seat.botName
   const text = m.text.startsWith(name) && /^\s/.test(m.text.slice(name.length)) ? m.text.slice(name.length).trim() : m.text
-  return {id,text,createdAt:m.createdAt}
+  const prior=previous?.turns?.[0]
+  const preview=previous?.turns?.length===1 && prior.botId===seat.botId && prior.sessionId===seat.sessionId &&
+    prior.outcome==='success' && !prior.handedOff?.length && typeof prior.reply==='string' && prior.reply.trim()
+  return {id,text,createdAt:m.createdAt,...(preview ? {previous:previous.id,previousReply:prior.reply} : {})}
 }
