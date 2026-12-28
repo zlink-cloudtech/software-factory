@@ -2,7 +2,7 @@
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
-软件工厂是一个在 Git 项目里运行的命令行工具。你写一张工单，说明想改变什么、如何验证结果。工厂调用 Codex、DSH 或 Orca 澄清需求、实现改动。它会运行项目测试，并安排另一个岗位独立评审。
+软件工厂在 Git 项目里把需求变成可评审的改动。你可以在熟悉的智能体会话里说明想改变什么、如何验证结果。工厂调用 Codex、DSH 或 Orca 澄清需求、实现改动。它会运行项目测试，并安排另一个岗位独立评审。
 
 比如，订单筛选漏掉了结束日。你可以要求“只选一天时也能查到当天的订单”，并让工厂在合并前停下来。拿到候选提交后，你可以对照测试结果和评审记录，决定是否接受这次修改。
 
@@ -10,7 +10,7 @@
 
 ## 首次接入
 
-以下步骤适合**给自己的项目接入工厂**。如果你在维护软件工厂本身，本仓库已配置[三条生产线](docs/pipelines.md)，可直接查看对应的操作流程。
+项目已接入工厂，可以直接从[第一张工单](#第一张工单)开始。以下安装步骤供项目维护者使用。如果你在维护软件工厂本身，本仓库已配置[三条生产线](docs/pipelines.md)，可直接查看对应的操作流程。
 
 ### 1. 预览安装
 
@@ -38,7 +38,7 @@ DSH 默认注册到 `web`，可能重启该配置。Orca 需要机主确认七�
 
 ### 3. 确认会执行和发布什么
 
-> **默认会创建 GitHub Issue。** 规格通过后，工厂会用 `gh` 向 `origin` 发布需求。请先核对目标仓库和登录账号。首次试用如果只想在本地处理工单，在新项目配置里把 `issues` 改为 `{"provider":"none"}`。这只关闭 Issue 同步，运行器仍可能使用网络。
+> **项目队列默认会创建 GitHub Issue。** 规格通过后，工厂会用 `gh` 向 `origin` 发布需求。请先核对目标仓库和登录账号。首次试用如果只想在本地处理工单，在新项目配置里把 `issues` 改为 `{"provider":"none"}`。这只关闭 Issue 同步，运行器仍可能使用网络。
 
 核对 `baseBranch` 和 `check`。后者默认执行 `npm test`，请先在本机跑通项目测试，再把命令和参数写成数组，例如 `["go","test","./..."]`。候选代码在人工批准前就可能执行，Git 工作树只隔离文件。先阅读[检查环境和保护路径](docs/operations.md#配置与权限)。
 
@@ -46,25 +46,9 @@ DSH 默认注册到 `web`，可能重启该配置。Orca 需要机主确认七�
 
 ## 第一张工单
 
-下面的例子适用于有订单列表的项目。请换成自己项目中的小改动，保留可以验证的预期结果。先确认队列里没有其他待执行的工单，`factory run` 会处理整个队列。
-
-```sh
-factory add APP-128 "Filter orders by date" \
-  "Include both dates. A one-day range shows all orders that day. Clearing restores all orders." \
-  --type feat --require-human
-factory run
-factory status
-```
-
-在默认的单队列项目中，`--require-human` 会让这张工单在合并前等你确认。单次运行等待答复或批准时会以退出码 1 结束。先找 `APP-128` 的 `state`，再决定下一步。
-
-| 状态 | 下一步 |
-|---|---|
-| `needs-clarification` | 用 `factory spec show APP-128` 查看问题。[逐题回答](docs/specification.md#clarify)后，再运行 `factory run` |
-| `needs-human` | 候选已通过检查。按[人工确认步骤](docs/operations.md#合并门禁与人工批准)核对差异。批准后再运行 `factory run` 做集成检查 |
-| `held` 或 `failed` | 先[查本次尝试的记录](docs/operations.md#持续运行与恢复)，保留原工单号 |
-
-默认的单队列项目显示 `merged` 时，改动已合入本地基线。要求拉取请求的项目会先到 [`pr-ready`](docs/operations.md#交付方式)。启用 `pipelines` 的项目在发布 Issue 后停在 [`planned`](docs/pipelines.md)，接下来由授权人决定何时启动开发。
+- [Codex](docs/codex-guide.md) · 在项目会话里和协调员写好验收标准，提交 Issue 或交给操作员登记。
+- [Orca](docs/orca-guide.md) · 在群里直接提需求、回答问题，凭工单号查进度。
+- [DSH](docs/dsh-guide.md) · 在 Web 会话中让产品和技术岗位分别检查需求，汇总成一张工单。
 
 ## 看板
 

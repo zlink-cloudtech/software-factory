@@ -1,0 +1,35 @@
+# Submit your first ticket in an Orca group
+
+<a href="orca-guide.md">简体中文</a> · <a href="orca-guide.en.md">English</a>
+
+Use a factory group already bound to your project. The machine owner can submit requests, answer questions and check progress there. A maintainer must first [connect group intake and start the planning service](operations.en.md#submitting-and-tracking-requirements-in-a-group).
+
+## 1. Send a request in the main group conversation
+
+Open the project group. Check that **Reply** targets your team’s Coordinator, usually the default in new groups. As the machine owner, send the following as plain text in the main conversation. Omit quote markers, screenshots and forwarded content. Avoid side threads.
+
+> Submit a request: Add an order date filter to the order list. Include both dates. Include every order on the selected day. Keep other filters when clearing the dates.
+
+## 2. Check the receipt
+
+| What you receive | What to do |
+|---|---|
+| A ticket ID such as `ORCA-0123456789abcdef` and a queue state | Save the ID. The ticket is queued for the planning service |
+| A summary and a code | Check the summary. To proceed, send “Confirm submission ABCD1234” as your next message within 24 hours, replacing the sample code with yours. Wait for an ID |
+| Only a task breakdown or no receipt | Check which role replied and ask the maintainer to inspect the queue. Avoid resending until you know the ticket is missing |
+
+## 3. Answer questions in the same group
+
+Suppose the first question in round one asks which time zone defines a day. Replace the ID, round and question number with those in the notification and send a new message.
+
+> ORCA-0123456789abcdef R1 Q1 Use the store’s time zone.
+
+If the round has expired, check progress and answer the latest question. Include the full ID when several tickets are active.
+
+## 4. Check progress and find the Issue
+
+Use your own ID in this message in the same group.
+
+> Status ORCA-0123456789abcdef
+
+At `queued`, the ticket is waiting for the planning service. Ask the maintainer to check the service if it stays there. At `planned`, use the number in the notification to find the Issue, check the acceptance criteria and ask an operator to [authorize development](pipelines.en.md#ready). You can also look up progress by Issue number, for example “Status #31”.

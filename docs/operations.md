@@ -37,6 +37,21 @@ factory storage status
 | `rejected` | 已终止。若仍需交付，用新编号建单，检查依赖旧编号的任务 |
 | `merged` | 已完成，依赖它的工单可以继续 |
 
+<a id="single-queue"></a>
+
+### 操作员登记单队列工单
+
+收到 Codex 或 DSH 会话整理的草案后，先核对是否已有同一需求。由操作员选用未占用的编号，把示例替换为确认过的内容。已从 Issue 调度开发的项目请走 [Issue 入口](pipelines.md#ready)，避免重复登记。
+
+```sh
+factory add APP-128 "Filter orders by date" \
+  "Include both dates in store time. A single day includes every order that day. Clearing dates keeps other filters. Leave exports unchanged." \
+  --type feat --require-human
+factory status
+```
+
+在队列中查到工单后，把编号发回给提需求的人。`--require-human` 让这张工单在合并前等待人工确认。若没有常驻进程，先核对其他待办，再启动 `factory run`。它会处理队列中所有可执行的工单。
+
 ### 选择运行方式
 
 启动前确认当前分支与 `baseBranch` 一致，工作树干净，没有未完成的合并或变基。每个项目只启动一个队列协调进程。用 `--after` 声明依赖时只能引用已登记的工单，多个编号用逗号分隔。

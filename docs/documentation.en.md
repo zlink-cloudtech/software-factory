@@ -25,7 +25,7 @@ Explain each fact in full on the page that owns it. Elsewhere, say when readers 
 
 | Reader question | Owner and evidence |
 |---|---|
-| How does a new user complete a first ticket? | The root [README](../README.en.md#getting-started) connects prerequisites, installation, and the first run |
+| How does a new user submit a ticket? | The root [README](../README.en.md#getting-started) covers setup. [Codex](codex-guide.en.md), [Orca](orca-guide.en.md) and [DSH](dsh-guide.en.md) each have a walkthrough for submitting and tracking a request |
 | Which problem does the product solve, and what is in scope for acceptance? | The [example product overview](product/index.en.md#acceptance-boundaries) illustrates goals and boundaries. Use the relevant product knowledge base for an actual ticket |
 | How do commands, configuration defaults, and recovery work? | The [operations manual](operations.en.md#configuration-and-permissions) explains configuration and permissions. The [recovery section](operations.en.md#continuous-operation-and-recovery) covers failures. Verify commands against the [CLI entry point](../bin/factory.mjs) |
 | How do I clarify a request, schedule work, or find records? | [Specifications](specification.en.md) covers questions and Issue creation, [pipelines](pipelines.en.md) covers handoffs, and [storage](storage.en.md) covers data location and migration |

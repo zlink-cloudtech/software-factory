@@ -2,7 +2,7 @@
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
-Software Factory is a command-line tool for Git projects. Describe a change and how to verify it in a ticket. The factory uses Codex, DSH, or Orca to clarify the request and implement it, runs your project tests, and assigns an independent reviewer.
+Software Factory turns requests into reviewable changes in Git projects. Describe the change and how to verify it in a chat with your agent. The factory uses Codex, DSH, or Orca to clarify the request and implement it, runs your project tests, and assigns an independent reviewer.
 
 Suppose an order filter drops the last day of a date range. You can ask for a test that selects one day and returns that day’s orders, then have the factory pause before merging. You can inspect the candidate commit, test results, and review together before deciding whether to accept the change.
 
@@ -10,7 +10,7 @@ Suppose an order filter drops the last day of a date range. You can ask for a te
 
 ## Getting started
 
-Follow these steps to **set up your own project**. If you maintain Software Factory itself, this repository already uses the [three pipelines](docs/pipelines.en.md). Start there instead.
+If your project is set up, skip to [your first ticket](#your-first-ticket). These installation steps are for project maintainers. If you maintain Software Factory itself, this repository already uses the [three pipelines](docs/pipelines.en.md). Start there instead.
 
 ### 1. Preview the installation
 
@@ -38,7 +38,7 @@ DSH registers with the `web` profile and may restart it. Orca asks the owner to 
 
 ### 3. Check what will run and what will be published
 
-> **By default the factory creates a GitHub Issue.** After checking the specification, it uses `gh` to publish to `origin`. Verify the repository and signed-in account first. To try a local queue first, set `issues` to `{"provider":"none"}` in the new project configuration. This disables Issue sync only. The runner may still use the network.
+> **The project queue creates a GitHub Issue by default.** After checking the specification, it uses `gh` to publish to `origin`. Verify the repository and signed-in account first. To try a local queue first, set `issues` to `{"provider":"none"}` in the new project configuration. This disables Issue sync only. The runner may still use the network.
 
 Verify `baseBranch` and `check`. The latter defaults to `npm test`. Run the project tests locally first, then supply the command and arguments as an array such as `["go","test","./..."]`. Candidate code can run before approval. Git worktrees isolate files only. Review [check permissions and protected paths](docs/operations.en.md#configuration-and-permissions) first.
 
@@ -46,25 +46,9 @@ Review generated files and commit the shared files, configuration, and `.gitigno
 
 ## Your first ticket
 
-Adapt this example to a small change in your own project, keeping a testable outcome. It assumes an order list. Check for other pending tickets first because `factory run` processes the whole queue.
-
-```sh
-factory add APP-128 "Filter orders by date" \
-  "Include both dates. A one-day range shows all orders that day. Clearing restores all orders." \
-  --type feat --require-human
-factory run
-factory status
-```
-
-In a default single-queue project, `--require-human` makes this ticket wait for your decision before merging. A one-shot run exits with code 1 when it needs an answer or approval. Look up `state` for `APP-128` to decide what to do next.
-
-| State | Next step |
-|---|---|
-| `needs-clarification` | Run `factory spec show APP-128`. [Answer the questions in order](docs/specification.en.md#clarify), then repeat `factory run` |
-| `needs-human` | The candidate passed checks. [Review the diff and decide](docs/operations.en.md#merge-gate-and-human-approval). After approval, run `factory run` again for integration checks |
-| `held` or `failed` | [Inspect this attempt](docs/operations.en.md#continuous-operation-and-recovery) and keep the original ticket ID |
-
-In a default single-queue project, `merged` means the local base includes the change. Projects requiring pull requests first reach [`pr-ready`](docs/operations.en.md#delivery-methods). With `pipelines` enabled, planning stops at [`planned`](docs/pipelines.en.md) after publication. An operator then decides when to authorize development.
+- [Codex](docs/codex-guide.en.md) — Draft acceptance criteria in a project chat, then file an Issue or ask an operator to register the ticket.
+- [Orca](docs/orca-guide.en.md) — Submit a request in the group, answer questions and track the ticket by ID.
+- [DSH](docs/dsh-guide.en.md) — Use the Web preset to get product and technical advice, then submit one ticket.
 
 ## Board
 

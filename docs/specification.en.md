@@ -6,7 +6,7 @@ A ticket describes the problem. Its specification gives implementers and reviewe
 
 ## Writing a verifiable request
 
-Consider the date filter in [your first ticket](../README.en.md#your-first-ticket). “Filter by date” leaves the end date ambiguous. Each of these conditions can be tested separately.
+Consider the order date filter in the [Codex guide](codex-guide.en.md). “Filter by date” leaves the end date ambiguous. Each of these conditions can be tested separately.
 
 | Action | Expected result |
 |---|---|

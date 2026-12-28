@@ -25,7 +25,7 @@ factory docs check --base "$(git rev-parse origin/main)"
 
 | 要查的问题 | 归属与依据 |
 |---|---|
-| 新用户怎样完成第一张工单 | 根 [README](../README.md#首次接入) 串联准备、安装和首次运行 |
+| 新用户怎样提交第一张工单 | 根 [README](../README.md#首次接入) 负责接入，[Codex](codex-guide.md)、[Orca](orca-guide.md) 和 [DSH](dsh-guide.md) 指南分别演示从会话提出需求到跟踪工单的过程 |
 | 产品要解决什么问题，怎样界定验收范围 | [产品入口示例](product/index.md#验收边界) 展示目标和边界。实际工单以对应产品库为准 |
 | 命令、默认配置和失败恢复如何工作 | [运行手册](operations.md#配置与权限) 解释配置和权限，[恢复说明](operations.md#持续运行与恢复) 处理异常，命令以 [CLI 入口](../bin/factory.mjs) 为准 |
 | 如何澄清需求、调度开发和查找运行记录 | [规格工单](specification.md)负责答疑和建单，[三条生产线](pipelines.md)负责交接，[存储手册](storage.md)负责定位和迁移数据 |

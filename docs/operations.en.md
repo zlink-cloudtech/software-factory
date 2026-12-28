@@ -37,6 +37,21 @@ Find the ticket’s `id`, `state`, and `attempt` in the first result. The second
 | `rejected` | The ticket is final. If work is still needed, use a new ID and inspect dependencies on the old ID |
 | `merged` | Complete. Dependent tickets can proceed |
 
+<a id="single-queue"></a>
+
+### Register a ticket in a single queue
+
+If a coordinator in Codex or DSH hands you a draft, check for an existing ticket before adding it. As the operator, choose an unused ID and replace the sample text with the agreed details. For projects that schedule work from Issues, use [Issue intake](pipelines.en.md#ready) instead.
+
+```sh
+factory add APP-128 "Filter orders by date" \
+  "Include both dates in store time. A single day includes every order that day. Clearing dates keeps other filters. Leave exports unchanged." \
+  --type feat --require-human
+factory status
+```
+
+Return the ticket ID to the requester once it appears in the queue. `--require-human` pauses this ticket for approval before merge. If no watcher is running, check other pending work before starting `factory run`. It processes the whole eligible queue.
+
 ### Choose how to run
 
 Before starting, check that the branch matches `baseBranch`, the worktree is clean, and no merge or rebase is in progress. Run one queue coordinator per project. The `--after` option accepts a comma-separated list of existing ticket IDs.
