@@ -35,7 +35,7 @@
 6. 最后机器闸门 `spec-gate` 验证结构、覆盖、证据和问题记录，通过后才创建 Issue 并进入 build。模型判词不授权，各需求岗位与闸门均不登录外部 Issue 跟踪器、不代答、不引入额外人工门禁；项目知识沉淀与验证成果仍归入项目文档，任何岗位都禁止自动改写自身规则。
 7. 原有门禁检查与建单流程保持不变；任何规格失败或证据不合规都不进入开发。
 
-规格检查通过后，引擎在首次 build 前自动为每条工单创建一个 Issue。发布前由引擎核对 `origin` 与本机工具授权；发往目标仓库的规格内容限于 `goal`、`scope`、`nonGoals`、`tasks`、`acceptance` 五个字段，请在起草前脱敏，引擎会拒绝疑似凭证和私人路径。`gh` 只支持 github.com，`glab` 只支持 gitlab.com，`none` 只禁用 Issue 同步；Issue 发布失败不进入开发，保留证据后用 `factory retry ID` 重试。
+规格检查通过后，引擎在首次 build 前自动为每条工单创建一个 Issue。发布前由引擎核对 `origin` 与本机工具授权；发往目标仓库的规格内容限于 `goal`、`scope`、`nonGoals`、`tasks`、`acceptance` 五个字段，请在起草前脱敏，引擎会拒绝疑似凭证和私人路径。行内 npm 作用域包名和固定临时目录占位符（如 `/tmp/<missing-dir>`）可用作示例。不要填入实际路径。`gh` 只支持 github.com，`glab` 只支持 gitlab.com，`none` 只禁用 Issue 同步；Issue 发布失败不进入开发，保留证据后用 `factory retry ID` 重试。
 
 ### 交付与重试
 
