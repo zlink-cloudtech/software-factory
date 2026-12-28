@@ -16,6 +16,7 @@ const receipt = {messageId:'dispatch',operationId:'operation',automationId:'auto
 const prompt = 'Job [' + token + ']'
 const by = Date.parse('2026-01-02T12:00:00.000Z')
 const notice = '\n\n[Orca: it is 2026-01-02T12:00:00.000Z, the time you were asked to act at. This is the only run.]'
+const delayed = '\n\n[Orca: this was due at 2026-01-02T12:00:00.000Z, the time you were asked to act at. This is the only run.]'
 const automation = {id:receipt.automationId,name:'Factory '+token,bot:{botId:seat.botId},once:{by}}
 const turn = {operationId:receipt.operationId,botName:seat.botName,...members[1]}
 const message = {
@@ -117,6 +118,10 @@ test('incomplete, handed-off and unsuccessful replies never leak text as a verdi
 test('a fast final reply still requires the original prompt and a matching one-shot schedule', t => {
   const {db,insert,read} = fixture(t)
   const final = {turns:[{...turn,outcome:'success',reply:'evidence\nPASS'}]}
+  insert({text:prompt + delayed})
+  assert.deepEqual(read(),receipt)
+  insert({...final,text:prompt + delayed})
+  assert.deepEqual(read(),{...receipt,text:'evidence\nPASS'})
   insert({...final,text:prompt + notice})
   assert.deepEqual(read(),{...receipt,text:'evidence\nPASS'})
   assert.throws(() => readTurn(seat,token,db),/原文/)
@@ -130,6 +135,8 @@ test('a fast final reply still requires the original prompt and a matching one-s
     assert.throws(read,/一次性排程/)
   }
   for (const text of [
+    prompt + delayed.replace('12:00','12:01'), prompt + delayed + ' extra', prompt + notice + delayed,
+    prompt + delayed.replace('this was due at','due at'), 'changed ' + prompt + delayed,
     'changed '+prompt, prompt+' ', prompt + notice + '\nextra', prompt + '\n\n[Orca: extra]',
     prompt + notice.replace('12:00','13:00'), prompt + notice + notice
   ]) {

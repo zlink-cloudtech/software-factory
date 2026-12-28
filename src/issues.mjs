@@ -50,7 +50,13 @@ function repository(url,host) {
 function publicText(value) {
   if (typeof value !== 'string' || !value.trim()) throw new IssueError('Issue 规格字段无效')
   const text = value.replace(/\s+/gu,' ').trim()
+  // Only closed-vocabulary examples can stand for a temporary path. Never
+  // match a real component, nested path, or a user-supplied placeholder name.
   const normalized = text.normalize('NFKC')
+    .replace(/(^|[\s`])\/tmp\/<(?:(?:不存在的|临时|示例)?(?:目录|文件)|(?:missing-|example-)?(?:dir|file))>(?=$|[\s`，。；])/gu,'$1<temporary example>')
+    // An inline scoped package begins immediately after its opening tick.
+    // Keep the entire package name visible to all credential checks below.
+    .replace(/`(?=@[a-z0-9-]+\/[a-z0-9._-]+(?:`|\s|$))/gi,' ')
   const contact = /:\/\/|www\.|[^\s@]@[\p{L}\p{N}.-]/iu
   // A versioned API route such as /v1/users/42 is not a home directory.
   const path = /[a-z]:[\\/]|\\\\|~\/|\/(?:home|root|tmp|private|var|mnt|Volumes|etc|opt)\/|(?<!\/(?:v\d+|api))\/users\//i

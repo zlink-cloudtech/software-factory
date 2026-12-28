@@ -20,9 +20,12 @@ function fixture(t) {
   execFileSync('git',['init','-q'],{cwd:root})
   const store=storage(root,{create:true})
   let now=Date.now()+2000
+  const previews=new Map()
   const send=(text,message=randomUUID(),options={})=>{
-    const receive=()=>({text,id:message,createdAt:++now})
-    return intake(root,config,{}, {message,notice:options.notice},{verify:()=>{},receive,locate,now,...options})
+    const receive=()=>({text,id:message,createdAt:++now,previous:options.previous,previousReply:options.reply??previews.get(options.previous)})
+    const result=intake(root,config,{}, {message,notice:options.notice},{verify:()=>{},receive,locate,now,...options})
+    if (result.preview) previews.set(message,result.preview)
+    return result
   }
   const find=id=>status(root).find(t=>t.id===id)
   const change=(id,data)=>saveTicket(store,{...find(id),...data},false,{at:new Date().toISOString(),stage:data.state})
@@ -48,6 +51,12 @@ test('Orca verifies exact live owner message and excludes automation, handoff, s
   put({})
   assert.equal(ownerEvent(seat,id,db,now).text,'提交需求 查看版本')
   assert.throws(()=>ownerEvent(seat,randomUUID(),db,now))
+  const next=randomUUID()
+  const nextEvent={...m,id:next,text:'ok',createdAt:now+1}
+  sql(`INSERT INTO bot_group_messages VALUES('${next}','one','${JSON.stringify(nextEvent)}')`)
+  assert.equal(ownerEvent(seat,next,db,now+1).previous,undefined)
+  sql(`UPDATE bot_group_messages SET record='${JSON.stringify({...m,turns:[{...m.turns[0],outcome:'success',reply:'preview'}]})}' WHERE id='${id}'`)
+  assert.equal(ownerEvent(seat,next,db,now+1).previous,id)
   for(const extra of [{author:{kind:'bot'}},{automationRun:{}},{command:{}},{memorySource:'other'},{threadId:'child'},
     {triggeredBy:'worker'},{groupId:'two'},{createdAt:now-610000},{turns:[{...m.turns[0],outcome:'success'}]},
     {turns:[{...m.turns[0],sessionId:'another'}]},{turns:[...m.turns,...m.turns]}]){
@@ -122,4 +131,86 @@ test('outbound notice is scoped to the live native automation and cannot echo a 
   assert.equal(send('',randomUUID(),options).kind,'unavailable')
   assert.equal(send('',message,options).questions.length,1)
   assert.throws(()=>notifyRoom(root,config,{},find(id),undefined,{locate:()=>({...seat,groupId:'other'})}))
+})
+
+test('an owner can preview five natural answers and confirm the exact batch with ok',operator,t=>{
+  const {send,find,ask}=fixture(t)
+  const {id}=send('提交需求 查看版本')
+  ask(id,1,5)
+  const answers=['同时支持 factory -V','包名加版本号，例如 @org/pkg 0.8.0','无需 JSON','直接短路输出','保持离线']
+  const preview=randomUUID()
+  const result=send(answers.map(a=>'- '+a).join('\n'),preview)
+  assert.equal(result.kind,'answer-preview')
+  assert.equal(result.round,2)
+  assert.deepEqual(result.answers.map(a=>a.value),answers)
+  assert.equal(find(id).planning.answers.length,0)
+  const confirmed=send('ok',undefined,{previous:preview})
+  assert.equal(confirmed.count,5)
+  assert.equal(confirmed.state,'queued')
+  assert.deepEqual(find(id).planning.answers.map(a=>a.answer),answers)
+  assert.equal(send('ok',undefined,{previous:preview}).kind,'chat')
+})
+
+test('answer previews expire on intervening turns, cancellation, answer changes and stale rounds',operator,t=>{
+  const {root,send,ask,find}=fixture(t)
+  const {id}=send('提交需求 查看版本')
+  ask(id,1,2)
+  const propose=()=>{
+    const message=randomUUID()
+    assert.equal(send('保持默认设置',message).kind,'answer-preview')
+    return message
+  }
+  const confirm=(previous,opts={})=>send('确认',undefined,{previous,...opts})
+  assert.equal(confirm(randomUUID()).kind,'chat')
+  assert.equal(confirm(propose(),{reply:'预览失败'}).kind,'expired')
+  propose()
+  assert.equal(confirm(randomUUID()).kind,'expired')
+  let p=propose()
+  send('取消')
+  assert.equal(confirm(p).kind,'chat')
+  p=propose()
+  send('查进度 '+id)
+  assert.equal(confirm(p).kind,'chat')
+  p=propose()
+  assert.equal(confirm(p,{now:Date.now()+1000000}).kind,'chat')
+  p=propose()
+  ask(id,2,2)
+  assert.equal(confirm(p).kind,'expired')
+  p=propose()
+  answerSpec(root,id,find(id).planning.pending.questionId,'manual')
+  assert.equal(confirm(p).kind,'expired')
+  assert.equal(confirm(propose()).state,'queued')
+  assert.deepEqual(find(id).planning.answers.map(a=>a.answer),['manual','保持默认设置'])
+})
+
+test('natural answers never pick a ticket from parallel pending rounds',operator,t=>{
+  const {send,ask,find}=fixture(t)
+  const a=send('提交需求 查看版本').id,b=send('提交需求 配置看板').id
+  ask(a,0,2);ask(b,0,2)
+  assert.equal(send('现在怎么选？').kind,'chat')
+  assert.equal(send('1. 红色\n2. 蓝色').kind,'choose')
+  const previous=randomUUID()
+  assert.equal(send(b,previous).kind,'answer-preview')
+  assert.equal(send('OK',undefined,{previous}).count,2)
+  assert.equal(find(a).planning.answers.length,0)
+  assert.deepEqual(find(b).planning.answers.map(a=>a.answer),['红色','蓝色'])
+})
+
+test('multi-line clarification takes precedence over inferred requests and respects privacy',operator,t=>{
+  const {root,send,ask,find,change}=fixture(t)
+  const id=send('提交需求 导出').id
+  ask(id,0,2)
+  for (const s of ['增加导出按钮','增加导出按钮\n默认 CSV','显示状态栏\n默认 CSV','回答：红色\n蓝色']) {
+    assert.equal(send(s).kind,'answer-preview')
+    assert.equal(status(root).length,1)
+  }
+  assert.equal(send('增加导出按钮\nQ1 发布').kind,'clarify')
+  assert.equal(status(root).length,1)
+  const planning=find(id).planning
+  planning.pending.question='/Users/hidden/secret'
+  change(id,{state:'needs-clarification',planning})
+  const result=send('保持默认')
+  assert.equal(result.kind,'declined')
+  assert.ok(!JSON.stringify(result).includes('hidden'))
+  assert.equal(send('提交需求 新功能\n详细说明').kind,'submitted')
 })

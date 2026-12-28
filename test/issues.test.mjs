@@ -201,7 +201,8 @@ test('unexpected repositories, foreign issue responses and invalid URLs fail clo
 
 test('untrusted spec content, invalid ids, cancellation and unsafe state prevent publishing',operator,async t => {
   const m = mock(t)
-  for (const scope of ['/Users/PRIVATE/data','C:\\Users\\PRIVATE','~/PRIVATE','api_key=PRIVATE','Bearer PRIVATE',
+  for (const scope of ['/tmp/PRIVATE','/tmp/<PRIVATE>','/tmp/<dir>/PRIVATE','/tmp/<missing-dir>.env',
+    'name@example.com/package','`@org/ghp_PRIVATE`','`@org/pkg` https://example.com','/Users/PRIVATE/data','C:\\Users\\PRIVATE','~/PRIVATE','api_key=PRIVATE','Bearer PRIVATE',
     '登录邮箱 PRIVATE+work@example.org','用户＠测试.公司','口令：PRIVATE','口令=PRIVATE','访问www.example.com',
     '/home/PRIVATE/file','/private/PRIVATE','/custom/PRIVATE','/Users/PRIVATE','../PRIVATE',
     'sk_PRIVATE','sk-PRIVATE','ghp_PRIVATE','https://example.com/PRIVATE','-----BEGIN PRIVATE KEY-----']) {
@@ -284,4 +285,12 @@ test('real child processes receive the payload by stdin with approval keys remov
   })
   assert.equal(result.status,0,result.stderr)
   assert.deepEqual(JSON.parse(result.stdout),m.result)
+})
+
+test('public inline package examples and explicit temporary path placeholders survive publication',operator,async t=>{
+  const m=mock(t)
+  const scope='格式 `@org/pkg 0.8.0`。检查 `--state-dir /tmp/<不存在的目录>` 和 /tmp/<missing-dir> 均未写入。'
+  await m.run({spec:{...m.request.spec,scope}})
+  assert.ok(m.posts[0].body.includes('＠org/pkg 0.8.0'))
+  assert.ok(m.posts[0].body.includes('/tmp/<不存在的目录>'))
 })
