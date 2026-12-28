@@ -66,6 +66,21 @@ factory status
 - **持续接单**。`factory run --watch` 持续轮询。用 Ctrl+C 停止。收到 `SIGINT` 或 `SIGTERM` 时退出码分别为 130 和 143。
 - **只看进度**。另开终端运行 `factory web --port 0`，打开打印出的本机地址。默认端口 4317，指定 0 自动选端口。仅监听 `127.0.0.1`，`/` 是看板，`/api/board` 提供只读 JSON。标题可见，正文和原始日志隐藏。
 
+### 将已核对的工单移到看板历史记录
+
+操作员可在本机标注已有替代工单或另有交付记录的旧单。先核实替代关系、关联 Issue 和 PR，再用 `factory storage status` 确认当前项目使用 SQLite。打开 `/api/board`，从该项目的工单复制 `id`、`state`、`attempt` 和 `updatedAt`。在返回的存储目录 `dir` 中维护私有文件 `board-history.json`，用工单编号作键。以下是格式示例。
+
+~~~json
+{
+  "APP-1": {"state":"held","attempt":1,"updatedAt":"2026-01-01T08:00:00.000Z","reason":"superseded","by":"APP-2"},
+  "APP-2": {"state":"planned","attempt":2,"updatedAt":"2026-01-02T08:00:00.000Z","reason":"delivered","pr":42}
+}
+~~~
+
+- `superseded` 的 `by` 指向同一项目的另一张工单。`delivered` 表示已通过其他 PR 交付，`verify` 表示仍需补验收，两者都填写正整数 `pr`。看板不联网核验。仅 `merged` 和 `rejected` 可直接用 `closed`。
+- 只接受 `held`、`failed`、`planned`、`candidate`、`merged` 和 `rejected`。编号、状态、尝试次数与更新时间须匹配。移除标注、工单更新或文件无法解析时，受影响的工单回到当前列表。
+- 有匹配项时，概览默认显示当前工单，切换到历史记录可按原状态筛选。搜索框支持 Issue 编号，例如 `#42`。`/api/board` 保留全部工单与总计，另列 `currentStats` 和 `historyStats`。标注不改变工单、依赖、审批、复盘或 `factory run` 退出码。
+
 ### 重启与重试
 
 确认旧进程已退出再重启。重启会恢复队列。对中断后遗留的 `running`，协调器核对已记录的本地集成提交。确认已合入则记为 `merged`，否则记为 `failed`，不会自动重放。
