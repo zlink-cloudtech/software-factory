@@ -1,23 +1,31 @@
-# Software Factory product overview (example goals and boundaries)
+# Example requirement for releasing a dependent ticket
 
-This example describes a software team's goals and the scope of a local delivery workflow whose results people can verify. When you connect a real product knowledge base, use that product's current requirements in place of this example.
+<a href="index.md">简体中文</a> · <a href="index.en.md">English</a>
+
+This example illustrates the entry page of a product knowledge base. Replace the scenario, goals, and acceptance criteria with your product’s requirements. For operational steps, see the [runbook](../operations.en.md).
 
 ## User goals
 
-- Give the factory small tickets with acceptance criteria. Use isolated worktrees, independent roles, and verifiable evidence to implement, review, and merge changes.
-- Assign planning, implementation, independent review, and repair to different roles. Bots provide recommendations and evidence. The engine runs checks, applies policy, and serializes merges. When human confirmation is required, the operator verifies the candidate commit and approves or rejects it.
-- Projects can require delivery through pull requests. Passing local checks makes a candidate eligible for submission. Dependent tickets can proceed only after the factory verifies that the local base includes the remote merge result.
-- Keep evidence when automatic repair cannot resolve a failed check. A person decides whether to retry, adjust the scope, or adopt retrospective recommendations.
-- Make each ticket's stages, check results, policy rationale, and human decisions available for verification. Retrospectives provide only aggregate counts and recommendations.
+A developer submits two tickets. The first fixes a date filter that excludes the end date. The second updates the user guide. The writer wants to document the behavior that actually shipped. Meanwhile, a colleague can keep working on an unrelated sign-in fix.
 
-## Scope and exclusions
-
-- The factory does not host code, models, or credentials or decide whether to relax protected paths on anyone's behalf. It can merge low-risk PRs only when the project explicitly enables this behavior.
-- Do not rebuild the workflow engine or customize stage order for individual tickets. The contract and team template define stages and permissions.
-- Documentation and skills undergo the same independent review and engine checks. See [retrospectives and evolution](../evolution.en.md#productivity-branches-and-document-delivery) for required evidence and working examples.
-- See the [operations guide](../operations.en.md) for installation, upgrades, and recovery, and [architecture](../architecture.en.md) for platform extensions and module structure.
+An operator needs to answer two questions. Why hasn’t work on the guide started? If the fix is blocked, which record explains what to do next?
 
 ## Acceptance boundaries
 
-- For requirements that must block a merge, projects should provide reproducible automated checks or explicitly require human confirmation. A reviewer's defect report cannot change ticket state directly.
-- Limit the product knowledge base to user goals and boundaries. Keep implementation lists, module layouts, and installation steps elsewhere.
+These scenarios assume a single queue with explicit dependencies and delivery through GitHub pull requests.
+
+| Observable situation | Expected outcome |
+|---|---|
+| The fix is in progress and capacity is available | Work on sign-in can start. The guide waits |
+| The fix passed local tests and independent review. The pull request is open | The candidate commit and check results are available. The guide waits |
+| The remote merge has yet to be verified locally | The operator can identify the request awaiting synchronization. The guide waits |
+| The factory verifies the merge on the local base and marks the fix `merged` | The guide becomes eligible and starts when capacity is available |
+| The fix is rejected or the request closes without a merge | Records remain available. The guide waits while the operator revisits the dependency |
+
+## Who can authorize delivery
+
+- The project expresses mandatory conditions as repeatable checks. For example, selecting a single day must return that day’s orders. Require human confirmation wherever judgment is needed.
+- Implementation, repair, and independent review are separate. Reviewers report concerns and the engine enforces checks and merge rules. Operators can inspect the evidence and decide whether to approve, reject, or retry after investigation.
+- The factory does not host code, models, or credentials. Projects must explicitly enable automatic merging of low-risk requests. Tickets cannot reorder stages or relax protected paths.
+
+For documentation and skills, see [acceptance criteria by deliverable](../evolution.en.md#productivity-branches-and-document-delivery). For module responsibilities, see the [architecture guide](../architecture.en.md).

@@ -1,38 +1,48 @@
-# Storage reference
+# Locate, back up, and migrate ticket data
 
 <a href="storage.md">简体中文</a> · <a href="storage.en.md">English</a>
 
-Git tracks project code and reviewed documentation. Tickets, approval receipts, logs and backups may contain sensitive material. Keep them in a private local directory and out of commits.
+If tickets seem to disappear after switching worktrees, run this command at the project’s Git root. It identifies the store in use. Verify the location before considering migration.
+
+```sh
+factory storage status
+```
+
+| Result | Meaning and next step |
+|---|---|
+| `provider` is `sqlite` and both `id` and `dir` are `null` | Unregistered. This is normal before the first write. If you expected history, check whether this is another clone |
+| `dir` has a value | This is the project state directory. Check the ticket count in `tickets` and find run records under `runs/` |
+| `provider` is `files` | The project still reads and writes the legacy `.factory/state` directory until migration |
+| `migrationRequired` is true | Linked worktrees have legacy data. Check each entry in `sources` and follow the [migration procedure](#migration) to back up |
 
 ## State directory and precedence
 
-New installs use Node 22.13+ built-in SQLite. The default database is `~/.factory/projects/<uuid>/state.db`, with `runs/`, `issues/`, and `activity.jsonl` siblings for the project executions. Worktrees sharing the same Git common directory share one UUID; another clone does not reuse an old queue.
+Worktrees sharing a Git common directory share a project ID. A separate clone has its own queue even when it uses the same remote. The first write or migration records the ID and storage root in `factory-storage.json` inside the Git common directory, outside version control.
 
-Location precedence: global `--state-dir <absolute-path>` first, then `FACTORY_HOME`, then `storage.path` in the main worktree `.factory/local.json` (supports `~/`), and finally `~/.factory`. Use `factory storage status` to inspect the current location.
+The shared storage root `home` defaults to `~/.factory`. New projects use SQLite built into Node.js 22.13+, with the database at `~/.factory/projects/<uuid>/state.db` by default. The same directory can hold `runs/`, `issues/`, and `activity.jsonl`. Keep ticket bodies, approval records, logs, and backups in private local storage.
 
-Before registration, the main worktree's local configuration can include the following settings.
+Before registration, precedence is the global `--state-dir <absolute-path>`, then `FACTORY_HOME`, then `storage.path` in the main worktree’s `.factory/local.json`, then the default location. For example, use this local setting.
 
 ~~~json
 {"storage":{"provider":"sqlite","path":"~/factory-data"}}
 ~~~
 
-The first write or migration records the UUID and location in `factory-storage.json` in the common Git directory, outside commits. Subsequent runs remember this location. A conflicting location stops the command to avoid splitting the queue. After deleting a checkout, use `--all` with the original storage root to inspect registered history. Retain the storage root and backups.
+After registration, omitting the path reuses the original location. A conflicting path stops the command to prevent a second queue. Check arguments, environment variables, and local settings. Restore the original path and check status again.
 
-## Commands
+<a id="migration"></a>
 
-| Command | Purpose |
-|---|---|
-| `factory storage status` | Show the current state storage location and project registration |
-| `factory storage migrate` | Explicitly copy and validate old state, then switch while retaining the originals. Never run old and new versions together |
-| `factory storage backup` | Capture a complete snapshot of SQLite and runtime artifacts under the current home `backups/` |
-| `factory storage import-room <directory>` | Import redacted summaries from an old receipt directory |
+## Migrate legacy files to SQLite
 
-`factory web --all` shows all registered projects under the same local storage root. `factory metrics --all --hours 48` and `factory retro --all` aggregate stage metrics and retrospectives across that root. Native Orca group activity is listed separately, never as a complete ticket, with token usage marked unknown.
+**Stop all writers first.** Work from the primary checkout. Migration retains old files. Keep old and new versions from writing concurrently.
 
-`factory metrics --days 30` compares the past 30 days with the preceding 30 days. Only reported counters contribute to totals. Each stage's P95 uses individual samples. A missing timestamp on a historical group receipt falls back to the file modification time. Duration stays unknown.
+1. **Back up the originals.** Run `factory storage backup` and verify the returned paths and ticket counts. Snapshots live under `backups/` in the storage root. Check each backup if there are multiple sources. An uninitialized project has no state to back up.
+2. **Choose one migration.** Run `factory storage migrate` for legacy data in the main checkout alone. If linked worktrees are reported, verify each source, pending ticket, and backup before using `factory storage migrate --include-worktrees`.
+3. **Verify before resuming.** Run `factory storage status` again to verify the provider, project ID, and directory. Compare `factory status` with the original tickets. Back up again. Repeating migration does not replay tickets.
 
-## Compatibility and recovery boundary
+Conflicting ticket or evidence IDs, active locks, links, damaged events, or source changes during migration stop the operation. Retain originals and backups and investigate the source. Storage is local and there is no automatic restore command.
 
-Stop all writers and run `factory storage backup` in the main checkout. Check `factory storage status`, run `factory storage migrate`, then back up again. Legacy state in a linked worktree stops automatic registration. Inspect every source and pending ticket, confirm they are trusted, back up, then run `factory storage migrate --include-worktrees`. Conflicting ticket or evidence IDs across sources stop migration so you can reconcile the originals. Active locks, links, damaged events and source changes abort migration. Repeating migration does not replay tickets. Cross-project reports include registered projects only.
+## Find other projects and historical group activity
 
-The original `.factory/state` remains readable and writable. `factory storage migrate` copies and validates before switching and keeps the original directory for checking. Old and new versions must not run simultaneously. Only local SQLite storage and the commands above are provided. PostgreSQL, cloud storage and automatic recovery are unavailable.
+- Use `factory web --all` to view registered projects under the same storage root. Retaining that store keeps history available even if a checkout is removed. Legacy projects appear in cross-project totals only after migration.
+- Use `factory metrics --all --hours 48` and `factory retro --all` for aggregate metrics and retrospectives. See [interpreting metrics](evolution.en.md#metrics) for comparisons across time windows.
+- `factory storage import-room <directory>` imports redacted summaries of older group receipts. Native Orca activity appears separately from full tickets. Missing dates are estimated from file modification time. Duration and usage remain unknown.

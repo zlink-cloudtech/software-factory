@@ -1,57 +1,68 @@
-# 规格工单操作参考
-
-> 启用 `pipelines` 后，`factory run` 在发布 Issue 后停止。人工就绪、开发与交付请按[三条生产线](pipelines.md)操作。下文的单队列流程适用于未启用此配置的项目。
+# 从需求到可验收的工单
 
 <a href="specification.md">简体中文</a> · <a href="specification.en.md">English</a>
 
-规格流程把需求变成可核对、可接受的工单；运行入口见[运行手册](operations.md#构建与安装)，文档规则见[文档类型、归属与引用](documentation.md)。
+工单写下你要解决的问题。规格把这个问题展开成目标、范围和验收条件，供开发者实现、评审者核对。运行 `factory spec show APP-128` 可以看到这张工单目前的规格、待答问题和已有的 Issue 信息。
 
-## 命令与配置
+## 怎样写出能验证的需求
 
-| 命令或配置 | 用途 |
+以[第一张工单](../README.md#第一张工单)的日期筛选为例。“支持日期筛选”没有说明结束日算不算在内。下面三条验收条件可以分别测试。
+
+| 操作 | 预期结果 |
 |---|---|
-| `factory add ID "Title" "Details" --type feat\|bug\|doc\|refactor [--entry product\|technical]` | 登记工单、需求类型与入口；`--type` 与 `--kind` 独立，软件工单默认 `feat`，`skill`/`mcp`/`readme` 等其他交付默认 `doc` |
-| `factory spec template feat` | 查看 `feat` 规格模板；`bug`、`doc`、`refactor` 各有对应模板 |
-| `maxSpecRepairs` | `.factory/config.json` 中规格修复轮次上限，默认 `2`，允许 `0` 到 `8` |
-| `factory spec show ID` | 查看规格状态、`pending` 首题、`remaining` 其余题目与 `questionId` |
+| 有 1 日、2 日、3 日的订单，选择 1 日至 2 日 | 显示前两天的订单，排除 3 日 |
+| 开始日和结束日都选 2 日 | 只显示 2 日的全部订单 |
+| 清除日期条件 | 恢复筛选前的列表 |
 
-`.factory/config.json` 的 `issues.provider` 默认是 `gh`（只支持 github.com）；`glab` 只支持 gitlab.com；`none` 仅禁用 Issue 同步，仍可本地完成规格与开发。旧本地项目升级后须显式设置 `none` 才能离线运行。
+跨时区订单仍有一个问题需要产品负责人回答。午夜附近的订单按哪一个时区归属日期？把这种会改变验收结果的问题留给澄清环节。
 
-## 规格流程
+## 选择需求类型和交付物
 
-团队在原有六岗基础上增加独立技术岗 `tech`（Tech Planner），产品岗 `spec` 兼容 Planner 原名，形成七岗团队；这些需求岗位都只读。入口由 `--entry product|technical` 选择：`feat`、`doc` 默认 `product`，`bug`、`refactor` 默认 `technical`；`feat` 必须产品优先。产品入口从用户痛点、价值、体验、产品知识库出发；技术债可直接走技术入口。
+`--type` 决定规格需要回答哪些问题。先用 `factory spec template feat` 查看模板，把最后一个参数换成下表中的类型即可查其他模板。
 
-只约束交接结果、权限和门禁，不限定推理方法。`factory run` 等待依赖，在原生工作树执行。入口岗（产品岗 `spec` 或技术岗 `tech`）负责一次起草与持续澄清，起草 **WHAT / WHY** 而非 **HOW**；按类型重点核对：`feat` 覆盖目标用户、动机、场景、优先级、约束、假设、指标、UX 旅程与恢复，以及 `ui.applicable=true` 时的交互、加载、空态、错误、成功和响应式/无障碍状态，无界面必须说明 `ui.reason`；`bug` 描述实际与预期差异；`doc` 说明受众与交付物；`refactor` 给出不变量与回归范围。澄清后独立 `tech` 阶段只返回 tasks 并映射到验收，不改写上游目标和验收。
+| 类型 | 默认入口 | 重点核对 |
+|---|---|---|
+| `feat` | `product` | 谁遇到什么问题，使用场景、优先级、约束、假设、成效指标、操作过程与失败恢复 |
+| `bug` | `technical` | 怎样复现，实际结果与预期差在哪里 |
+| `doc` | `product` | 谁会读，交付哪份文档，读完能做什么 |
+| `refactor` | `technical` | 哪些行为必须保持，回归测试覆盖哪里 |
 
-引擎按字段跟踪明确标出的未决问题。操作员答复后，相应字段必须更新，修复岗不能覆盖该字段。机器只能核对字段是否变化，答复含义是否准确仍需结合 `factory spec show ID` 中的问答和规格判断。
+功能涉及界面时，`ui.applicable=true`，要说明交互、加载、空态、错误、成功、窄屏和无障碍表现。纯后端功能用 `ui.reason` 解释为何没有界面。
 
-### 执行步骤
+`--entry` 决定谁先起草。`product` 由产品岗负责，`technical` 由技术岗负责。`feat` 必须从产品入口开始。`--kind` 则决定要检查的[交付文件](evolution.md#生产力分支与文档交付)。省略类型时，软件工单默认 `feat`，其他交付物默认 `doc`。
 
-1. 入口岗的 `spec` 阶段只起草一次规格，输出 **WHAT / WHY**（非 **HOW**）。
-2. 入口岗的 `clarify` 阶段每轮一次提出至多 5 题，无需凑满；需要回答时状态为 `needs-clarification` 并释放工位。操作员执行 `factory spec show ID` 查看 `pending` 首题与 `remaining` 其余题目，再用 `factory spec answer ID <questionId> "Answer"` 顺序答复；全部答完后自动重新入队并再次扫描，直到无新问题，不设总题数和轮数上限。已存草案与问答保留，不自动猜测；`--watch` 会续跑。
-3. 澄清后独立 `tech` 阶段只返回 tasks 与验收的映射，不改写上游目标与验收。
-4. 结构不符合时，由独立 Fixer 岗位 `spec-fix` 修正规格并触发重检；每次尝试最多修复 `maxSpecRepairs` 轮（默认 2，允许 0 到 8）。
-5. 结构合规后，Inspector 岗位 `spec-check` 逐条 AC 提供可核对的原文摘录与发现；证据不合规转 `held`，由操作员执行 `factory retry ID` 重新收集证据。修复岗不能替审查岗补证。主观建议只记录，不驱动流转。
-6. 最后机器闸门 `spec-gate` 验证结构、覆盖、证据和问题记录，通过后才创建 Issue 并进入 build。模型判词不授权，各需求岗位与闸门均不登录外部 Issue 跟踪器、不代答、不引入额外人工门禁；项目知识沉淀与验证成果仍归入项目文档，任何岗位都禁止自动改写自身规则。
-7. 原有门禁检查与建单流程保持不变；任何规格失败或证据不合规都不进入开发。
+<a id="clarify"></a>
 
-规格检查通过后，引擎在首次 build 前自动为每条工单创建一个 Issue。发布前由引擎核对 `origin` 与本机工具授权；发往目标仓库的规格内容限于 `goal`、`scope`、`nonGoals`、`tasks`、`acceptance` 五个字段，请在起草前脱敏，引擎会拒绝疑似凭证和私人路径。`gh` 只支持 github.com，`glab` 只支持 gitlab.com，`none` 只禁用 Issue 同步；Issue 发布失败不进入开发，保留证据后用 `factory retry ID` 重试。
+## 工单正在等我回答什么
 
-### 交付与重试
+当 `state` 为 `needs-clarification` 时，工单已释放执行名额。命令行创建的工单按以下顺序答复。群内提交的需求见 [Orca 群答复](operations.md#在群里提需求和查进度)。
 
-用 `"issues":{"provider":"none"}` 关闭建单，或用 `"issues":{"provider":"glab"}` 选择 GitLab。核对 `.factory/config.json` 和 `.factory/local.json`，本地设置会覆盖项目设置。引擎还会发送工单标识、类型和摘要，不发送原始对话与审查记录。
-
-重试沿用原工单标识。通过本地回执与远端标记防止常规重复创建。创建超时时先查目标仓库再重试。仍查不到匹配项时，须由操作员确认远端确实未创建，才可移走 `.factory/state/issues/<ID>.json` 中的待确认回执。规格改变时另建工单。独立克隆之间没有共享锁。
-
-## 示例与只读检查
-
-电商“批量修改购物车数量并即时估算运费”的 `feat` 场景：用户想一次调整多个 SKU 并看到实时运费；AC 包含弱网加载、网络失败可重试、空购物车提示、提交成功、窄屏可用；失败时旧数量保留并出现错误提示。
-
-以下只读命令核对当前规格与配置，不改工单：
+1. 运行 `factory spec show APP-128`。先读 `pending`，它是当前要回答的一题。`remaining` 是同一轮的后续问题。
+2. 如果问的是订单时区，把下例的 `QUESTION_ID` 替换为 `pending.questionId`，并按项目实际约定答复。提示问题已变更时，重新查看当前题目。
 
 ```sh
-factory spec show T-1
-node -e "const fs=require('fs');const p='.factory/config.json';const local='.factory/local.json';const cfg=fs.existsSync(local)?{...JSON.parse(fs.readFileSync(p,'utf8')),...JSON.parse(fs.readFileSync(local,'utf8'))}:JSON.parse(fs.readFileSync(p,'utf8'));console.log(cfg.issues)"
+factory spec answer APP-128 QUESTION_ID "Use the store time zone for both dates."
+factory spec show APP-128
 ```
 
-反例：把实现方案（HOW）写进规格、未核对发布内容就联网建 issue、或为 `ui.applicable=false` 的纯后端需求不写 `ui.reason`。
+3. 还有问题时逐题重复。每轮最多 5 题，答完后工单回到 `queued`。常驻进程会继续扫描，单次运行则需再执行 `factory run`。可有多轮，直到没有新问题。
+
+对照已存问答和最新规格，确认答案落到了对应字段。机器能检查字段是否更新，仍需人判断“按店铺时区”是否被误写成“按买家时区”。
+
+## 为什么还没有创建 Issue
+
+1. 起草和澄清结束后，`tech` 把任务逐一对应到验收条件。目标和验收条件保持不变。
+2. 结构有误时，`spec-fix` 修正规格并复检，不能覆盖已答字段。每次尝试的 `maxSpecRepairs` 默认 2 轮，可设为 0 至 8。
+3. `spec-check` 由独立评审者为每条验收条件提供原文证据。证据不合规时进入 `held`，修复岗不能代为补证。`spec-gate` 核对结构、覆盖、证据和问答记录。规格岗位全程只读。
+
+### 发布前检查
+
+通过检查后，引擎会在首次开发前按 `issues.provider` 创建 Issue。省略配置也会使用 `gh`（github.com）。`glab` 对应 gitlab.com。单队列项目可设 `{"issues":{"provider":"none"}}` 关闭建单。启用生产线时，两个提供商设置必须一致且不能关闭建单。
+
+提前核对 `origin`、本机工具的登录权限和材料的公开范围。发布内容包括工单标识、类型、摘要，以及 `goal`、`scope`、`nonGoals`、`tasks`、`acceptance` 中的内容。工厂会拦截疑似凭证和私人路径，不发送原始对话或评审记录。请在起草前脱敏。
+
+### 发布超时或失败
+
+超时后先在目标仓库查找匹配的 Issue。工厂用本地回执和远端标记防止重复创建，独立克隆之间没有共享锁。只有操作员确认远端确实没有创建，才可移走[状态目录](storage.md)下 `issues/<ID>.json` 中的待确认回执。
+
+排障后对被拦截的原工单使用 `factory retry APP-128`。规格已改变则另建工单。发布成功后，单队列继续开发，启用生产线的项目则停在 [`planned`](pipelines.md)。
