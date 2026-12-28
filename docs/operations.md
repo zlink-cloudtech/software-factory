@@ -37,11 +37,17 @@ factory storage status
 | `rejected` | 已终止。若仍需交付，用新编号建单，检查依赖旧编号的任务 |
 | `merged` | 已完成，依赖它的工单可以继续 |
 
+### 首次启动单队列前
+
+1. **确认发布目标。** 规格通过后，工厂默认用 `gh` 向 `origin` 创建 GitHub Issue。核对仓库和登录账号。如果不想发布，在 `.factory/config.json` 中将 `issues` 设为 `{"provider":"none"}`。运行器仍可能访问网络。
+2. **跑通项目测试。** 核对 `baseBranch`，在本机运行项目测试。`check` 默认执行 `npm test`。其他命令按参数拆成数组，例如 `["go","test","./..."]`。候选代码可能在批准前执行，请先核对[检查权限和保护路径](#配置与权限)。
+3. **检查初始状态。** 审阅安装产生的文件，按项目约定提交共享文件、配置和 `.gitignore`。此时 `git status --short` 应没有输出，新项目的 `factory status` 应返回空队列 `[]`。
+
 <a id="single-queue"></a>
 
 ### 操作员登记单队列工单
 
-收到 Codex 或 DSH 会话整理的草案后，先核对是否已有同一需求。由操作员选用未占用的编号，把示例替换为确认过的内容。已从 Issue 调度开发的项目请走 [Issue 入口](pipelines.md#ready)，避免重复登记。
+新项目先[核对单队列设置](#首次启动单队列前)。收到 Codex 或 DSH 会话整理的草案后，先核对是否已有同一需求。由操作员选用未占用的编号，把示例替换为确认过的内容。已从 Issue 调度开发的项目请走 [Issue 入口](pipelines.md#ready)，避免重复登记。
 
 ```sh
 factory add APP-128 "Filter orders by date" \

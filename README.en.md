@@ -24,25 +24,17 @@ factory install codex --dry-run
 
 Look for `dryRun` set to `true` and a list of proposed files under `changed`. The project files are still untouched. You can stop here to explore the installation plan.
 
-### 2. Choose one platform
+### 2. Install and initialize your platform
 
-Choose a platform and run both commands in its row, from left to right. Installation writes role files. Initialization records the current branch and runner in `.factory/config.json` and preserves any existing configuration.
+Run both commands in the row for your platform, from left to right. Initialization records the current branch and runner in `.factory/config.json` and preserves existing settings.
+
+Orca asks the owner to confirm seven bots and sync the group. DSH uses the `web` profile by default and may restart it. For an existing team or a different DSH profile, see [platform installation](docs/operations.en.md#build-and-install).
 
 | Platform | Install roles | Initialize |
 |---|---|---|
 | Codex | `factory install codex` | `factory init --runner codex` |
-| DSH | `factory install dsh` | `factory init --runner dsh` |
 | Orca | `factory install orca --team-name MyName --setup` | `factory init --runner orca` |
-
-DSH registers with the `web` profile and may restart it. Orca asks the owner to confirm seven bots and sync the group. If you already have a team or need another DSH profile, see [platform installation](docs/operations.en.md#build-and-install).
-
-### 3. Check what will run and what will be published
-
-> **The project queue creates a GitHub Issue by default.** After checking the specification, it uses `gh` to publish to `origin`. Verify the repository and signed-in account first. To try a local queue first, set `issues` to `{"provider":"none"}` in the new project configuration. This disables Issue sync only. The runner may still use the network.
-
-Verify `baseBranch` and `check`. The latter defaults to `npm test`. Run the project tests locally first, then supply the command and arguments as an array such as `["go","test","./..."]`. Candidate code can run before approval. Git worktrees isolate files only. Review [check permissions and protected paths](docs/operations.en.md#configuration-and-permissions) first.
-
-Review generated files and commit the shared files, configuration, and `.gitignore` according to project conventions. Check that `git status --short` prints nothing. In a fresh project, `factory status` should return an empty queue `[]`.
+| DSH | `factory install dsh` | `factory init --runner dsh` |
 
 ## Your first ticket
 

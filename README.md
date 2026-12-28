@@ -24,25 +24,17 @@ factory install codex --dry-run
 
 预览结果中，`dryRun` 应为 `true`，`changed` 列出计划写入的文件。此时项目文件还没改变。如果只想先看看工厂会安装什么，可以到这里停下。
 
-### 2. 选择一个平台
+### 2. 安装并初始化所选平台
 
-选定平台后，从左到右执行对应行的两条命令。安装写入岗位文件，初始化把当前分支和运行器记入 `.factory/config.json`。已有配置会保留。
+选择你使用的平台，从左到右执行对应行的两条命令。初始化会把当前分支和运行器记入 `.factory/config.json`，保留已有配置。
+
+Orca 需要机主确认七个机器人并同步群。DSH 默认注册到 `web`，可能重启该配置。已有团队或需要指定 DSH 配置时，先查[平台安装说明](docs/operations.md#构建与安装)。
 
 | 平台 | 安装岗位 | 初始化 |
 |---|---|---|
 | Codex | `factory install codex` | `factory init --runner codex` |
-| DSH | `factory install dsh` | `factory init --runner dsh` |
 | Orca | `factory install orca --team-name MyName --setup` | `factory init --runner orca` |
-
-DSH 默认注册到 `web`，可能重启该配置。Orca 需要机主确认七个机器人并同步群。已有团队或需要指定 DSH 配置时，先查[平台安装说明](docs/operations.md#构建与安装)。
-
-### 3. 确认会执行和发布什么
-
-> **项目队列默认会创建 GitHub Issue。** 规格通过后，工厂会用 `gh` 向 `origin` 发布需求。请先核对目标仓库和登录账号。首次试用如果只想在本地处理工单，在新项目配置里把 `issues` 改为 `{"provider":"none"}`。这只关闭 Issue 同步，运行器仍可能使用网络。
-
-核对 `baseBranch` 和 `check`。后者默认执行 `npm test`，请先在本机跑通项目测试，再把命令和参数写成数组，例如 `["go","test","./..."]`。候选代码在人工批准前就可能执行，Git 工作树只隔离文件。先阅读[检查环境和保护路径](docs/operations.md#配置与权限)。
-
-审阅安装产生的文件，按项目约定提交共享文件、配置和 `.gitignore`。再次运行 `git status --short` 应没有输出。新项目的 `factory status` 应返回空队列 `[]`。
+| DSH | `factory install dsh` | `factory init --runner dsh` |
 
 ## 第一张工单
 

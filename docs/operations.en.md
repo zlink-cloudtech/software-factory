@@ -37,11 +37,17 @@ Find the ticket’s `id`, `state`, and `attempt` in the first result. The second
 | `rejected` | The ticket is final. If work is still needed, use a new ID and inspect dependencies on the old ID |
 | `merged` | Complete. Dependent tickets can proceed |
 
+### Before starting a new single queue
+
+1. **Check the publication target.** Once the specification passes, `gh` publishes a GitHub Issue to `origin` by default. Verify the repository and signed-in account. To skip publication, set `issues` to `{"provider":"none"}` in `.factory/config.json`. The runner may still use the network.
+2. **Test the project.** Verify `baseBranch` and run the project tests locally. The default `check` runs `npm test`. Supply other commands as arrays, for example `["go","test","./..."]`. Candidate code can run before approval. Review [permissions and protected paths](#configuration-and-permissions).
+3. **Check the starting state.** Review the installation changes and commit shared files, configuration and `.gitignore` according to project conventions. Expect no output from `git status --short` and an empty queue `[]` from `factory status` in a new project.
+
 <a id="single-queue"></a>
 
 ### Register a ticket in a single queue
 
-If a coordinator in Codex or DSH hands you a draft, check for an existing ticket before adding it. As the operator, choose an unused ID and replace the sample text with the agreed details. For projects that schedule work from Issues, use [Issue intake](pipelines.en.md#ready) instead.
+For a new project, [check the single queue settings](#before-starting-a-new-single-queue) first. If a coordinator in Codex or DSH hands you a draft, check for an existing ticket before adding it. As the operator, choose an unused ID and replace the sample text with the agreed details. For projects that schedule work from Issues, use [Issue intake](pipelines.en.md#ready) instead.
 
 ```sh
 factory add APP-128 "Filter orders by date" \
