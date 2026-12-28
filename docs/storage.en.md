@@ -41,8 +41,11 @@ After registration, omitting the path reuses the original location. A conflictin
 
 Conflicting ticket or evidence IDs, active locks, links, damaged events, or source changes during migration stop the operation. Retain originals and backups and investigate the source. Storage is local and there is no automatic restore command.
 
+<a id="board"></a>
+
 ## Find other projects and historical group activity
 
-- Use `factory web --all` to view registered projects under the same storage root. Retaining that store keeps history available even if a checkout is removed. Legacy projects appear in cross-project totals only after migration.
+- Run `factory web` or `factory web --all` from any directory to view all registered projects. The board uses `--state-dir`, then `FACTORY_HOME`, then `~/.factory`. It ignores project configuration and Git pointers in the launch directory. For a custom `storage.path`, run `factory --state-dir /absolute/path web` to see projects registered there.
+- Retaining the store keeps history available even if a checkout is removed. Legacy projects appear in cross-project totals only after migration. Run `factory web --current` at the project root to view a legacy queue.
 - Use `factory metrics --all --hours 48` and `factory retro --all` for aggregate metrics and retrospectives. See [interpreting metrics](evolution.en.md#metrics) for comparisons across time windows.
 - `factory storage import-room <directory>` imports redacted summaries of older group receipts. Native Orca activity appears separately from full tickets. Missing dates are estimated from file modification time. Duration and usage remain unknown.
