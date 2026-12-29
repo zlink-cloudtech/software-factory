@@ -45,7 +45,7 @@ factory storage status
 
 ## 查找其他项目和历史群记录
 
-- `factory web` 和 `factory web --all` 从任意目录汇总已登记项目。依次使用 `--state-dir`、`FACTORY_HOME`、`~/.factory`，忽略启动目录的项目配置和 Git 指针。若项目单独设置了 `storage.path`，请用 `factory --state-dir /absolute/path web` 查看那里的项目。
+- `factory web` 和 `factory web --all` 从任意目录在[控制台和监控看板](operations.md#web)中汇总已登记项目。依次使用 `--state-dir`、`FACTORY_HOME`、`~/.factory`，忽略启动目录的项目配置和 Git 指针。若项目单独设置了 `storage.path`，请用 `factory --state-dir /absolute/path web` 查看那里的项目。
 - 当前工单按项目、平台、仓库和 Issue 编号归并，优先展示调度器关联的候选。已有后续执行的规划、旧拦截、失败和已交付记录归入历史。尚未发布的本地需求单列。切换到历史可查看原记录，队列、原始事件和复盘统计不变。
 - 保留原存储即可在删除检出目录后查看历史。旧项目迁移前不会出现在跨项目统计中，可在项目根目录运行 `factory web --current` 查看旧队列。
 - `factory metrics --all --hours 48` 和 `factory retro --all` 分别汇总阶段指标和复盘。如何比较相邻时间段见[指标解读](evolution.md#metrics)。

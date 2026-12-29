@@ -10,6 +10,7 @@
 | 决定是否合并 | [人工确认](#合并门禁与人工批准) · [审批建议](#审批建议) · [单队列 PR](#交付方式) · [生产线交付](pipelines.md#deliver) |
 | 安装或升级岗位 | [平台安装](#构建与安装) · [更新已有安装](#更新本项目) · [Orca 群](#orca-run) |
 | 调整项目设置 | [检查与权限](#配置与权限) · [运行器](#运行器选择) · [知识库](#产品与架构知识库示例) · [文档语言](#文档语言) |
+| 监控工厂和工单 | [控制台、监控看板与只读接口](#web) |
 | 查历史记录 | [存储位置与备份](storage.md) · [复盘与交付物验收](evolution.md) |
 
 ## 持续运行与恢复
@@ -64,7 +65,32 @@ factory status
 
 - **处理一批**。`factory run` 处理当前可执行工单后退出。如果存在 `held`、`failed`、`needs-human` 或 `needs-clarification`，退出码为 1。仅有 `rejected`、`pr-ready` 或 `pr-open` 不会导致非零退出。
 - **持续接单**。`factory run --watch` 持续轮询。用 Ctrl+C 停止。收到 `SIGINT` 或 `SIGTERM` 时退出码分别为 130 和 143。
-- **只看进度**。在任意目录运行 `factory web`，打开打印出的本机地址。默认汇总[同一存储根下的已登记项目](storage.md#board)。只看当前项目及其配置时，在项目根目录运行 `factory web --current`。默认端口 4317，指定 `--port 0` 自动选端口。仅监听 `127.0.0.1`，`/` 是看板，`/api/board` 提供只读 JSON。标题可见，正文和原始日志隐藏。
+- **只看进度**。运行 `factory web`，打开[只读控制台](#web)。查看工单不会启动队列。
+
+<a id="web"></a>
+
+### 使用控制台和监控看板
+
+在任意目录运行 `factory web`，默认汇总[同一存储根下的已登记项目](storage.md#board)。在项目根目录运行 `factory web --current`，可单独查看此项目、执行配置和知识库入口。服务只监听 `127.0.0.1`，默认端口 4317，`--port 0` 自动选端口。按 Ctrl+C 关闭。
+
+- **总览**（`/`）。动图根据当前工单切换状态，执行中才传送包裹。暂停动图只影响本页。本机已连接表示能读到数据，不能据此判断调度进程是否存活。
+- **工单管理**（`/tickets`）。按状态、类型或编号筛选，点工单查看前置依赖和本次执行记录。“待处理”包含待人工确认、待澄清、已拦截、执行失败、待创建 PR、自动合并受阻或结果未知的 PR，以及远端已合并、待本地同步的工单。人工确认仍由操作员在终端完成。
+- **工厂监控**（`/monitor`）。在新标签页打开独立看板。选择阶段查看累计耗时、P95、失败和用量。阶段和群派单指标对比相邻两个时段，包含所有执行尝试，缺失用量显示为横线。工单状态按每张工单当前尝试统计，派单明细可翻阅全部时间的记录。运行洞察（`/insights`）仅显示“敬请期待”。
+
+控制台默认每 5 秒更新，监控看板默认每 15 秒更新。可在右上角调整间隔或选“手动”。连接中断时保留上次成功读取的列表，检查本机服务后点“重试”。
+
+**接入已有看板。** 启动前可设置 `FACTORY_DASHBOARD_URL`，例如 `FACTORY_DASHBOARD_URL=https://grafana.example.org/d/factory factory web`。此时 `/monitor` 跳转到指定地址，本地接口仍可使用。使用 HTTPS，回环地址也可用 HTTP。含登录信息、查询参数或片段的地址无效，仍使用内置看板。跳转不会转发本机项目标识，也不会为外部看板配置数据源。指标采集见[生产线手册](pipelines.md#workers)。
+
+**本机只读接口。** 只接受 GET。汇总模式可用 `project` 传入当前 `projects` 列表中的短 ID，同名项目按 ID 区分。`--current` 模式省略此参数。标题可见，工单正文、路径和原始日志隐藏。
+
+| 路径 | 返回内容 |
+|---|---|
+| `/api/console` | 当前与历史工单摘要、状态计数。单项目模式还含配置摘要 |
+| `/api/ticket?id=APP-128` | 一张工单的脱敏详情、阻断原因和执行时间线。汇总模式必须同时提供 `project` |
+| `/api/monitor?hours=48` | 工单状态、阶段和群派单统计。可选 24、48、168、720 小时，默认 48 |
+| `/api/dispatches?page=1` | 群派单明细，时间倒序，每页 20 条，页码从 1 开始 |
+| `/api/telemetry` | 可选 Prometheus 后端全部项目近 48 小时的阶段样本数，不接受参数 |
+| `/api/board` | 兼容旧版的完整工单、统计和派单快照 |
 
 ### 将已核对的工单移到看板历史记录
 
@@ -79,7 +105,7 @@ factory status
 
 - `superseded` 的 `by` 指向同一项目的另一张工单。`delivered` 表示已通过其他 PR 交付，`verify` 表示仍需补验收，两者都填写正整数 `pr`。看板不联网核验。仅 `merged` 和 `rejected` 可直接用 `closed`。
 - 只接受 `held`、`failed`、`planned`、`candidate`、`merged` 和 `rejected`。编号、状态、尝试次数与更新时间须匹配。移除标注、工单更新或文件无法解析时，受影响的工单回到当前列表。
-- 有匹配项时，概览默认显示当前工单，切换到历史记录可按原状态筛选。搜索框支持 Issue 编号，例如 `#42`。`/api/board` 保留全部工单与总计，另列 `currentStats` 和 `historyStats`。标注不改变工单、依赖、审批、复盘或 `factory run` 退出码。
+- 有匹配项时，工单管理默认显示当前工单，切换到历史记录可按原状态筛选。搜索框支持 Issue 编号，例如 `#42`。`/api/board` 保留全部工单与总计，另列 `currentStats` 和 `historyStats`。标注不改变工单、依赖、审批、复盘或 `factory run` 退出码。
 
 ### 重启与重试
 
@@ -187,7 +213,7 @@ PR 头与合并结果的 SHA 可以不同。若开 PR 后必须重新集成且�
 - [Decisions API](https://decisions-api.dev/docs) 要求 `code` 为数值 `0`。工厂从 `data.result.model` 读取模型名，从 `data.result.answers.escalate.noul` 读取概率，详见[快速入门](https://decisions-api.dev/docs/quickstart?model=typesafe%2Fjev-1.13)。
 - [System One](https://docs.system-one.dev/en/docs/api) 直接在根对象返回 `model` 和 `answers.escalate.noul`。
 
-只读看板显示建议。每次尝试的回执写入 `<state>/runs/<id>/<attempt>/approval-advice.json`，仍可读取旧的 `system-one.json`。候选、策略摘要、提供商和请求模型均相同时，工厂复用成功回执。
+控制台的工单详情显示建议。每次尝试的回执写入 `<state>/runs/<id>/<attempt>/approval-advice.json`，仍可读取旧的 `system-one.json`。候选、策略摘要、提供商和请求模型均相同时，工厂复用成功回执。
 
 - **成功** — 回执分别显示请求模型（`requestedModel`）和服务实际返回的模型名（`model`）。两者不同时，`status` 仍为 `ok`，但不能据此确认服务使用了请求的版本。
 - **失败** — 缺少密钥、超时、服务报错或响应无效时，`status` 为 `unavailable`。工单仍待人工确认，可手动重试。
@@ -228,7 +254,7 @@ Codex 和 Orca 默认写入项目文件。如需同时调用本机的插件管�
 
 `factory install codex` 生成的 `.factory/tools/codex` 是 Codex 原生插件目录，用户在 Codex 原生插件市场中选择启用。
 
-`factory install orca` 生成原生侧栏 `orca-plugin.json` 与 `panel/index.html`。安装后在项目运行 `orca plugin install ./.factory/tools/orca`，批准指纹后启用静态岗位与流程侧栏。侧栏只展示岗位与流程参考，实时看板使用 `factory web`。
+`factory install orca` 生成原生侧栏 `orca-plugin.json` 与 `panel/index.html`。安装后在项目运行 `orca plugin install ./.factory/tools/orca`，批准指纹后启用静态岗位与流程侧栏。侧栏只展示岗位与流程参考，实时进度使用 `factory web`。
 
 #### DSH 预设和技能
 

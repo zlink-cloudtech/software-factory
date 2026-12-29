@@ -32,4 +32,4 @@
 
 **项目已从 Issue 调度开发**。在目标 GitHub 或 GitLab 仓库搜索同名 Issue。如果没找到，就新建一张，分别填入标题和正文。保存编号，请授权人在定稿后添加 `factory:ready`。开发调度器领取后，查看 Issue 的 `factory:in-progress` 标签和后续关联的 PR 或 MR。迟迟没有变化时，把编号交给维护者[核对授权和调度](pipelines.md#ready)。
 
-**项目使用默认的单队列**。把确认过的草案交给操作员[登记到项目队列](operations.md#single-queue)。拿到工单号后，在[看板](../README.md#看板)按编号跟进。工厂可能会自动发布 Issue，避免另建一份。
+**项目使用默认的单队列**。把确认过的草案交给操作员[登记到项目队列](operations.md#single-queue)。拿到工单号后，在[工单管理](../README.md#看板)按编号跟进。工厂可能会自动发布 Issue，避免另建一份。

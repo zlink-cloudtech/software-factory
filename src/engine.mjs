@@ -1,5 +1,6 @@
 import {reviewProblems,reviewRequired} from './review-gate.mjs'
-import {storage,withWriter,readTickets,saveTicket,getTicket,validId} from './storage.mjs'
+import {storage,withWriter,saveTicket,getTicket,validId} from './storage.mjs'
+import {ticketRecords} from './ticket-records.mjs'
 // Local, one coordinator per repository. Producers may enqueue during a run.
 import { spawn, execFileSync } from 'node:child_process'
 import {userInfo} from 'node:os'
@@ -57,12 +58,7 @@ export function enqueue(root, {id, title, body = '', dependsOn = [], kind, type,
     ...(origin && {origin}),dependsOn:[...new Set(dependsOn)],createdAt:now(),state:'queued',attempt:0}, true)
 }
 export function status(root) {
-  return readTickets(storage(root)).map(item => {
-    item.kind = ticketKind(item.kind)
-    item.type = requirementType(item.type,item.kind)
-    item.entry = planningEntry(item.type,item.entry)
-    return item
-  }).sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+  return ticketRecords(storage(root))
 }
 
 // Publish PID and nonce in one syscall. Only reclaim a dead coordinator.

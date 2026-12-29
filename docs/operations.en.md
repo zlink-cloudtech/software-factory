@@ -10,6 +10,7 @@ For a first installation, start with the [README](../README.en.md#getting-starte
 | Decide whether to merge | [Human approval](#merge-gate-and-human-approval) · [Advice](#approval-advice) · [Single-queue PRs](#delivery-methods) · [Pipeline delivery](pipelines.en.md#deliver) |
 | Install or upgrade roles | [Installation](#build-and-install) · [Updates](#updating-the-project) · [Orca groups](#orca-run) |
 | Configure a project | [Permissions](#configuration-and-permissions) · [Runners](#runner-selection) · [Knowledge sources](#product-and-architecture-knowledge-base-example) · [Languages](#documentation-language) |
+| Monitor work | [Console, dashboard, and read-only APIs](#web) |
 | Inspect history | [Storage and backups](storage.en.md) · [Retrospectives and acceptance](evolution.en.md) |
 
 ## Continuous operation and recovery
@@ -64,7 +65,32 @@ Before starting, check that the branch matches `baseBranch`, the worktree is cle
 
 - **One batch.** `factory run` exits after processing available tickets. Exit code 1 indicates that at least one ticket is `held`, `failed`, `needs-human`, or `needs-clarification`. Tickets in `rejected`, `pr-ready`, or `pr-open` alone do not cause a nonzero exit.
 - **Continuous intake.** `factory run --watch` keeps polling. Press Ctrl+C to stop. Exit codes for `SIGINT` and `SIGTERM` are 130 and 143 respectively.
-- **Monitor progress.** Run `factory web` from any directory and open the printed local address. The default view includes [all projects registered under one storage root](storage.en.md#board). For a single project and its configuration, run `factory web --current` at the project root. The default port is 4317. Use `--port 0` for automatic selection. The server listens on `127.0.0.1` only, with the board at `/` and read-only JSON at `/api/board`. Titles are visible. Bodies and raw logs are hidden.
+- **Monitor progress.** Run `factory web` and open the [read-only console](#web). Viewing tickets does not start a runner.
+
+<a id="web"></a>
+
+### Use the console and monitoring dashboard
+
+Run `factory web` from any directory to see [all registered projects under one storage root](storage.en.md#board). Run `factory web --current` at a project root for that project alone, including execution settings and knowledge sources. The service listens only on `127.0.0.1`. The default port is 4317. Use `--port 0` for automatic selection. Press Ctrl+C to stop.
+
+- **Overview** (`/`). Current tickets drive the animation. Packages move while work is running. Pausing the animation only affects this page. The connection indicator confirms access to data. It cannot establish scheduler health.
+- **Ticket management** (`/tickets`). Filter by state, type, or ID. Open a ticket to inspect dependencies and the current attempt. Pending actions include human decisions, clarification, holds, failures, PRs ready to open, blocked or unverified automatic merges, and known remote merges awaiting local synchronization. Only an operator can confirm a decision in the terminal.
+- **Monitoring** (`/monitor`). A separate dashboard opens in a new tab. Select a stage to see cumulative duration, P95, failures, and usage. Stage and group dispatch metrics compare adjacent windows across all attempts. A dash indicates missing usage. Ticket states reflect each ticket's current attempt. The paginated dispatch log covers all time. Insights (`/insights`) only displays a coming-soon message.
+
+The console refreshes every 5 seconds and the dashboard every 15 seconds by default. Change the interval or select manual refresh in the upper right. On disconnection, the last successful list stays visible. Check the local service and select Retry.
+
+**Link an existing dashboard.** Set `FACTORY_DASHBOARD_URL` before startup, for example `FACTORY_DASHBOARD_URL=https://grafana.example.org/d/factory factory web`. The service redirects `/monitor` to that address and keeps the local APIs available. Use HTTPS. Loopback also accepts HTTP. Addresses containing credentials, a query, or a fragment fall back to the built-in dashboard. The redirect omits local project identifiers. Configure the external data source separately. See the [pipeline guide](pipelines.en.md#workers) for metrics collection.
+
+**Local read-only APIs.** Only GET is accepted. In aggregate mode, pass a short ID from the current `projects` catalog as `project` to distinguish projects with identical names. Omit it in `--current` mode. Titles are visible. Ticket bodies, paths, and raw logs stay private.
+
+| Path | Response |
+|---|---|
+| `/api/console` | Current and historical ticket summaries and state counts. Single-project mode includes a configuration summary |
+| `/api/ticket?id=APP-128` | Redacted details, blocker category, and timeline for one ticket. Aggregate mode also requires `project` |
+| `/api/monitor?hours=48` | Ticket state, stage, and group dispatch aggregates. Choose 24, 48, 168, or 720 hours. The default is 48 |
+| `/api/dispatches?page=1` | Group dispatch records, newest first, 20 per page starting at page 1 |
+| `/api/telemetry` | Optional Prometheus count of stage samples across all backend projects over 48 hours. No parameters accepted |
+| `/api/board` | Backward-compatible snapshot of all tickets, statistics, and dispatch records |
 
 ### Move checked tickets to board history
 
@@ -79,7 +105,7 @@ Operators can annotate older tickets that have a replacement or a separate deliv
 
 - For `superseded`, set `by` to another ticket in the same project. Use `delivered` for delivery through another PR or `verify` for outstanding acceptance checks. Both require a positive integer `pr`. The board does no remote verification. Only `merged` and `rejected` accept `closed` directly.
 - Eligible states are `held`, `failed`, `planned`, `candidate`, `merged` and `rejected`. The ID, state, attempt and update time must match. Removing an annotation, updating the ticket or providing an unreadable file returns affected tickets to the current list.
-- When annotations match, the overview defaults to current tickets. Switch to history to filter by original state. Search accepts Issue numbers such as `#42`. The `/api/board` response retains all tickets and totals and adds `currentStats` and `historyStats`. Annotations leave tickets, dependencies, approvals, retrospectives and the `factory run` exit code unchanged.
+- When annotations match, ticket management defaults to current tickets. Switch to history to filter by original state. Search accepts Issue numbers such as `#42`. The `/api/board` response retains all tickets and totals and adds `currentStats` and `historyStats`. Annotations leave tickets, dependencies, approvals, retrospectives and the `factory run` exit code unchanged.
 
 ### Restart or retry
 
@@ -187,7 +213,7 @@ Choose a model that supports `noul`. Each provider has its own response format.
 - [Decisions API](https://decisions-api.dev/docs) requires a numeric `code` of `0`. The factory reads the model from `data.result.model` and the probability from `data.result.answers.escalate.noul`. See the [quickstart](https://decisions-api.dev/docs/quickstart?model=typesafe%2Fjev-1.13).
 - [System One](https://docs.system-one.dev/en/docs/api) returns `model` and `answers.escalate.noul` directly at the root.
 
-The read-only dashboard shows the advice. Each attempt stores a receipt in `<state>/runs/<id>/<attempt>/approval-advice.json`. The factory also reads legacy `system-one.json` receipts. It reuses a successful receipt when the candidate, policy digest, provider, and requested model match.
+The console shows this advice in ticket details. Each attempt stores a receipt in `<state>/runs/<id>/<attempt>/approval-advice.json`. The factory also reads legacy `system-one.json` receipts. It reuses a successful receipt when the candidate, policy digest, provider, and requested model match.
 
 - **Success** — The receipt shows the requested model (`requestedModel`) and the model name returned by the service (`model`). If the names differ, `status` remains `ok`. The response does not confirm the requested version.
 - **Failure** — A missing key, timeout, service error, or invalid response sets `status` to `unavailable`. Human confirmation stays pending. You can retry manually.
@@ -228,7 +254,7 @@ Codex and Orca write project files by default. To also call the local plugin man
 
 The `.factory/tools/codex` directory generated by `factory install codex` is a native Codex plugin directory. Users enable it from the Codex native plugin marketplace.
 
-`factory install orca` generates the native sidebar `orca-plugin.json` and `panel/index.html`. After installation, run `orca plugin install ./.factory/tools/orca` in the project and approve the fingerprint to enable the static roles and workflow sidebar. The sidebar only shows role and workflow references. Use `factory web` for the live board.
+`factory install orca` generates the native sidebar `orca-plugin.json` and `panel/index.html`. After installation, run `orca plugin install ./.factory/tools/orca` in the project and approve the fingerprint to enable the static roles and workflow sidebar. The sidebar only shows role and workflow references. Use `factory web` for live progress.
 
 #### DSH presets and skills
 

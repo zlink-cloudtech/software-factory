@@ -6,7 +6,7 @@ Software Factory turns requests into reviewable changes in Git projects. Describ
 
 Suppose an order filter drops the last day of a date range. You can ask for a test that selects one day and returns that day’s orders, then have the factory pause before merging. You can inspect the candidate commit, test results, and review together before deciding whether to accept the change.
 
-[Get started](#getting-started) · [Your first ticket](#your-first-ticket) · [Board](#board) · [Troubleshoot a ticket](docs/operations.en.md#continuous-operation-and-recovery)
+[Get started](#getting-started) · [Your first ticket](#your-first-ticket) · [Console and monitoring](#board) · [Troubleshoot a ticket](docs/operations.en.md#continuous-operation-and-recovery)
 
 ## Getting started
 
@@ -42,17 +42,21 @@ Orca asks the owner to confirm seven bots and sync the group. DSH uses the `web`
 - [Orca](docs/orca-guide.en.md) — Submit a request in the group, answer questions and track the ticket by ID.
 - [DSH](docs/dsh-guide.en.md) — Use the Web preset to get product and technical advice, then submit one ticket.
 
-## Board
+<a id="board"></a>
 
-Run `factory web --port 4317` and open [127.0.0.1:4317](http://127.0.0.1:4317). Both screenshots show an isolated sample project.
+## Console and monitoring dashboard
 
-**Find what needs your attention.** Two of eight tickets are running and two need input. Use the shortcuts at ① to find pending questions and human reviews. To inspect a running ticket, open APP-128 at ②.
+Run `factory web` and open the address printed in the terminal. The default is [127.0.0.1:4317](http://127.0.0.1:4317). The console covers all registered projects. These screenshots use `factory web --current` in an isolated sample project.
 
-![Read-only board showing eight storefront tickets, worker capacity and pending actions](docs/images/board-guide.png)
+**Start with the overview.** Two of eight tickets are running. Under ①, select pending human decisions (待人工确认) or questions (待澄清) to filter tickets that need input. Open APP-128 at ② to check progress.
 
-**Read the timeline.** The counters at ① show the first attempt with no repairs. The latest event at ② shows that automated checks have finished and independent review is underway. The board displays titles and hides ticket bodies and raw logs.
+![Factory overview showing the production line, ticket counts, pending actions and active stages](docs/images/board-guide.png)
 
-![Eight events in the first attempt for APP-128, from drafting to independent review](docs/images/ticket-guide.png)
+**Check the timeline.** The counters at ① show the first attempt with no repairs. Events appear newest first. At ②, the ticket has moved from automated checks to independent review. Press Esc to dismiss the details. Ticket management (工单管理) lets you search by ID, title, Issue, or PR.
+
+![First attempt for APP-128, with independent review as the latest event](docs/images/ticket-guide.png)
+
+To see where time goes, open monitoring (工厂监控) and select a stage on the separate dashboard. Compare duration, failures, and usage across two consecutive periods. Both apps are read-only. See the [runbook](docs/operations.en.md#web) for project scope, refresh settings, and external dashboards.
 
 ## Find a guide by task
 

@@ -1,0 +1,160 @@
+<svg id="plant" viewBox="0 0 746 300" fill="none" role="img" aria-label="机械臂、传送带和检测站组成的生产线示意图" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="enamel" x2=".7" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#dbe9ff"/>
+    </linearGradient>
+    <linearGradient id="steel" x2=".8" y2=".5">
+      <stop stop-color="#7694d4"/><stop offset="1" stop-color="#aac5f6"/>
+    </linearGradient>
+    <linearGradient id="indigo" x2=".2" y2="1">
+      <stop stop-color="#548bff"/><stop offset="1" stop-color="#3151df"/>
+    </linearGradient>
+    <linearGradient id="belt" x2="0" y2="1">
+      <stop stop-color="#607fbf"/><stop offset="1" stop-color="#27458b"/>
+    </linearGradient>
+    <linearGradient id="shaft">
+      <stop stop-color="#f7fbff"/><stop offset=".52" stop-color="#bbd3ff"/><stop offset=".55" stop-color="#8faee3"/><stop offset="1" stop-color="#6990d9"/>
+    </linearGradient>
+    <linearGradient id="scan" x2="0" y2="1">
+      <stop stop-color="#04d5ff" stop-opacity=".8"/><stop offset="1" stop-color="#3eefff" stop-opacity=".05"/>
+    </linearGradient>
+    <pattern id="grid" width="84" height="38" patternUnits="userSpaceOnUse">
+      <path d="M0 0L84 38M84 0L0 38" stroke="#a7c4fc" stroke-width=".7"/>
+    </pattern>
+    <radialGradient id="fade">
+      <stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="floor"><ellipse cx="398" cy="176" rx="430" ry="145" fill="url(#fade)"/></mask>
+    <g id="box">
+      <path d="M-23-9L-1 4L27-8L0-18Z" fill="#142c66" opacity=".35"/>
+      <path d="M-22-38L0-48L22-38L0-28Z" fill="#ffdf92"/>
+      <path d="M-22-38L0-28V0L-22-10Z" fill="#ffbc54"/>
+      <path d="M22-38L0-28V0L22-10Z" fill="#e28636"/>
+      <path d="M-14-42L8-32V-23L14-26V-35L-8-45Z" fill="#fff4c8"/>
+      <path d="M-18-20L-8-15V-10L-18-15Z" fill="#fff9df"/>
+      <path d="M3-6L18-13" stroke="#bd672e" stroke-width="2"/>
+    </g>
+    <g id="product">
+      <path d="M-24-10L0 4L31-10L5-20Z" fill="#0f347c" opacity=".35"/>
+      <path d="M-23-37L0-48L23-37L0-26Z" fill="#91b7ff"/>
+      <path d="M-23-37L0-26V0L-23-11Z" fill="url(#indigo)"/>
+      <path d="M23-37L0-26V0L23-11Z" fill="#263cbd"/>
+      <path d="M-15-41L8-30V-23L15-26V-33L-8-44Z" fill="#e0eeff"/>
+      <path d="M-17-22L-13-16L-6-22" stroke="white" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    </g>
+    <g id="vent">
+      <ellipse rx="23" ry="10.5" fill="#b9cff4"/>
+      <ellipse rx="20" ry="9" fill="#587abe"/>
+      <path d="M-17-4L2 5M-12-6L9 3M-5-8L16 1M3-8L19-1M-20 0L-5 7" stroke="#a6bff0" stroke-width="2.5"/>
+    </g>
+    <g id="lamp">
+      <ellipse rx="7" ry="3" fill="#6184ce"/>
+      <path d="M0 0V-14" stroke="#506697" stroke-width="4"/>
+      <path d="M-5-13V-30Q0-34 5-30V-13Q0-10-5-13Z" fill="#354f9c"/>
+      <path d="M-5-19V-24Q0-22 5-24V-19Q0-17-5-19Z" fill="#ffbb4d"/>
+      <path class="light" d="M-5-26V-31Q0-34 5-31V-26Q0-24-5-26Z" fill="#1ee1b1"/>
+    </g>
+    <g id="post">
+      <path d="M-8 0L0-4L9 0L1 4Z" fill="#385492"/>
+      <path d="M-4-1V-23L0-25L4-23V-1L0 1Z" fill="#ffb340"/>
+      <path d="M-4-9V-15L0-13L4-15V-9L0-7Z" fill="#365297"/>
+    </g>
+    <g id="joint">
+      <circle cx="4" cy="-2" r="14" fill="#233e99"/>
+      <circle r="14" fill="#4267ed"/>
+      <circle r="9" fill="#182f72"/>
+      <circle r="5.5" fill="#a1c2fc"/>
+      <circle r="2" fill="white"/>
+    </g>
+  </defs>
+  <path d="M0 0H746V300H0Z" fill="url(#grid)" opacity=".7" mask="url(#floor)"/>
+  <path d="M11 172L267 290L495 187L655 252L741 210L548 119L279 224L95 141Z" fill="#729bf7" opacity=".16"/>
+  <path d="M46 194L251 287M349 278L490 214L603 265M665 149L736 180M263 80L303 62M45 117L117 85" stroke="#9abff9" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 7"/>
+  <path d="M75 225L121 246L159 229M555 241L605 218M116 83L232 135L313 99L345 113M607 109L702 152" stroke="#96bbfc" stroke-width="2"/>
+  <g fill="#91b8ff"><circle cx="75" cy="225" r="4"/><circle cx="121" cy="246" r="4"/><circle cx="555" cy="241" r="4"/><circle cx="702" cy="152" r="4"/></g>
+
+  <!-- Motor base and rear supports -->
+  <path d="M159 139L223 109L284 136L217 167Z" fill="#799fec" opacity=".25"/>
+  <path d="M159 127L207 105L255 127V143L207 165L159 143Z" fill="url(#steel)"/>
+  <path d="M159 127L207 149V165L159 143Z" fill="#dcecff"/>
+  <path d="M159 127L207 105L255 127L207 149Z" fill="#fff"/>
+  <path d="M168 139L192 150M197 152L201 154" stroke="#5078db" stroke-width="3"/>
+  <path d="M178 109H236V126C236 141 178 141 178 126Z" fill="url(#shaft)"/>
+  <ellipse cx="207" cy="109" rx="29" ry="11" fill="#3157c8"/>
+  <ellipse cx="207" cy="106" rx="25" ry="10" fill="#638dff"/>
+  <path d="M189 103V85L217 72L226 103C226 114 189 114 189 103Z" fill="#344fb4"/>
+  <use href="#lamp" x="246" y="124"/>
+
+  <!-- Conveyor deck and rollers -->
+  <path d="M32 154L104 122L268 196L494 94L704 189V209L632 241L494 179L268 281L32 174Z" fill="url(#steel)"/>
+  <path d="M32 154L268 260V281L32 174ZM494 159L632 221V241L494 179Z" fill="url(#enamel)"/>
+  <path d="M32 154L104 122L268 196L494 94L704 189L632 221L494 159L268 261Z" fill="white"/>
+  <path d="M42 154L104 126L268 200L494 98L694 189L632 217L494 155L268 257Z" fill="url(#belt)"/>
+  <path class="rollers" d="M73 141L268 229L494 127L663 203" stroke="#86a3d8" stroke-width="50" stroke-dasharray="2 10" stroke-linejoin="miter"/>
+  <path d="M32 154L268 261L494 159L632 221L704 189" stroke="#fafdff" stroke-width="5"/>
+  <path d="M44 166L258 263M278 264L484 171M508 176L624 229M642 228L694 205" stroke="#476cc4" stroke-width="4" stroke-linecap="round" stroke-dasharray="17 7"/>
+  <path d="M48 147L268 246L491 145" stroke="#b4cdfa" opacity=".55" stroke-width="2"/>
+  <path d="M320 143L350 129V56L320 70Z" fill="#3551bf"/>
+  <path d="M310 138L320 143V70L310 65Z" fill="#d2e4ff"/>
+  <use href="#box" x="104" y="155"/>
+  <g class="incoming"><use href="#box" x="201" y="198"/></g>
+  <g class="checking"><use href="#box" x="304" y="212"/></g>
+  <g class="packed"><use href="#product" x="439" y="151"/></g>
+
+  <!-- A jointed pick-and-place arm -->
+  <g class="arm">
+    <path d="M227 86Q239 57 206 46L164 26Q150 19 142 34L115 67" stroke="#365690" stroke-width="5"/>
+    <path d="M181 26L224 72Q237 85 220 99L205 105L148 44L151 32Z" fill="url(#steel)"/>
+    <path d="M171 34L213 80Q226 94 206 104L196 103L148 55Q136 43 150 33Z" fill="url(#enamel)"/>
+    <path d="M174 51L193 71" stroke="#3d66f6" stroke-width="6" stroke-linecap="round"/>
+    <use href="#joint" x="204" y="91"/>
+    <g class="forearm">
+      <path d="M161 25Q167 20 177 35L125 79L103 73Z" fill="#83adf5"/>
+      <path d="M146 29L97 67Q88 78 105 84L164 51Q177 43 166 33Q158 24 146 29Z" fill="url(#enamel)"/>
+      <path d="M116 63L141 45" stroke="#4367f6" stroke-width="5" stroke-linecap="round"/>
+      <use href="#joint" x="156" y="41"/>
+      <path d="M105 80V98" stroke="#35529c" stroke-width="10"/>
+      <path d="M88 102L104 95L121 102L104 110Z" fill="#7098ff"/>
+      <path d="M88 102L104 110L121 102V110L104 118L88 110Z" fill="url(#indigo)"/>
+      <path d="M88 110L83 113V123M121 109L126 113V123" stroke="#253f7e" stroke-width="4" stroke-linecap="round"/>
+      <use href="#joint" transform="translate(104 75) scale(.8)"/>
+    </g>
+  </g>
+
+  <!-- Optical inspection gate -->
+  <path d="M322 78L407 116V200L322 162Z" fill="url(#scan)" opacity=".55"/>
+  <path class="laser" d="M322 93L407 131" stroke="#4ffff8" stroke-width="3"/>
+  <path d="M310 69L340 55L442 101L412 115Z" fill="#fff"/>
+  <path d="M412 115L442 101V199L412 213Z" fill="url(#steel)"/>
+  <path d="M310 69L412 115V213L396 206V126L310 87Z" fill="url(#enamel)"/>
+  <path d="M315 75L403 115" stroke="#335be3" stroke-width="7"/>
+  <path d="M416 124L438 114V171L416 181Z" fill="#3155c9"/>
+  <path d="M420 128L434 122V139L420 145Z" fill="#172f74"/>
+  <path class="light" d="M423 134L426 136L431 128" stroke="#45f7cc" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M421 154L433 148M421 160L433 154M421 166L433 160" stroke="#96bcff" stroke-width="2.5"/>
+  <path d="M397 195L412 202L442 188V201L412 215L397 208Z" fill="url(#indigo)"/>
+  <use href="#lamp" x="421" y="100"/>
+
+  <!-- Shipping station -->
+  <path d="M459 79L536 44L640 91V163L559 200L459 154Z" fill="#25449c"/>
+  <path d="M459 79L559 124V193L459 148Z" fill="url(#indigo)"/>
+  <path d="M459 79L536 44L640 91L559 128Z" fill="#daeaff"/>
+  <path d="M464 73L543 37L637 79V150L559 185L464 143Z" fill="url(#steel)"/>
+  <path d="M464 73L559 116V185L464 143Z" fill="url(#enamel)"/>
+  <path d="M464 73L543 37L637 79L559 116Z" fill="#fff"/>
+  <path d="M474 90L546 122V162L474 130Z" fill="#244ab9"/>
+  <path d="M474 90L543 121V156L474 125Z" fill="url(#indigo)"/>
+  <path d="M498 109L490 114L498 124M510 111L504 131M517 118L525 129L517 133" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M474 138L493 147M499 149L502 150" stroke="#7998d3" stroke-width="3"/>
+  <path d="M569 181V134L627 108V155Z" fill="#213c80"/>
+  <path d="M569 180V134L579 130V177Z" fill="#213465"/>
+  <path d="M569 121L627 95V110L569 136Z" fill="#385399"/>
+  <path d="M572 124L624 101M572 130L624 107" stroke="#a0bcf4" stroke-width="3"/>
+  <path d="M568 116L629 89" stroke="#3763ee" stroke-width="6"/>
+  <g class="light" stroke="#38f5c5" stroke-width="3" stroke-linecap="round"><path d="M574 113L581 110M585 108L592 105"/></g>
+  <use href="#vent" x="526" y="71"/><use href="#vent" x="567" y="89"/>
+  <use href="#lamp" x="603" y="79"/>
+  <g class="outgoing"><use href="#product" x="627" y="185"/></g>
+  <use href="#post" x="456" y="219"/><use href="#post" x="490" y="204"/>
+  <use href="#post" x="638" y="255"/><use href="#post" x="711" y="222"/>
+</svg>

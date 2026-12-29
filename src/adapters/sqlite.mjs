@@ -146,6 +146,16 @@ export const sqlite = {
       return db.prepare(query).all(id).map(({attempt,event}) => ({...JSON.parse(event), attempt}))
     }, [])
   },
+  attemptEvents(store, tickets) {
+    return access(store, 'read', db => {
+      const query = db.prepare('SELECT event FROM events WHERE ticket_id = ? AND attempt = ? ORDER BY seq')
+      const events = new Map()
+      for (const {id, attempt} of tickets) {
+        events.set(id, query.all(id, attempt).map(row => JSON.parse(row.event)))
+      }
+      return events
+    }, new Map())
+  },
   importRecords(store, items, events = []) {
     access(store, 'write', db => {
       if (db.prepare('SELECT 1 FROM tickets LIMIT 1').get()) throw duplicate()
