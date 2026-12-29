@@ -7,6 +7,11 @@ import { join } from 'node:path'
 import { ensureGroup } from '../src/adapters/orca-groups.mjs'
 import { botMap } from '../src/contract.mjs'
 
+// 用例模拟操作员终端；由工厂工作进程运行检查时不继承其身份标记。
+// 工作进程拒绝路径由下方用例显式设置 FACTORY_ROLE 覆盖。
+delete process.env.FACTORY_WORKER
+delete process.env.FACTORY_ROLE
+
 const name = "Alice's Factory Team"
 const bots = Object.entries(botMap()).map(([role, name]) => ({ role, name, id:'id-' + role }))
 const members = bots.map(({id}) => ({botId:id}))

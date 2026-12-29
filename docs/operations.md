@@ -196,6 +196,8 @@ PR 头与合并结果的 SHA 可以不同。若开 PR 后必须重新集成且�
 
 接入已有项目用 `factory install`。需要单独分发插件时才用 `factory build`。安装会在临时目录构建，不读取或改写现有的 `dist/`。插件依赖 PATH 中的 `factory` 命令。
 
+确认当前用的是哪份 CLI 时运行 `factory --version` 或 `factory -V`。两条命令等价，在标准输出打印一行 `<包名> <版本号>`，例如 `@zlink-cloudtech/software-factory 0.8.1`，退出码为 0。包名和版本来自实际执行的那份 CLI 所在包的 `package.json`，按全局安装、npx 或本地源码运行的方式报告，不读取当前目录的 `package.json`。这条命令可在任意目录运行，不要求已初始化的项目，忽略 `--state-dir`，不读写 `.factory/` 或 `FACTORY_HOME`，不联网，也不发送遥测。`-v` 和 `version` 不是有效的版本命令。`package.json` 缺失或缺少 `name`、`version` 时，命令不输出标准输出，在标准错误给出中文错误并以非零退出码结束。安装或更新后用它确认 `factory update` 的结果。
+
 安装前可加 `--dry-run` 查看写入计划。多个平台可共存。安装器保留非托管的 `AGENTS.md`、`orca.yaml` 和 `.agents/plugins/marketplace.json`。若托管文件有本地修改，先备份和核对差异，再处理冲突。
 
 | 平台 | 项目内安装内容 |

@@ -196,6 +196,8 @@ The read-only dashboard shows the advice. Each attempt stores a receipt in `<sta
 
 Use `factory install` to set up a project. Use `factory build` to distribute plugins separately. Installation builds in a temporary directory and leaves the existing `dist/` untouched. Plugins require `factory` on PATH.
 
+To confirm which CLI you are running, use `factory --version` or `factory -V`. Both are equivalent and print one line `<包名> <版本号>` to standard output, for example `@zlink-cloudtech/software-factory 0.8.1`, with exit code 0. The name and version come from the `package.json` of the package that actually runs the CLI, so global installs, npx, and local source runs report their own package. The current directory’s `package.json` is not read. The command runs in any directory without an initialized project, ignores `--state-dir`, does not read or write `.factory/` or `FACTORY_HOME`, makes no network requests, and sends no telemetry. `-v` and `version` are not valid version commands. If `package.json` is missing or lacks `name` or `version`, the command prints nothing to standard output, writes a Chinese error to standard error, and exits nonzero. Use it after installing or updating to confirm the result of `factory update`.
+
 Add `--dry-run` to preview writes. Platforms can coexist. The installer preserves unmanaged `AGENTS.md`, `orca.yaml`, and `.agents/plugins/marketplace.json`. If managed files have local edits, back up and compare the changes before resolving the conflict.
 
 | Platform | Installed project content |

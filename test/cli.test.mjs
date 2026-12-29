@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { cpSync, linkSync, readdirSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync, symlinkSync } from 'node:fs'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -25,6 +26,113 @@ test('help 打印中文用法', () => {
     assert.match(r.stdout, /--entry product\|technical/)
     assert.match(r.stdout, /factory build \[orca\|codex\|dsh\]/)
     assert.doesNotMatch(r.stdout, /gateway|网关|四个/i)
+  }
+})
+
+const packageJson = () => JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
+
+test('--version 与 -V 输出实际执行包的包名和版本，-v 与 version 仍是未知命令', () => {
+  const { name, version } = packageJson()
+  const expected = `${name} ${version}\n`
+  const long = factory(tmp(), '--version')
+  assert.equal(long.status, 0, long.stderr)
+  assert.equal(long.stdout, expected)
+  assert.equal(long.stderr, '')
+  const short = factory(tmp(), '-V')
+  assert.equal(short.status, 0, short.stderr)
+  assert.equal(short.stdout, long.stdout)
+  assert.equal(short.stderr, long.stderr)
+  for (const args of [['-v'], ['version']]) {
+    const r = factory(tmp(), ...args)
+    assert.equal(r.status, 2, args.join(' '))
+    assert.match(r.stderr, /未知命令/)
+    assert.equal(r.stdout, '')
+  }
+})
+
+test('--version 在空目录中可用，不依赖当前目录的项目 package.json', () => {
+  const { name, version } = packageJson()
+  const expected = `${name} ${version}\n`
+  const empty = tmp()
+  for (const flag of ['--version', '-V']) {
+    const r = factory(empty, flag)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, expected)
+    assert.deepEqual(readdirSync(empty), [])
+  }
+  const fake = tmp()
+  writeFileSync(join(fake, 'package.json'), JSON.stringify({ name: 'fake-pkg', version: '9.9.9' }))
+  const r = factory(fake, '--version')
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.stdout, expected)
+  assert.doesNotMatch(r.stdout, /fake-pkg|9\.9\.9/)
+})
+
+test('--version 忽略 --state-dir 参数且不创建目录', () => {
+  const { name, version } = packageJson()
+  const expected = `${name} ${version}\n`
+  const missing = join(tmp(), 'missing')
+  const cwd = tmp()
+  const cases = [
+    ['--version', '--state-dir', missing],
+    ['--state-dir', missing, '--version'],
+    ['-V', '--state-dir', 'relative/dir'],
+    ['--version', '--state-dir'],
+  ]
+  for (const args of cases) {
+    const r = factory(cwd, ...args)
+    assert.equal(r.status, 0, args.join(' '))
+    assert.equal(r.stdout, expected)
+    assert.equal(r.stderr, '')
+  }
+  assert.equal(existsSync(missing), false)
+  assert.equal(existsSync(join(cwd, 'relative')), false)
+  assert.deepEqual(readdirSync(cwd), [])
+})
+
+test('--version 不读写 FACTORY_HOME，也不向遥测端点发送请求', async t => {
+  const { name, version } = packageJson()
+  const expected = `${name} ${version}\n`
+  const requests = []
+  const server = createServer((req, res) => { requests.push(req.url); res.writeHead(200); res.end() })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const home = tmp()
+  const env = { FACTORY_HOME: home, OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${server.address().port}` }
+  for (const flag of ['--version', '-V']) {
+    const r = run(bin, tmp(), [flag], env)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stdout, expected)
+    assert.equal(r.stderr, '')
+  }
+  await delay(50)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(readdirSync(home), [])
+})
+
+test('help 列出 --version 与 -V，不列出 -v 或 version 入口', () => {
+  const r = factory(tmp(), 'help')
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /--version \| -V\s+显示当前 CLI 的包名和版本号/)
+  assert.doesNotMatch(r.stdout, /^\s*factory -v\b/m)
+  assert.doesNotMatch(r.stdout, /factory version\b/)
+})
+
+test('package.json 缺失或缺少 name/version 时版本命令失败并给出中文错误', () => {
+  for (const mutate of [
+    source => rmSync(join(source, 'package.json')),
+    source => writeFileSync(join(source, 'package.json'), JSON.stringify({ name: packageJson().name })),
+    source => writeFileSync(join(source, 'package.json'), JSON.stringify({ version: packageJson().version })),
+    source => writeFileSync(join(source, 'package.json'), '{'),
+  ]) {
+    const source = copySource()
+    mutate(source)
+    for (const flag of ['--version', '-V']) {
+      const r = run(join(source, 'bin/factory.mjs'), tmp(), [flag])
+      assert.notEqual(r.status, 0, r.stdout)
+      assert.equal(r.stdout, '')
+      assert.match(r.stderr, /错误：.*package\.json/)
+    }
   }
 })
 
