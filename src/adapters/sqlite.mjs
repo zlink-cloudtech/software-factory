@@ -53,9 +53,19 @@ function reserve(file) {
   fs.closeSync(fs.openSync(file, 'wx', 0o600))
 }
 
-function access(store, mode, operation, empty) {
+function reserveOrJoin(file) {
+  try { reserve(file) }
+  catch (error) { if (error.code !== 'EEXIST' || !inspect(file)) throw error }
+}
+
+function databaseType() {
   const DatabaseSync = process.getBuiltinModule?.('node:sqlite')?.DatabaseSync
   if (!DatabaseSync) throw new StorageError('SQLite storage requires Node.js 22.13+ with node:sqlite')
+  return DatabaseSync
+}
+
+function access(store, mode, operation, empty) {
+  const DatabaseSync = databaseType()
   const file = resolve(store.dir, 'state.db')
   const write = mode === 'write' || mode === 'update'
   let db
@@ -65,9 +75,7 @@ function access(store, mode, operation, empty) {
         if (empty) return empty
         throw missing()
       }
-      try { reserve(file) } catch (error) {
-        if (error.code !== 'EEXIST' || !inspect(file)) throw error
-      }
+      reserveOrJoin(file)
     }
     db = new DatabaseSync(file, {readOnly:!write})
     db.exec('PRAGMA busy_timeout = 5000; PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = ON')
@@ -93,6 +101,22 @@ function access(store, mode, operation, empty) {
   } finally {
     db?.close() // SQLite rolls back any uncommitted transaction on close.
   }
+}
+
+// Use a dedicated database only for its process-owned writer lock. There is
+// no schema or data to update, and the file must keep the same inode.
+export function withSQLiteMutex(file,busy,operation) {
+  const DatabaseSync = databaseType()
+  if (!inspect(file)) reserveOrJoin(file)
+  const db = new DatabaseSync(file)
+  try {
+    try { db.exec('BEGIN IMMEDIATE') }
+    catch (error) {
+      if (error.code === 'ERR_SQLITE_ERROR' && error.errcode === 5) throw busy // SQLITE_BUSY
+      throw error
+    }
+    return operation()
+  } finally { db.close() }
 }
 
 function decode({id, record}) {

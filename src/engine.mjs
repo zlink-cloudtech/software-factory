@@ -1,5 +1,6 @@
 import {reviewProblems,reviewRequired} from './review-gate.mjs'
 import {storage,withWriter,saveTicket,getTicket,validId} from './storage.mjs'
+import {acquireProcessLock} from './process-lock.mjs'
 import {ticketRecords} from './ticket-records.mjs'
 // Local, one coordinator per repository. Producers may enqueue during a run.
 import { spawn, execFileSync } from 'node:child_process'
@@ -61,31 +62,11 @@ export function status(root) {
   return ticketRecords(storage(root))
 }
 
-// Publish PID and nonce in one syscall. Only reclaim a dead coordinator.
 export function acquire(root, name) {
   const store = storage(root,{create:true})
-  return withWriter(store,()=>claim(path.join(store.dir,name+'.lock')))
-}
-function claim(file) {
-  const token = process.pid + '-' + randomUUID()
-  try { fs.symlinkSync(token, file) }
-  catch (e) {
-    if (e.code !== 'EEXIST') throw e
-    const owner = fs.readlinkSync(file)
-    if (!/^\d+-/.test(owner)) throw Error('Invalid lock ' + file)
-    try { process.kill(Number(owner.split('-')[0]), 0) } catch (err) {
-      if (err.code !== 'ESRCH') throw err
-      const reclaim = file + '.reclaim-' + path.basename(owner)
-      fs.symlinkSync(token, reclaim)
-      try {
-        if (fs.readlinkSync(file) !== owner) throw Error('Concurrent coordinator')
-        fs.unlinkSync(file)
-        fs.symlinkSync(token, file)
-      } finally { fs.unlinkSync(reclaim) }
-    }
-    if (fs.readlinkSync(file) !== token) throw Error('Another coordinator is running')
-  }
-  return () => { if (fs.readlinkSync(file) === token) fs.unlinkSync(file) }
+  return withWriter(store,()=>acquireProcessLock(path.join(store.dir,name+'.lock'),{
+    mutexDir:store.common ?? path.dirname(store.dir),busy:Error('Another coordinator is running')
+  }))
 }
 
 export function retry(root, id) {

@@ -32,6 +32,10 @@ The CLI loads project configuration and starts the corresponding control flow. T
 
 The console refreshes summaries and requests details when an operator opens a ticket. The separate monitoring dashboard requests aggregates for a time window and loads dispatch records by page. Both use local read-only endpoints. Older clients can still read the full snapshot at `/api/board`. The monitoring link can point to an external dashboard. See the [runbook](operations.en.md#web) for endpoints and configuration.
 
+### Local process locks
+
+The single queue, pipeline scheduler, and storage maintenance share the [process lock implementation](../src/process-lock.mjs). Acquisition publishes the PID and a random identifier in one symlink operation. Recovery checks that both the owner and any process already recovering the same lock have exited. Live processes and processes whose exit cannot be confirmed remain protected. A short SQLite write transaction serializes recovery and releases when the process exits. An atomic rename replaces the owner and consumes the recovery marker, so the next call can retry an interrupted recovery. Linked Git worktrees share the recovery mutex file in the common Git directory.
+
 ### Stages and permissions
 
 The [team template](../teams/standard.json) defines responsibilities. In the [workflow contract](../src/contract.mjs), `WORKFLOW` describes stage order, `permissionFor` sets role permissions, and `botMap` supplies default names. Inspect the current mapping with `factory workflow`.

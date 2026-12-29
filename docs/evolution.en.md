@@ -22,6 +22,8 @@ Suppose several README tickets failed during checks. Investigate in this order.
 2. **Reproduce one example.** For a missing translation, inspect the effective language policy and verify with `factory docs check`. Check again after adding the translation. Have an independent reviewer examine dispatch, checks, and merge evidence.
 3. **Address the demonstrated cause.** For example, add a translation check to the writing guide. Next time, compare the share of similar tickets that failed for missing translations and report both counts. Withhold judgment if there are too few samples.
 
+During repair, group related defects by the guarantee they share. For example, a lock should be recoverable after its owner exits, and a live owner must remain protected. Trace the actual calls to find entry points that share the guarantee or implement the same protocol independently. Run the same trigger conditions and outcome assertions at each entry point. Record the candidate commit, entry point, condition, and result. Mark original reproductions that now pass, related variants that still fail, and cases that passed and now fail. Run the same case before and after to confirm a fix or regression.
+
 To retain a draft, use `factory retro --write` under `.agents/notes/factory/`. The report includes ticket IDs, counts, and fixed categories and excludes raw logs. Identical reports share a digest. Review and handle new files to keep the worktree clean for the next run.
 
 <a id="metrics"></a>
