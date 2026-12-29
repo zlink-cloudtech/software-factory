@@ -95,6 +95,12 @@ The repair worker integrates the base and resolves conflicts in an isolated work
 
 After the round budget runs out, the command returns a local `checkpoint` commit. An operator can inspect the results, update the feedback and append `--resume <SHA>` to the command. Only inspected local repairs for that PR and the same remote head qualify. The factory integrates the latest base in a fresh worktree. Uncommitted changes, test results and approvals do not carry over. Each new attempt requires fresh authorization, scope checks, tests and independent review.
 
+### Maintainer proposals
+
+Regular `protectedPaths` remain unchanged. An operator may append `--maintenance` to a resume command only when merged project policy `pipelines.delivery.maintenanceProposal` pins a GitHub PR, source commit, Issue, Owner and exact filenames. Select from a fixed set of publishing, repair and specification source files. Directories and wildcards are invalid. Authorization, protection and delivery rules must remain intact. Retain both grants. Stop and check if the content, branch, base or grants change.
+
+The factory must produce the proposal. Delivery requires matching original authorization, candidate, test and independent review receipts. The designated Owner must personally review this exact commit using the self-review procedure above. Ordinary approvals, old reviews and labels cannot replace this confirmation. Platform checks and blocking feedback still apply. The current grant covers only #33. Other PRs retain all project protections.
+
 <a id="recovery"></a>
 
 ## Troubleshoot development jobs

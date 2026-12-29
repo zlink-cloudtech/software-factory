@@ -657,3 +657,36 @@ test('repair binds the protected live base even when the PR reports its original
   await assert.rejects(adapter.reviewRepair({...ref,base}))
   assert.equal(s.writes.length,0)
 })
+
+test('only a recorded factory proposal with a current owner review can deliver listed protected files',async t=>{
+  const s=gh(t)
+  const path='src/pull-request.mjs'
+  s.config.protectedPaths=[path,'src/adapters/']
+  s.pr.user={type:'User',login:'ops'}
+  s.pr.base.repo.owner={type:'Organization',login:'org'}
+  s.responses['orgs/org/memberships/ops']=()=>({state:'active',role:'admin',user:s.pr.user,organization:{login:'org'}})
+  const review={state:'COMMENTED',user:s.pr.user,body:'factory:owner-approve '+head,commit_id:head}
+  s.responses['/pulls/7/reviews']=()=>[review]
+  const policy={number:7,head:'d'.repeat(40),issue:1,owner:'ops',paths:[path]}
+  Object.assign(s.config.pipelines.delivery,{ownerSelfReview:true,reviewEvidence:true,maintenanceProposal:policy})
+  s.files[0].filename=path
+  assert.equal((await s.scan()).reason,'protected-path')
+  s.options.confirmProposal=()=>true
+  s.files[0].filename='src/adapters/maintenance.mjs'
+  assert.equal((await s.scan()).reason,'protected-path')
+  s.files[0].filename=path
+  policy.paths.push('src/adapters/*')
+  assert.equal((await s.scan()).reason,'protected-path')
+  policy.paths.pop()
+  policy.number=8
+  assert.equal((await s.scan()).reason,'protected-path')
+  policy.number=7
+  review.commit_id=base
+  s.approve()
+  assert.equal((await s.scan()).reason,'native-approval')
+  assert.equal(s.writes.length,0)
+  review.commit_id=head
+  s.onWrite=()=>s.merge()
+  assert.equal((await s.scan()).status,'merged')
+  assert.equal(s.writes.length,1)
+})

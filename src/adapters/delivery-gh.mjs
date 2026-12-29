@@ -183,7 +183,8 @@ export function github({api,page,repository,baseBranch,allowed,ownerSelfReview})
       ? changes.reduce((total,f)=>total+f.changes,0) : null
     const branch = await api('/branches/'+target)
     check(branch.name===baseBranch && branch.protected===true && branch.commit?.sha===base,'stale')
-    return {...identity,files,lines,approved:approvals.size>0 || await ownerReview(pr,head,ownerSelfReview),policy}
+    const ownerApprovedBy = await ownerReview(pr,head,ownerSelfReview) ? pr.user.login : undefined
+    return {...identity,files,lines,approved:approvals.size>0 || !!ownerApprovedBy,ownerApprovedBy,policy}
   }
   async function repairSource({sourceBranch,base,head}) {
     const repo = await api('')

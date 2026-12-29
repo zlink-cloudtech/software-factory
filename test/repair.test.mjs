@@ -374,3 +374,48 @@ test('resume a merge repair after main changes without carrying old permissions'
   assert.equal(git(f.root,'show','-s','--format=%P',result.checkpoint),next.head+' '+next.base)
   assert.equal(f.pushes.length,0)
 })
+
+test('maintenance binds one checkpoint, issue, source, protected filenames, grants and final receipt',operator,async t=>{
+  const {repairReview,confirmProposal}=await import('../src/repair.mjs')
+  const f=fixture(t)
+  const path='src/pull-request.mjs'
+  const proposal={number:5,issue:7,head:f.request.head,paths:[path],owner:'tester'}
+  f.config.protectedPaths=['src/']
+  f.config.pipelines.delivery={reviewEvidence:true,ownerSelfReview:true,maintenanceProposal:proposal,reviewRounds:1}
+  const issue={...issueForReview(),number:7,key:'gh:org/repo#7',revision:'version',generation:'grant'}
+  const request={...f.request,issue,feedback:'fix'}
+  const opts={...f.options,authorize:async()=>({grant:89,repair:90})}
+  const run=fields=>repairReview(f.root,f.store,f.config,{...request,...fields},opts)
+  const {checkpoint:resume}=await run()
+  const fields={maintenance:true,resume}
+  await assert.rejects(run({maintenance:true}))
+  await assert.rejects(run({...fields,issue:{...issue,number:8}}))
+  proposal.head='d'.repeat(40)
+  await assert.rejects(run(fields))
+  proposal.head=request.head
+  let filename='src/other.mjs'
+  opts.invoke=async input=>{
+    const result=await f.options.invoke(input)
+    if(input.role==='repair'){
+      mkdirSync(join(input.cwd,'src'))
+      writeFileSync(join(input.cwd,filename),'proposed')
+      return result
+    }
+    return {text:JSON.stringify({head:input.head,coverage:[{id:'AC1',status:'verified',evidence:'verified'}],findings:[]})}
+  }
+  await assert.rejects(run(fields))
+  filename=path
+  await assert.rejects(run({resume}),/Protected path/)
+  assert.equal(f.pushes.length,0)
+  const done=await run(fields)
+  assert.equal(done.status,'repaired')
+  const item={...f.request,head:done.head,grant:89,repair:90}
+  const confirmed=(changes={},source=issue)=>confirmProposal(f.root,f.store,f.config,{...item,...changes},source,opts)
+  assert.ok(confirmed())
+  assert.equal(confirmed({head:resume}),false)
+  assert.equal(confirmed({repair:91}),false)
+  assert.equal(confirmed({},{...issue,revision:'changed'}),false)
+  proposal.paths.push('src/pipelines.mjs')
+  assert.equal(confirmed(),false)
+  assert.deepEqual(f.config.protectedPaths,['src/'])
+})

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import {join} from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {approvalAdvice,approvalPolicy,isSafeApprovalModel} from './approval.mjs'
+import {proposalFor,restrictedFiles} from './adapters/maintenance.mjs'
 import {mergePolicy,assessMerge} from './merge-policy.mjs'
 import {deliveryAdapter,DeliveryHold,check,positive,sha} from './adapters/delivery.mjs'
 
@@ -18,20 +19,18 @@ function read(file) {
   return JSON.parse(fs.readFileSync(file,'utf8'))
 }
 
-function protectedPath(pattern) {
-  const value = pattern.normalize('NFC').replace(/^\.\//,'').replace(/^\//,'').replace(/\/+$/,'')
-  const escaped = value.split(/(\*\*\/|\*\*|\*)/).map(part=>
-    part==='**/'?'(?:.*/)?':part==='**'?'.*':part==='*'?'[^/]*':
-      part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('')
-  return new RegExp('^'+escaped+'(?:/|$)','iu')
-}
-
 // Only this module can combine deterministic gates and additional review.
 // The advisory providers never receive repository identity or candidate text.
 async function review(dir,config,candidate,options) {
   const {files,lines,number,head,base,policy,queue} = candidate
-  const rules = ['.factory','.gitmodules',...(config.protectedPaths??[])].map(protectedPath)
-  check(!files.some(f=>rules.some(r=>r.test(f.normalize('NFC')))),'protected-path')
+  const restricted = restrictedFiles(config,files)
+  if (restricted.length) {
+    const proposal=proposalFor(config,number)
+    check(proposal && restricted.every(file=>proposal.paths.includes(file)) &&
+      await options.confirmProposal?.(candidate)===true,'protected-path')
+    check(candidate.ownerApprovedBy===proposal.owner,'native-approval')
+    return {requiresHuman:true,reason:'maintenance-proposal'}
+  }
   const merge = mergePolicy(config)
   const risk = assessMerge({...merge,mode:'risk-based'},{files,lines})
   if (merge.mode==='manual' || risk.needsHuman)

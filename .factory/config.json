@@ -66,7 +66,22 @@
     "operators": ["Homqyy"],
     "readiness": "manual",
     "pollSeconds": 60,
-    "delivery": {"escalation":"decision","threshold":0.5,"ownerSelfReview":true,"reviewEvidence":true,"reviewRounds":5}
+    "delivery": {"escalation":"decision","threshold":0.5,"ownerSelfReview":true,"reviewEvidence":true,"reviewRounds":5,
+      "maintenanceProposal": {
+        "number":33, "issue":19, "head":"e60b3eafdb8022f3f503c42bea53dedf90048149", "owner":"Homqyy",
+        "paths": [
+          "src/pipelines.mjs",
+          "src/pull-request.mjs",
+          "src/adapters/gitlab-pr.mjs",
+          "src/repair.mjs",
+          "skills/factory-spec/SKILL.md",
+          "skills/factory-spec/references/checker.md",
+          "skills/factory-spec/references/clarifier.md",
+          "skills/factory-spec/references/drafter.md",
+          "skills/factory-spec/references/types.md"
+        ]
+      }
+    }
   },
   "docs": {
     "languages": [
