@@ -673,3 +673,27 @@ test('all-project board isolates duplicate ids, includes detached projects and a
   assert.match(page, /近 48 小时与上 48 小时/)
   assert.doesNotThrow(() => new Function(page.split('<script>')[1].split('</script>')[0]))
 })
+
+test('current board counts one run per tracker and keeps unrelated drafts, failures and history', async t=>{
+  const root=workspace(t)
+  const api=await start(t,root,{},true)+'/api/board'
+  const dir=join(root,'same')
+  mkdirSync(dir)
+  assert.equal(spawnSync('git',['init','-q'],{cwd:dir}).status,0)
+  const key='gh:org/repo#18'
+  const issue={provider:'gh',number:18,url:'https://github.com/org/repo/issues/18'}
+  for(const [id,state,external] of [['PLAN','planned'],['OLD','held',key],['ERR','failed',key],['NOW','candidate',key],['OTHER','failed','gh:org/other#18'],['LOCAL','held']]){
+    const ticket=add(dir,{id,title:id})
+    saveTicket(storage(dir),{...ticket,state,attempt:1,createdAt:id==='NOW'?'2030-01-01T00:00:00Z':'2020-01-01T00:00:00Z',
+      ...(external?{external:{key:external}}:{}),...(id==='PLAN'?{issue}:{})})
+  }
+  const data=await (await fetch(api)).json()
+  assert.equal(data.stats.total,6)
+  assert.equal(data.currentStats.total,3)
+  assert.equal(data.historyStats.total,3)
+  assert.equal(data.currentStats.held,1)
+  assert.equal(data.currentStats.failed,1)
+  assert.equal(data.tickets.find(t=>t.id==='NOW').issueNumber,18)
+  assert.equal(data.tickets.find(t=>t.id==='PLAN').history.by,'NOW')
+  assert.doesNotMatch(JSON.stringify(data),/gh:org/)
+})

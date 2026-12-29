@@ -34,6 +34,7 @@ function fixture(t,provider='gh') {
     state.unknown.push(url)
     throw Error('unexpected test API')
   }
+  state.exec = exec
   state.verify = (expected,options)=>verifyRepair(dir,config,expected,{exec,...state.options,...options})
   state.scan = async ()=>{
     const rows = await deliveryScan(dir,{dir},config,{exec,...state.options})
@@ -613,4 +614,46 @@ test('authorization lost during repeated platform reads prevents both merge and 
     assert.equal(checks,2)
     assert.deepEqual(s.writes,[])
   }
+})
+
+test('owner exception needs an explicit current review from an active owner and cannot replace native reviews',async t=>{
+  const s=gh(t)
+  s.config.merge={mode:'manual'}
+  s.pr.user={type:'User',login:'ops'}
+  s.pr.base.repo.owner={type:'Organization',login:'org'}
+  const review={state:'COMMENTED',user:s.pr.user,body:'factory:owner-approve '+head,commit_id:head}
+  const member={state:'active',role:'member',user:s.pr.user,organization:{login:'org'}}
+  s.responses['/pulls/7/reviews']=()=>[review]
+  s.responses['orgs/org/memberships/ops']=()=>member
+  assert.equal((await s.scan()).status,'needs-human')
+  s.config.pipelines.delivery.ownerSelfReview=true
+  assert.equal((await s.scan()).status,'needs-human')
+  member.role='admin'
+  review.commit_id=base
+  assert.equal((await s.scan()).status,'needs-human')
+  review.commit_id=head
+  review.body='LGTM'
+  assert.equal((await s.scan()).status,'needs-human')
+  review.body='factory:owner-approve '+head
+  s.count=1
+  assert.equal((await s.scan()).reason,'native-approval')
+  s.count=0
+  assert.equal(s.writes.length,0)
+  s.onWrite=()=>{s.merge()}
+  assert.equal((await s.scan()).status,'merged')
+  assert.equal(s.writes.length,1)
+})
+
+test('repair binds the protected live base even when the PR reports its original base',async t=>{
+  const {deliveryAdapter}=await import('../src/adapters/delivery.mjs')
+  const s=gh(t)
+  const repair={name:'factory:repair'}
+  s.pr.labels.push(repair)
+  s.events.push({...s.events[0],id:2,label:repair})
+  s.responses['/branches/main']=()=>({name:'main',protected:true,commit:{sha:mergeCommit}})
+  const adapter=deliveryAdapter(s.dir,s.config,s.exec)
+  const ref={number:7,sourceBranch:'feature',head,base:mergeCommit}
+  assert.deepEqual(await adapter.reviewRepair(ref),{grant:1,repair:2})
+  await assert.rejects(adapter.reviewRepair({...ref,base}))
+  assert.equal(s.writes.length,0)
 })

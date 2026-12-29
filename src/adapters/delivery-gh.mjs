@@ -46,7 +46,7 @@ async function protection(api,page,target,queue) {
   return {required,count:Math.max(...counts)}
 }
 
-export function github({api,page,repository,baseBranch}) {
+export function github({api,page,repository,baseBranch,allowed,ownerSelfReview}) {
   const target = encodeURIComponent(baseBranch)
   async function list() {
     const pulls = await page('/pulls?state=open&base='+target)
@@ -118,6 +118,23 @@ export function github({api,page,repository,baseBranch}) {
         !ids.every(job=>all.jobs.some(j=>j.id===job))) return
     return {retryRun:id,retryJobs:ids}
   }
+  // An author's COMMENTED review is an explicit factory acknowledgement.
+  // Never count it towards GitHub's own approval count or infer one from a label.
+  async function ownerReview(pr, head, enabled) {
+    const author = pr.user?.login
+    if (!enabled || !allowed?.(author) || pr.user?.type !== 'User') return false
+    const owner = pr.base.repo.owner
+    if (!owner?.login || owner.login !== repository.split('/')[0]) return false
+    const reviews = await page('/pulls/'+pr.number+'/reviews')
+    const latest = reviews.filter(r=>r.user?.login===author).at(-1)
+    if (latest?.user?.type !== 'User' || latest.state !== 'COMMENTED' || latest.commit_id !== head ||
+        latest.body?.trim() !== 'factory:owner-approve '+head) return false
+    if (owner.type === 'User') return owner.login === author
+    if (owner.type !== 'Organization') return false
+    const membership = await api('orgs/'+encodeURIComponent(owner.login)+'/memberships/'+encodeURIComponent(author))
+    return membership.state==='active' && membership.role==='admin' && membership.user?.login===author &&
+      membership.organization?.login===owner.login
+  }
   async function inspect(item) {
     const {pr,head,number} = item
     const {node,viewer} = await graph(item)
@@ -166,7 +183,7 @@ export function github({api,page,repository,baseBranch}) {
       ? changes.reduce((total,f)=>total+f.changes,0) : null
     const branch = await api('/branches/'+target)
     check(branch.name===baseBranch && branch.protected===true && branch.commit?.sha===base,'stale')
-    return {...identity,files,lines,approved:approvals.size>0,policy}
+    return {...identity,files,lines,approved:approvals.size>0 || await ownerReview(pr,head,ownerSelfReview),policy}
   }
   async function repairSource({sourceBranch,base,head}) {
     const repo = await api('')

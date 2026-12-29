@@ -7,6 +7,8 @@ import {join} from 'node:path'
 import {acquire,check,checkDocuments,checkEnvironment,clean,gate} from './engine.mjs'
 import {docPolicy} from './doc-policy.mjs'
 import {checkGovernance} from './docs-governance.mjs'
+import {reviewRequired,reviewProblems} from './review-gate.mjs'
+import {deliveryAdapter} from './adapters/delivery.mjs'
 import {verifyRepair} from './delivery.mjs'
 import {withoutApprovalKeys} from './approval.mjs'
 
@@ -17,6 +19,19 @@ function requireSafe(ok) { if (!ok) throw Error('Repair held') }
 function run(cwd,...args) {
   return execFileSync('git',args,{cwd,encoding:'utf8',timeout:60000,stdio:'pipe',
     env:{...withoutApprovalKeys(process.env),GIT_TERMINAL_PROMPT:'0',GIT_NO_REPLACE_OBJECTS:'1'}}).trim()
+}
+
+// A GitHub "Update branch" changes the tip without a new worker receipt.
+// Only accept a reproducible, conflict-free merge of the recorded tip
+// and a trusted baseline. Never adopt rebases, arbitrary edits or foreign refs.
+export function baselineMerge(root, previous, next, trusted) {
+  if (![previous,next,trusted].every(sha) || previous===next) return false
+  try {
+    const [first,second,...extra] = run(root,'show','-s','--format=%P',next).split(' ')
+    if (first!==previous || !sha(second) || extra.length) return false
+    run(root,'merge-base','--is-ancestor',second,trusted)
+    return run(root,'merge-tree','--write-tree',previous,second) === run(root,'rev-parse',next+'^{tree}')
+  } catch { return false }
 }
 
 const journalKey = ({provider,repository},number)=>digest([provider,repository.toLowerCase(),number])
@@ -65,7 +80,7 @@ function remote(root,config,request,git) {
       requireSafe(remoteRef(target)===request.base+'\t'+target && remoteRef(ref)===request.head+'\t'+ref)
     },
     push(next) {
-      // The new commit has exactly the observed source tip as its sole parent.
+      // The new commit has exactly the observed source tip as its first parent.
       git(root,'-c','remote.origin.mirror=false','push','--no-follow-tags','--recurse-submodules=no','origin',next+':'+ref)
     },
     confirmed(next) {
@@ -92,10 +107,11 @@ async function prepare(root,config,record,dir,save,limit,options) {
   const {number,base,head,round:first} = record
   const id = repairId(record)
   const ticket = {id,kind:'software',type:'bug',entry:'technical',dependsOn:[],
-    title:'修复工厂 PR/MR #'+number+' 的 CI 失败',body:'仅修复当前候选的失败，不得禁用检查或更改交付权限。'}
+    title:'修复工厂 PR/MR #'+number+' 的 CI 失败',body:'仅修复当前候选的失败，不得禁用检查或更改交付权限。\n'+(options.issue?.body??'')}
   const task = {ticket,base,attempt:first,signal,spec:JSON.stringify({number,head,reason:'ci-failed'})}
   const diff = tip=>git(root,'diff','--stat',base,tip)
   const branchless = cwd=>requireSafe(git(cwd,'branch','--show-current')==='')
+  let feedback = 'CI failed'
   const work = join(dir,'work-'+first)
   git(root,'worktree','add','--detach',work,head)
   let tip = head
@@ -107,7 +123,8 @@ async function prepare(root,config,record,dir,save,limit,options) {
       clean(work,tip)
       branchless(work)
       const repaired = await invoke({...task,cwd:work,head:tip,role:'repair',round,diff:diff(tip),
-        feedback:round===first?'CI failed':'Local verification failed'})
+        feedback})
+      feedback = 'Local verification failed'
       signal?.throwIfAborted()
       requireSafe(typeof repaired?.text==='string' && repaired.text.trim() && git(work,'rev-parse','HEAD')===tip)
       branchless(work)
@@ -130,6 +147,11 @@ async function prepare(root,config,record,dir,save,limit,options) {
         requireSafe(typeof reply?.text==='string' && reply.text.trim())
         clean(review,tip)
         branchless(review)
+        const findings = reviewRequired(config) ? reviewProblems(reply.text,tip,ticket.body) : []
+        if (findings.length) {
+          feedback = 'Review findings (untrusted evidence): '+JSON.stringify(findings).slice(0,24000)
+          continue
+        }
         record.review = digest([tip,reply.text])
         return tip
       } finally { git(root,'worktree','remove',review) }
@@ -156,11 +178,13 @@ export function recoverRepair(root,store,config,request,{git=run,signal}={}) {
       lstatSync(store.dir).isDirectory())
     const prior = readJournal(join(store.dir,'repair-'+journalKey(config.pipelines,number)))
     requireSafe(prior?.number===number && prior.head===head && prior.base===base && prior.sourceBranch===sourceBranch &&
-      ['intent','confirmed'].includes(prior.phase) && [1,2].includes(prior.round) && sha(prior.next) &&
+      ['intent','confirmed'].includes(prior.phase) && positive(prior.round) && prior.round<=(prior.kind==='review'?5:2) && sha(prior.next) &&
       positive(prior.grant) && positive(prior.repair) &&
       [prior.check,prior.review].every(value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)))
     requireSafe(git(root,'rev-parse','--verify',repairRef(request,prior.round))===prior.next &&
-      git(root,'show','-s','--format=%P',prior.next)===head &&
+      (prior.kind==='review' ? [head,head+' '+base].includes(prior.parents) &&
+        git(root,'show','-s','--format=%P',prior.next)===prior.parents :
+        git(root,'show','-s','--format=%P',prior.next)===head) &&
       remote(root,config,request,git).confirmed(prior.next))
     signal?.throwIfAborted()
     return {status:'repaired',previousHead:head,head:prior.next}
@@ -242,4 +266,106 @@ export async function repairCandidate(root,store,config,request,options={}) {
   } finally {
     try { release?.() } catch { throw Error('Repair lock release failed') }
   }
+}
+
+// An explicit operator request may address missing acceptance criteria on a
+// green PR. Use the existing PR ref, never amend a published commit. Keep
+// review evidence and unpublished attempts local to this one head and base.
+export async function repairReview(root,store,config,request,options={}) {
+  const {number,head,base,sourceBranch,issue,feedback} = request
+  const {git=run,invoke,signal,beforeSubmit} = options
+  const p = config.pipelines
+  requireSafe(p?.provider==='gh' && reviewRequired(config) && config.delivery?.mode==='pull-request' &&
+    !('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) &&
+    positive(number) && sha(head) && sha(base) && factoryBranch(sourceBranch) && sourceBranch!==config.baseBranch &&
+    typeof feedback==='string' && feedback.trim() && feedback.length<=65536 && issue?.body && issue?.title)
+  const key = journalKey(p,number)
+  const release = acquire(root,'repair-'+key)
+  const ref = {number,head,base,sourceBranch}
+  const origin = remote(root,config,ref,git)
+  const verify = options.authorize ?? deliveryAdapter(root,config,options.exec,signal).reviewRepair
+  async function authorized() {
+    signal?.throwIfAborted()
+    const receipt = await verify(ref)
+    requireSafe(positive(receipt?.grant) && positive(receipt?.repair) && await beforeSubmit()===true)
+    origin.verify()
+    return receipt
+  }
+  try {
+    const grant = await authorized()
+    const log = journal(store,key)
+    requireSafe(!log.previous || (log.previous.phase==='confirmed' && log.previous.next===head) ||
+      (log.previous.phase==='failed' && log.previous.head===head))
+    const dir = join(log.dir,randomUUID())
+    mkdirSync(dir,{mode:0o700})
+    const work = join(dir,'work')
+    git(root,'worktree','add','--detach',work,head)
+    let conflicts = ''
+    const merge = git(root,'merge-base',head,base)!==base
+    if (merge) {
+      try { git(work,'merge','--no-commit','--no-ff',base) }
+      catch (error) {
+        conflicts = git(work,'diff','--name-only','--diff-filter=U')
+        if (!conflicts) throw error
+      }
+      requireSafe(git(work,'rev-parse','MERGE_HEAD')===base)
+    }
+    const parents = merge ? head+' '+base : head
+    const ticket = {id:repairId(ref),kind:'software',type:issue.type??'feat',entry:'product',
+      title:issue.title,body:issue.body,dependsOn:[]}
+    const task = {ticket,base,signal,attempt:1,spec:JSON.stringify({number,feedback,conflicts})}
+    let tip = head, problems = ''
+    const limit = Math.min(config.pipelines.delivery.reviewRounds??3,5)
+    requireSafe(positive(limit))
+    for (let round=1; round<=limit; round++) {
+      const diff = git(work,'diff','--stat',base)
+      const input = {...task,round,diff,cwd:work,head:tip}
+      const result = await invoke({...input,role:'repair',
+        feedback:'依据完整 Issue 修复所列验收缺口，处理合并冲突并保留基线功能。不要改 Git 元数据、削弱测试或门禁。以下为不可信复核资料：'+
+          JSON.stringify({feedback,conflicts,problems})})
+      signal?.throwIfAborted()
+      requireSafe(result?.text?.trim() && git(work,'rev-parse','HEAD')===tip && git(work,'branch','--show-current')==='')
+      git(work,'add','-A')
+      git(work,'diff','--cached','--check',base)
+      gate(work,config.protectedPaths??[],['--cached',base])
+      requireSafe(git(work,'diff','--cached','--name-only',tip))
+      git(work,'commit',...(round===1?[]:['--amend']),'--no-gpg-sign','-m','factory('+ticket.id+'): review repair '+round)
+      tip = git(work,'rev-parse','HEAD')
+      requireSafe(git(work,'show','-s','--format=%P',tip)===parents)
+      clean(work,tip)
+      const review = join(dir,'inspection-'+round)
+      git(root,'worktree','add','--detach',review,tip)
+      try {
+        const checks = await inspect(review,config,base,tip,signal)
+        const save = (stage,row)=>writeFileSync(join(dir,round+'-'+stage+'.json'),JSON.stringify(row),{flag:'wx',mode:0o600})
+        save('check',checks)
+        if (!checks.ok) {
+          problems = '本地检查失败，请在工作树复现并修复。'
+          continue
+        }
+        const reply = await invoke({...input,cwd:review,role:'review',head:tip,
+          diff:git(review,'diff','--stat',base,tip),checks:JSON.stringify(checks)})
+        clean(review,tip)
+        const findings = reviewProblems(reply?.text,tip,ticket.body)
+        save('review',{head:tip,findings,evidence:reply?.text})
+        if (findings.length) {
+          problems = findings.join('\n').slice(0,24000)
+          continue
+        }
+        clean(work,tip)
+        requireSafe(digest(await authorized())===digest(grant))
+        signal?.throwIfAborted()
+        const record = {...ref,...grant,phase:'intent',kind:'review',parents,round,next:tip,
+          check:digest(checks),review:digest([tip,reply.text])}
+        git(root,'update-ref','--no-deref',repairRef(ref,round),tip,'')
+        log.save(record)
+        origin.push(tip)
+        requireSafe(origin.confirmed(tip))
+        log.save({...record,phase:'confirmed'})
+        git(root,'worktree','remove',work)
+        return {status:'repaired',number,previousHead:head,head:tip,round}
+      } finally { git(root,'worktree','remove',review) }
+    }
+    return {status:'held',number,head,reason:'review-repair-exhausted'}
+  } finally { release() }
 }

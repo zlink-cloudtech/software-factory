@@ -8,7 +8,7 @@ import {serveWorkers,runWorker} from './worker.mjs'
 import {acquire,developIssue,verifyRemoteCandidate} from './engine.mjs'
 import {packageCandidate,acceptCandidate} from './candidate.mjs'
 import {scanBacklog,readBacklogIssue,syncBacklogStatus,addMergeLabel} from './backlog.mjs'
-import {repairCandidate,recoverRepair} from './repair.mjs'
+import {repairCandidate,recoverRepair,repairReview,baselineMerge} from './repair.mjs'
 import {deliveryScan} from './delivery.mjs'
 import {githubPR} from './pull-request.mjs'
 import {gitlabPR} from './adapters/gitlab-pr.mjs'
@@ -206,6 +206,21 @@ export function control(root,config,options={}) {
     return errors
   }
 
+  async function repair(number,head,feedback) {
+    const job = jobs().find(j=>j.state==='candidate' && j.result?.pr?.published &&
+      j.result.pr.number===number && j.result.pr.head===head)
+    requireCondition(job && await fresh(job.issue),'Expected the current published Issue, PR and head')
+    const target=base()
+    const sourceBranch='factory/'+jobId(job)+'-'+job.result.head.slice(0,12)
+    const settings = {...config,runner:job.team.agent}
+    const result = await repairReview(root,store,config,{number,head,base:target,sourceBranch,issue:job.issue,feedback},
+      {...api,invoke:invokeFor(settings,job.team),beforeSubmit:async()=>await fresh(job.issue) && target===base() &&
+        jobs().some(j=>j.state==='candidate' && j.issue.key===job.issue.key && j.fence===job.fence &&
+          j.result?.pr?.number===number && j.result.pr.head===head)})
+    if (result.status==='repaired') queue.repaired(job.issue.key,job.fence,head,result.head)
+    return result
+  }
+
   async function deliver() {
     requireCondition(config.delivery.autoMerge===true,'Explicit delivery.autoMerge opt-in required')
     unchanged()
@@ -217,7 +232,8 @@ export function control(root,config,options={}) {
       const previous = linked.result.pr.head
       if (linked.state==='candidate' && previous!==head && sourceBranch && target) {
         const recovered = recoverRepair(root,store,config,{number,head:previous,base:target,sourceBranch},{signal})
-        if (recovered?.head!==head || recovered.previousHead!==previous) return false
+        if ((recovered?.head!==head || recovered.previousHead!==previous) &&
+            !baselineMerge(root,previous,head,target)) return false
         queue.repaired(linked.issue.key,linked.fence,previous,head)
         linked.result.pr.head = head
       }
@@ -231,7 +247,17 @@ export function control(root,config,options={}) {
         sourceBranch:'factory/'+jobId(j)+'-'+j.result.head.slice(0,12)
       }))
       const rows = await timed('delivery','scan',()=> (options.deliver ?? deliveryScan)(root,store,config,
-        {...api,tracked,escalate:options.escalate,beforeWrite:unchanged,beforeSubmit}))
+        {...api,tracked,escalate:options.escalate,beforeWrite:unchanged,beforeSubmit,
+          acceptBaseline(expected,remote) {
+            const job=jobs().find(j=>j.state==='candidate' && j.result?.pr?.number===expected.number &&
+              j.result.pr.head===expected.head)
+            unchanged()
+            if (!job || !baselineMerge(root,expected.head,remote.head,base())) return false
+            git(root,'merge-base','--is-ancestor',remote.mergeCommit,base())
+            git(root,'merge-base','--is-ancestor',remote.head,remote.mergeCommit)
+            queue.repaired(job.issue.key,job.fence,expected.head,remote.head)
+            return true
+          }}))
       for (const row of rows) {
         config.telemetry?.record({pipeline:'delivery',stage:row.status==='merged'?'merge':'gate',
           ok:!['blocked','needs-human'].includes(row.status)})
@@ -240,7 +266,7 @@ export function control(root,config,options={}) {
             j.result.pr.number===row.number && j.result.pr.head===row.head)
           if (!owner || row.sourceBranch!=='factory/'+jobId(owner)+'-'+owner.result.head.slice(0,12)) continue
           const fixed = await timed('development','repair',()=>repairCandidate(root,store,config,row,
-            {...api,invoke:invokeFor({...config,runner:owner.team.agent,runners:{}},owner.team),beforeWrite:unchanged,beforeSubmit}))
+            {...api,issue:owner.issue,invoke:invokeFor({...config,runner:owner.team.agent,runners:{}},owner.team),beforeWrite:unchanged,beforeSubmit}))
           if (fixed.status==='repaired') queue.repaired(owner.issue.key,owner.fence,fixed.previousHead,fixed.head)
           row.repairStatus = fixed.status
         }
@@ -296,7 +322,7 @@ export function control(root,config,options={}) {
       release()
     }
   }
-  return {scan,deliver,start,status:()=>jobs().map(brief),
+  return {scan,deliver,repair,start,status:()=>jobs().map(brief),
     scanOnce:async()=>{const unlock=acquire(root,'pipeline-scheduler');try{return await scan()}finally{unlock()}},
     connect:args=>runWorker({...args,signal,execute}),
     reconcile(key,action,fence) {
