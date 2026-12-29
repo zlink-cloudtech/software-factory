@@ -8,7 +8,7 @@ import {acquire,check,checkDocuments,checkEnvironment,clean,gate} from './engine
 import {docPolicy} from './doc-policy.mjs'
 import {checkGovernance} from './docs-governance.mjs'
 import {reviewRequired,reviewProblems} from './review-gate.mjs'
-import {proposalFor,restrictedFiles} from './adapters/maintenance.mjs'
+import {proposalFor,restrictedFiles,descriptionsOnly} from './adapters/maintenance.mjs'
 import {deliveryAdapter} from './adapters/delivery.mjs'
 import {verifyRepair} from './delivery.mjs'
 import {withoutApprovalKeys} from './approval.mjs'
@@ -100,6 +100,12 @@ function repairGate(cwd,config,refs,proposal) {
   const files=run(cwd,'diff','--no-renames','--name-only','-z',...refs,'--').split('\0').filter(Boolean)
   const protectedFiles=restrictedFiles(config,files)
   requireSafe(protectedFiles.every(file=>proposal.paths.includes(file)))
+  if (files.includes('teams/standard.json')) {
+    const [before,after]=refs[0]==='--cached' ? [refs[1],''] : refs
+    const team = rev=>JSON.parse(run(cwd,'show',rev+':teams/standard.json'))
+    requireSafe(!run(cwd,'diff','--summary',...refs,'--','teams/standard.json') &&
+      descriptionsOnly(team(before),team(after)))
+  }
   return changes
 }
 
@@ -112,7 +118,18 @@ async function inspect(cwd,config,base,head,signal,proposal) {
     requireSafe(checkGovernance(cwd,policy,{base,paired}).ok)
   const result = await check(cwd,config.check,config.checkTimeoutMs ?? 300000,signal,checkEnvironment([]))
   clean(cwd,head)
-  return {head,ok:result.ok,code:result.code,timedOut:result.timedOut}
+  const receipt={head,ok:result.ok,code:result.code,timedOut:result.timedOut}
+  if (!result.ok) {
+    // Only tracked test locations, never raw test output or assertion values.
+    const tracked=new Set(run(cwd,'ls-files','-z','--','test').split('\0'))
+    const locations = new Set()
+    for (const [,file,position] of result.output.matchAll(/^test at (test\/[\w./-]{1,150}\.test\.[cm]?js)(:\d{1,8}:\d{1,8})\r?$/gm)) {
+      if (tracked.has(file)) locations.add(file+position)
+      if (locations.size===10) break
+    }
+    if (locations.size) receipt.locations=[...locations]
+  }
+  return receipt
 }
 
 async function prepare(root,config,record,dir,save,limit,options) {
@@ -154,7 +171,10 @@ async function prepare(root,config,record,dir,save,limit,options) {
       try {
         const checks = await inspect(review,config,base,tip,signal)
         record.check = digest(checks)
-        if (!checks.ok) continue
+        if (!checks.ok) {
+          if (checks.locations) feedback+=' '+JSON.stringify(checks.locations)
+          continue
+        }
         signal?.throwIfAborted()
         const reply = await invoke({...task,cwd:review,head:tip,role:'review',round,diff:diff(tip),checks:JSON.stringify(checks)})
         requireSafe(typeof reply?.text==='string' && reply.text.trim())
@@ -412,7 +432,7 @@ export async function repairReview(root,store,config,request,options={}) {
         const save = (stage,row)=>writeFileSync(join(dir,round+'-'+stage+'.json'),JSON.stringify(row),{flag:'wx',mode:0o600})
         save('check',checks)
         if (!checks.ok) {
-          problems = '本地检查失败，请在工作树复现并修复。'
+          problems = '本地检查失败，请在工作树复现并修复。'+JSON.stringify(checks)
           continue
         }
         const reply = await invoke({...input,cwd:review,role:'review',head:tip,feedback:problems,

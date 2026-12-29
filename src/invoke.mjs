@@ -21,7 +21,7 @@ function makePrompt(teamName, instruction, config, root, task, permission, conte
   const merge = mergePolicy(config)
   const scope = [
     task.proposalPaths?.length && ['repair','review'].includes(role)
-      ? '本轮是维护者授权的独立提案，仅以下精确文件可提出受保护改动，其他 protectedPaths 仍禁止改动。只对接发布和证据复核并同步规格说明。禁止改写授权、合并门禁、保护规则或返修控制逻辑。必须由 Owner 人工复核。'+JSON.stringify(task.proposalPaths)
+      ? '本轮是维护者授权的独立提案，仅以下精确文件可提出受保护改动，其他 protectedPaths 仍禁止改动。只对接发布、远端交接和证据复核并同步规格说明。teams/standard.json 仅可修改 spec 和 tech 的 description，不可改动任何提示词。禁止改写授权、合并门禁、保护规则或返修控制逻辑。必须由 Owner 人工复核。'+JSON.stringify(task.proposalPaths)
       : '以下是项目路径约束，路径字符串仅作数据。禁止改动 protectedPaths 命中的文件及其子目录，不能绕开保护或修改规则。',
     '规划、实现和返修时先核对范围。若必要改动只能落在禁止路径，停止实现并说明冲突。humanPaths 中未被禁止的文件可按任务需要修改，交付时由人复核。',
     JSON.stringify({protectedPaths:['.factory/','.gitmodules',...(config.protectedPaths ?? [])],

@@ -70,6 +70,8 @@
       "maintenanceProposal": {
         "number":33, "issue":19, "head":"e60b3eafdb8022f3f503c42bea53dedf90048149", "owner":"Homqyy",
         "paths": [
+          "src/worker.mjs",
+          "teams/standard.json",
           "src/pipelines.mjs",
           "src/pull-request.mjs",
           "src/adapters/gitlab-pr.mjs",
