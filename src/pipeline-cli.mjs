@@ -33,10 +33,12 @@ export function trustedProject(root,config) {
 
 export async function pipelineCommand(command,args,{root,loadConfig,loadTeam,signal,telemetry,print}) {
   const flags = {
+    pipeline:{resume:{type:'string'}},
     start:{scheduler:{type:'boolean'},roster:{type:'string'},port:{type:'string'},host:{type:'string'},cert:{type:'string'},key:{type:'string'}},
     worker:{id:{type:'string'},'token-file':{type:'string'},once:{type:'boolean'}},
   }
   const {values,positionals} = parseArgs({args,options:flags[command] ?? {},allowPositionals:true})
+  if (values.resume!==undefined) guard(positionals[0]==='repair' && /^[0-9a-f]{40}$/.test(values.resume),'Expected a repair checkpoint SHA')
   const config = loadConfig()
   pipelinePolicy(config)
   const team = loadTeam(config.team ?? 'standard')
@@ -69,7 +71,7 @@ export async function pipelineCommand(command,args,{root,loadConfig,loadTeam,sig
   trustedProject(root,config)
   if (command==='pipeline' && action==='repair' && positionals.length===4) {
     guard(/^[1-9][0-9]*$/.test(key) && /^[0-9a-f]{40}$/.test(fence),'Expected PR number and exact head')
-    const result=await ctrl.repair(Number(key),fence,file(positionals[3]))
+    const result=await ctrl.repair(Number(key),fence,file(positionals[3]),values.resume)
     if (result.status!=='repaired') process.exitCode=1
     return print(result)
   }

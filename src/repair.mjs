@@ -2,7 +2,7 @@
 // merge. A recorded push intent can only be reconciled, never replayed.
 import {execFileSync} from 'node:child_process'
 import {createHash,randomUUID} from 'node:crypto'
-import {lstatSync,mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs'
+import {lstatSync,mkdirSync,readFileSync,readdirSync,renameSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {acquire,check,checkDocuments,checkEnvironment,clean,gate} from './engine.mjs'
 import {docPolicy} from './doc-policy.mjs'
@@ -268,6 +268,42 @@ export async function repairCandidate(root,store,config,request,options={}) {
   }
 }
 
+// A checkpoint is only a source tree, never a receipt for the next attempt.
+// Read the exact object and a completed inspection from this PR's private
+// journal. Never copy a worker directory, index or any uncommitted files.
+function checkpointTree(root,config,log,ref,checkpoint,git) {
+  const {head,base} = ref
+  requireSafe(sha(checkpoint) && checkpoint!==head)
+  const [first,second,...extra] = git(root,'show','-s','--format=%P',checkpoint).split(' ')
+  requireSafe(first===head && !extra.length)
+  if (second) git(root,'merge-base','--is-ancestor',second,base)
+  requireSafe(git(root,'merge-base',head,base)!==head)
+  const subject = git(root,'show','-s','--format=%s',checkpoint)
+  const round = subject.slice(-1)
+  requireSafe(/^[1-5]$/.test(round) && subject==='factory('+repairId(ref)+'): review repair '+round)
+  const found = readdirSync(log.dir,{withFileTypes:true}).some(entry=>{
+    if (!entry.isDirectory() || !/^[a-f0-9-]{36}$/.test(entry.name)) return false
+    const file=join(log.dir,entry.name,round+'-check.json')
+    const stat=lstatSync(file,{throwIfNoEntry:false})
+    if (!stat?.isFile() || stat.nlink!==1 || stat.size>8192 || (stat.mode&0o077)) return false
+    const row=JSON.parse(readFileSync(file,'utf8'))
+    return row.head===checkpoint && typeof row.ok==='boolean'
+  })
+  requireSafe(found)
+  const priorBase = second ?? git(root,'merge-base',head,base)
+  gate(root,config.protectedPaths??[],[priorBase,checkpoint])
+  let output
+  try { output=git(root,'merge-tree','--write-tree','--name-only',checkpoint,base) }
+  catch (error) {
+    if (error.status!==1 || typeof error.stdout!=='string') throw error
+    output=error.stdout
+  }
+  const [tree,...files] = output.split('\n\n')[0].split('\n')
+  requireSafe(sha(tree))
+  gate(root,config.protectedPaths??[],[base,tree])
+  return {tree,conflicts:files.join('\n')}
+}
+
 // An explicit operator request may address missing acceptance criteria on a
 // green PR. Use the existing PR ref, never amend a published commit. Keep
 // review evidence and unpublished attempts local to this one head and base.
@@ -296,6 +332,7 @@ export async function repairReview(root,store,config,request,options={}) {
     const log = journal(store,key)
     requireSafe(!log.previous || (log.previous.phase==='confirmed' && log.previous.next===head) ||
       (log.previous.phase==='failed' && log.previous.head===head))
+    const checkpoint = request.resume===undefined ? undefined : checkpointTree(root,config,log,ref,request.resume,git)
     const dir = join(log.dir,randomUUID())
     mkdirSync(dir,{mode:0o700})
     const work = join(dir,'work')
@@ -310,10 +347,16 @@ export async function repairReview(root,store,config,request,options={}) {
       }
       requireSafe(git(work,'rev-parse','MERGE_HEAD')===base)
     }
+    if (checkpoint) {
+      // Restore the inspected tree only in this new private worktree. Preserve
+      // MERGE_HEAD for the real PR + current base commit, never the scratch tip.
+      git(work,'read-tree','--reset','-u',checkpoint.tree)
+      conflicts = checkpoint.conflicts
+    }
     const parents = merge ? head+' '+base : head
     const ticket = {id:repairId(ref),kind:'software',type:issue.type??'feat',entry:'product',
       title:issue.title,body:issue.body,dependsOn:[]}
-    const task = {ticket,base,signal,attempt:1,spec:JSON.stringify({number,feedback,conflicts})}
+    const task = {ticket,base,signal,attempt:1,spec:JSON.stringify({number,feedback,conflicts,resume:request.resume})}
     let tip = head, problems = ''
     const limit = Math.min(config.pipelines.delivery.reviewRounds??3,5)
     requireSafe(positive(limit))
@@ -343,7 +386,7 @@ export async function repairReview(root,store,config,request,options={}) {
           problems = '本地检查失败，请在工作树复现并修复。'
           continue
         }
-        const reply = await invoke({...input,cwd:review,role:'review',head:tip,
+        const reply = await invoke({...input,cwd:review,role:'review',head:tip,feedback:problems,
           diff:git(review,'diff','--stat',base,tip),checks:JSON.stringify(checks)})
         clean(review,tip)
         const findings = reviewProblems(reply?.text,tip,ticket.body)
@@ -366,6 +409,6 @@ export async function repairReview(root,store,config,request,options={}) {
         return {status:'repaired',number,previousHead:head,head:tip,round}
       } finally { git(root,'worktree','remove',review) }
     }
-    return {status:'held',number,head,reason:'review-repair-exhausted'}
+    return {status:'held',number,head,checkpoint:tip,reason:'review-repair-exhausted'}
   } finally { release() }
 }
