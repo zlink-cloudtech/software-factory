@@ -99,13 +99,14 @@ async function retry(dir,adapter,options,ref,item) {
   const file = join(dir,'retry-'+digest([ref.number,ref.head])+'.json')
   const jobs = read(file)??[]
   check(Array.isArray(jobs) && jobs.every(positive),'invalid-receipt')
-  if (jobs.includes(item.job)) return {...ref,status:'reconciling',reason:'retry-unconfirmed'}
-  if (jobs.length>=3) return {...ref,status:'needs-human',reason:'retry-limit'}
+  const pending = item.retryJobs ?? [item.job]
+  check(pending.length && pending.every(positive))
+  if (pending.some(id=>jobs.includes(id))) return {...ref,status:'reconciling',reason:'retry-unconfirmed'}
+  if (jobs.length+pending.length>3) return {...ref,status:'needs-human',reason:'retry-limit'}
   await verify(adapter,options,ref,item)
-  save(file,[...jobs,item.job])
+  save(file,[...jobs,...pending])
   try {
-    const result = await adapter.retry(item.job)
-    check(positive(result.id) && result.id!==item.job)
+    check(await adapter.retry(item.job,item.retryRun)===true)
     return {...ref,status:'waiting',reason:'infrastructure',attempt:jobs.length+1}
   } catch { return {...ref,status:'reconciling',reason:'retry-unconfirmed'} }
 }

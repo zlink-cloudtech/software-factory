@@ -22,9 +22,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [22, 24]
-    runs-on: ${{ matrix.os }}
+    # Keep the required check names stable. Retry on a separate hosted pool
+    # when ARM runners are unavailable, with the same macOS and Node versions.
+    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt > 1 && 'macos-26-intel' || matrix.os }}
     timeout-minutes: 20
     steps:
+      - name: Record runner architecture
+        run: echo "Attempt $GITHUB_RUN_ATTEMPT · $RUNNER_OS $RUNNER_ARCH · Node ${{ matrix.node }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v6
         with:
           persist-credentials: false

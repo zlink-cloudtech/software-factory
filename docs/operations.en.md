@@ -64,7 +64,7 @@ Before starting, check that the branch matches `baseBranch`, the worktree is cle
 
 - **One batch.** `factory run` exits after processing available tickets. Exit code 1 indicates that at least one ticket is `held`, `failed`, `needs-human`, or `needs-clarification`. Tickets in `rejected`, `pr-ready`, or `pr-open` alone do not cause a nonzero exit.
 - **Continuous intake.** `factory run --watch` keeps polling. Press Ctrl+C to stop. Exit codes for `SIGINT` and `SIGTERM` are 130 and 143 respectively.
-- **Monitor progress.** In another terminal, run `factory web --port 0` and open the printed local address. The default port is 4317. Use 0 for automatic selection. The server listens on `127.0.0.1` only, with the board at `/` and read-only JSON at `/api/board`. Titles are visible. Bodies and raw logs are hidden.
+- **Monitor progress.** Run `factory web` from any directory and open the printed local address. The default view includes [all projects registered under one storage root](storage.en.md#board). For a single project and its configuration, run `factory web --current` at the project root. The default port is 4317. Use `--port 0` for automatic selection. The server listens on `127.0.0.1` only, with the board at `/` and read-only JSON at `/api/board`. Titles are visible. Bodies and raw logs are hidden.
 
 ### Move checked tickets to board history
 

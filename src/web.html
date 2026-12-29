@@ -100,6 +100,8 @@ function detail(t){
  if(t.projectId)box.prepend(node('span',projectName(t.projectId),'project'))
  if(t.issueNumber)box.append(field('Issue','#'+t.issueNumber))
  if(t.history)box.append(field('本机历史标注',historyLabel(t.history)),small('保留原始状态与执行记录。'))
+ if(t.blocker==='protected-path')box.append(field('拦截原因','改动涉及受保护路径，请核对项目的 protectedPaths 和本次差异。'))
+ if(t.blocker==='build-timeout')box.append(field('失败原因','实现阶段超时，请核对工作树和执行进程，再决定是否重试。'))
  if(t.review||t.approval)box.append(field('历史评审 / 机器人审批',(t.review||'—')+' / '+(t.approval||'—')))
  if(t.needsHuman)box.append(field('工单要求','必须人工确认'))
  if(t.state==='needs-clarification'){
