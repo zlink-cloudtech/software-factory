@@ -294,3 +294,83 @@ test('review evidence binds the commit, all criteria and every significant findi
   assert.ok(problems().length)
   assert.ok(reviewProblems('PASS',head,'').length)
 })
+
+test('resuming a checked repair revalidates the PR, integrates main and never publishes old attempts',operator,async t=>{
+  const {repairReview}=await import('../src/repair.mjs')
+  const f=fixture(t)
+  f.config.pipelines.delivery={reviewEvidence:true,reviewRounds:1}
+  const request={...f.request,issue:issueForReview(),feedback:'fix'}
+  let grant=90
+  const opts={...f.options,authorize:async()=>({grant:89,repair:grant})}
+  const run=fields=>repairReview(f.root,f.store,f.config,{...request,...fields},opts)
+  const {checkpoint,status}=await run()
+  assert.equal(status,'held')
+  assert.equal(checkpoint,git(f.work[0],'rev-parse','HEAD'))
+  writeFileSync(join(f.work[0],'feature'),'uncommitted')
+  await assert.rejects(run({resume:f.request.head}))
+  const forged=git(f.root,'commit-tree',checkpoint+'^{tree}','-p',request.head,'-m',
+    'factory(repair-5-'+request.head.slice(0,12)+'): review repair 2')
+  await assert.rejects(run({resume:forged}))
+  grant=undefined
+  await assert.rejects(run({resume:checkpoint}))
+  assert.equal(f.work.length,1)
+  assert.equal(f.pushes.length,0)
+  grant=91
+  writeFileSync(join(f.root,'unrelated'),'keep new base')
+  git(f.root,'add','.')
+  git(f.root,'commit','-m','new base')
+  git(f.root,'push','origin','main')
+  const base=git(f.root,'rev-parse','main')
+  opts.invoke=async input=>{
+    if(input.role==='repair'){
+      assert.equal(readFileSync(join(input.cwd,'feature'),'utf8'),'fixed')
+      assert.equal(readFileSync(join(input.cwd,'unrelated'),'utf8'),'keep new base')
+      writeFileSync(join(input.cwd,'verified'),'another repair')
+    }
+    const result=await f.options.invoke(input)
+    return input.role==='review'?{text:JSON.stringify({head:input.head,coverage:[{id:'AC1',status:'verified',evidence:'fixed'}],findings:[]})}:result
+  }
+  const done=await run({resume:checkpoint,base})
+  assert.equal(done.status,'repaired')
+  assert.equal(git(f.root,'show','-s','--format=%P',done.head),request.head+' '+base)
+  assert.equal(f.tip(),done.head)
+  assert.deepEqual(f.roles,['repair','review','repair','review'])
+  assert.equal(f.pushes.length,1)
+  assert.equal(readFileSync(join(f.work[0],'feature'),'utf8'),'uncommitted')
+})
+
+test('resume a merge repair after main changes without carrying old permissions',operator,async t=>{
+  const {repairReview}=await import('../src/repair.mjs')
+  const f=fixture(t)
+  f.config.pipelines.delivery={reviewEvidence:true,reviewRounds:1}
+  function advance(value){
+    writeFileSync(join(f.root,'shared'),value+'\n')
+    git(f.root,'add','.')
+    git(f.root,'commit','-m','new base '+value)
+    git(f.root,'push','origin','main')
+    return git(f.root,'rev-parse','main')
+  }
+  const req={...f.request,base:advance('first'),issue:issueForReview(),feedback:'fix'}
+  const opts={...f.options,authorize:async()=>({grant:89,repair:90}),invoke:async input=>{
+    if(input.role==='repair') writeFileSync(join(input.cwd,'shared'),'candidate\n')
+    return f.options.invoke(input)
+  }}
+  const held=await repairReview(f.root,f.store,f.config,req,opts)
+  const next={...req,base:advance('second'),resume:held.checkpoint}
+  f.config.protectedPaths=['shared']
+  await assert.rejects(repairReview(f.root,f.store,f.config,next,opts),/Protected path/)
+  assert.equal(f.work.length,1)
+  f.config.protectedPaths=[]
+  opts.invoke=async input=>{
+    if(input.role==='repair'){
+      assert.equal(JSON.parse(input.spec).conflicts,'shared')
+      assert.match(readFileSync(join(input.cwd,'shared'),'utf8'),/<<<<<<<[\s\S]*candidate[\s\S]*second/)
+      writeFileSync(join(input.cwd,'shared'),'resolved\n')
+    }
+    return f.options.invoke(input)
+  }
+  const result=await repairReview(f.root,f.store,f.config,next,opts)
+  assert.equal(result.status,'held')
+  assert.equal(git(f.root,'show','-s','--format=%P',result.checkpoint),next.head+' '+next.base)
+  assert.equal(f.pushes.length,0)
+})

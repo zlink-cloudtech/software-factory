@@ -93,6 +93,8 @@ For GitHub projects using structured reviews, verify that the Issue is still rea
 
 The repair worker integrates the base and resolves conflicts in an isolated worktree. Tests and independent review must pass before fast-forwarding the original branch. The default budget is three rounds. Set `pipelines.delivery.reviewRounds` to a value from 1 to 5. Check and review the new commit again. For a GitHub branch update the factory verifies both parents and recomputes the conflict-free merge tree locally. Rebases and extra edits are ineligible.
 
+After the round budget runs out, the command returns a local `checkpoint` commit. An operator can inspect the results, update the feedback and append `--resume <SHA>` to the command. Only inspected local repairs for that PR and the same remote head qualify. The factory integrates the latest base in a fresh worktree. Uncommitted changes, test results and approvals do not carry over. Each new attempt requires fresh authorization, scope checks, tests and independent review.
+
 <a id="recovery"></a>
 
 ## Troubleshoot development jobs

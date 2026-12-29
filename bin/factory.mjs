@@ -101,7 +101,7 @@ const HELP = `软件工厂 factory —— 项目命令在目标项目根目录�
   factory bots                                          只读离线检查本机 Orca 机器人的身份与技能是否与安装记录一致
   factory planning run [--watch]                         启用流水线时，建 Issue 后等待人工授权
   factory scan                                           扫描人工就绪的 Issue
-  factory pipeline repair <PR> <head> <反馈文件绝对路径>    在原 PR 返修验收缺口，反馈文件须为私有文件
+  factory pipeline repair <PR> <head> <反馈文件绝对路径> [--resume <SHA>]    用私有反馈文件返修，可从已检查的候选续修
   factory pipeline status                                查看开发任务与租约
   factory pipeline retry|cancel <key> <fence>             核对现场后恢复或取消
   factory development run                                拉取并执行一批开发任务

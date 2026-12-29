@@ -206,14 +206,14 @@ export function control(root,config,options={}) {
     return errors
   }
 
-  async function repair(number,head,feedback) {
+  async function repair(number,head,feedback,resume) {
     const job = jobs().find(j=>j.state==='candidate' && j.result?.pr?.published &&
       j.result.pr.number===number && j.result.pr.head===head)
     requireCondition(job && await fresh(job.issue),'Expected the current published Issue, PR and head')
     const target=base()
     const sourceBranch='factory/'+jobId(job)+'-'+job.result.head.slice(0,12)
     const settings = {...config,runner:job.team.agent}
-    const result = await repairReview(root,store,config,{number,head,base:target,sourceBranch,issue:job.issue,feedback},
+    const result = await repairReview(root,store,config,{number,head,base:target,sourceBranch,issue:job.issue,feedback,resume},
       {...api,invoke:invokeFor(settings,job.team),beforeSubmit:async()=>await fresh(job.issue) && target===base() &&
         jobs().some(j=>j.state==='candidate' && j.issue.key===job.issue.key && j.fence===job.fence &&
           j.result?.pr?.number===number && j.result.pr.head===head)})
