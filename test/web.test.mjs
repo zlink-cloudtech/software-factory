@@ -88,6 +88,67 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   assert.equal(readFileSync(queue, 'utf8').includes('SECRET'), true)
 })
 
+test('board history is project-local, read-only and expires when a ticket changes', async t => {
+  const root = workspace(t)
+  const api = await start(t, root, {}, true) + '/api/board'
+  const read = async () => (await fetch(api)).json()
+  const updatedAt = new Date().toISOString()
+  const held = { state: 'held', attempt: 2, updatedAt }
+  const records = []
+  for (const name of ['one', 'two']) {
+    const dir = join(root, name)
+    mkdirSync(dir)
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0)
+    const old = { ...add(dir, { id: 'OLD', title: name }), ...held }
+    const store = storage(dir)
+    saveTicket(store, old)
+    records.push({ dir, store, old })
+  }
+  const { dir, store, old } = records[0]
+  const notes = { OLD: { ...held, reason: 'superseded', by: 'PLAN', comment: 'SECRET' } }
+  for (const [id, state, reason] of [
+    ['PLAN', 'planned', 'delivered'], ['CHECK', 'held', 'verify'], ['DONE', 'merged', 'closed'],
+    ['WORK', 'running', 'delivered'], ['WAIT', 'needs-human', 'delivered'], ['BAD', 'failed', 'SECRET']
+  ]) {
+    const ticket = add(dir, { id, title: id })
+    saveTicket(store, { ...ticket, ...held, state, issue: { number: id === 'PLAN' ? 18 : 'SECRET', url: 'SECRET' } })
+    notes[id] = { ...held, state, reason, pr: 9 }
+  }
+  const file = join(store.dir, 'board-history.json')
+  const update = () => writeFileSync(file, JSON.stringify(notes))
+  update()
+  const data = await read()
+  assert.doesNotMatch(JSON.stringify(data), /SECRET/)
+  assert.equal(data.stats.total, 8)
+  assert.equal(data.currentStats.total, 4)
+  assert.equal(data.historyStats.total, 4)
+  assert.equal(data.currentStats.held, 1)
+  const first = data.tickets.find(row => row.id === 'OLD' && row.title === 'one')
+  assert.deepEqual(first.history, { reason: 'superseded', by: 'PLAN' })
+  assert.deepEqual(data.tickets.find(row => row.id === 'CHECK').history, { reason: 'verify', pr: 9 })
+  assert.equal(data.tickets.find(row => row.id === 'PLAN').issueNumber, 18)
+  const filtered = await (await fetch(api + '?project=' + first.projectId)).json()
+  assert.equal(filtered.currentStats.held, 0)
+  assert.equal(filtered.historyStats.held, 2)
+  for (const change of [{ attempt: 3 }, { state: 'failed' }, { updatedAt: '2020-01-01T00:00:00.000Z' }]) {
+    saveTicket(store, { ...old, ...change })
+    assert.equal((await read()).historyStats.total, 3)
+  }
+  saveTicket(store, old)
+  notes.OLD.by = 'UNKNOWN'
+  notes.PLAN.pr = 'SECRET'
+  update()
+  assert.equal((await read()).historyStats.total, 2)
+  writeFileSync(file, '{')
+  assert.equal((await read()).historyStats, undefined)
+  rmSync(file)
+  writeFileSync(join(root, 'linked'), JSON.stringify(notes))
+  symlinkSync(join(root, 'linked'), file)
+  assert.equal((await read()).historyStats, undefined)
+  rmSync(file)
+  assert.equal((await read()).stats.held, 3)
+})
+
 test('blocker categories are limited to known failures in the current attempt', async t => {
   const root = workspace(t)
   const api = await start(t, root) + '/api/board'
