@@ -99,6 +99,8 @@ Depends on: none
 
 常规 `protectedPaths` 不变。仅当已合并的项目治理配置 `pipelines.delivery.maintenanceProposal` 同时指定 GitHub PR、来源提交、Issue、Owner 和精确文件清单，操作员才能在续修命令上追加 `--maintenance`。清单只能从发布、远端交接、返修与规格说明的固定文件中选择，不接受目录或通配符。`teams/standard.json` 只允许更新 `spec` 和 `tech` 的 `description`。引擎会比对其余字段，拒绝提示词或其他岗位变更。不得改变授权、保护或交付规则。操作员须保持原有两个标签有效，内容、分支、基线或授权发生变化时停止并核对。
 
+清单中的 `src/shared-skills.mjs` 和 `src/adapters/targets.mjs` 只允许原位调整四处规格流程说明，以及在 CLI 类型清单末尾追加 research。引擎核对原文所在行、纯文本格式、只读约束和派单格式优先规则，拒绝表达式、换行、权限和其他生成逻辑变更。Owner 仍须核对说明含义和生成结果。
+
 维护者提案必须由工厂产生，只有与原始授权、候选、检查和独立评审回执相符的提交才可进入交付。指定 Owner 必须亲自按上文方式对本次提交自审。普通审批、旧审查或标签不替代该确认。平台检查和阻塞意见继续生效。当前授权仅限 #33，其他 PR 仍按项目保护规则处理。
 
 <a id="recovery"></a>

@@ -99,6 +99,8 @@ On local test failure the check receipt retains up to ten matching tracked test 
 
 Regular `protectedPaths` remain unchanged. An operator may append `--maintenance` to a resume command only when merged project policy `pipelines.delivery.maintenanceProposal` pins a GitHub PR, source commit, Issue, Owner and exact filenames. Select from a fixed set of publishing, remote handoff, repair and specification source files. In `teams/standard.json` only the `description` fields for `spec` and `tech` may change. The engine compares all other fields and rejects edits to prompts or other roles. Directories and wildcards are invalid. Authorization, protection and delivery rules must remain intact. Retain both grants. Stop and check if the content, branch, base or grants change.
 
+When listed, `src/shared-skills.mjs` and `src/adapters/targets.mjs` allow only in-place edits to four specification guidance strings and appending research to the CLI type list. The engine checks the original lines, plain text format, read-only boundary and assignment format precedence. It rejects expressions, line breaks, permission changes and other generator edits. The Owner must still review the meaning and generated output.
+
 The factory must produce the proposal. Delivery requires matching original authorization, candidate, test and independent review receipts. The designated Owner must personally review this exact commit using the self-review procedure above. Ordinary approvals, old reviews and labels cannot replace this confirmation. Platform checks and blocking feedback still apply. The current grant covers only #33. Other PRs retain all project protections.
 
 <a id="recovery"></a>

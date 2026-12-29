@@ -477,3 +477,46 @@ test('failed inspections expose only tracked test locations in repair feedback',
   assert.doesNotMatch(feedback[1],/untracked|private diagnostic/)
   assert.equal(f.pushes.length,0)
 })
+
+test('maintenance limits generator proposals to the original specification slots',operator,async t=>{
+  const {repairReview}=await import('../src/repair.mjs')
+  const {guidanceOnly}=await import('../src/adapters/maintenance.mjs')
+  const f=fixture(t)
+  const path='src/shared-skills.mjs', target='src/adapters/targets.mjs'
+  const guide="export const guide = [\n    '需求拆解按 factory-spec 起草。当前派单规定的 JSON 格式优先。',\n    '其他',\n]\n"
+  const updated=guide.replace('起草','起草和校验')
+  const cli='    `${cli} add <id> <title> <body> [--type feat|bug|doc|refactor]`,'
+  const stages="    '若派单标明需求拆解阶段，按原流程。所有这些阶段只读，禁止修改代码与代答。',"
+  assert.ok(guidanceOnly(target,cli,cli.replace('refactor]', 'refactor|research]')))
+  assert.ok(guidanceOnly(target,stages,stages.replace('原流程','指定流程')))
+  assert.equal(guidanceOnly(target,stages,stages.replace('只读','可写')),false)
+  assert.equal(guidanceOnly(target,cli,cli.replace('add','run')),false)
+  assert.equal(guidanceOnly(path,guide,updated.replace('优先','可选')),false)
+  assert.equal(guidanceOnly(path,guide,updated.replace('起草','起草\n')),false)
+  assert.equal(guidanceOnly(path,guide,updated.replace('起草',"'+call()+'")),false)
+  mkdirSync(join(f.root,'src'))
+  writeFileSync(join(f.root,path),guide)
+  git(f.root,'add','.')
+  git(f.root,'commit','-m','guide fixture')
+  git(f.root,'push','origin','main')
+  const base=git(f.root,'rev-parse','main')
+  const proposal={number:5,issue:7,head:f.request.head,paths:[path],owner:'tester'}
+  f.config.protectedPaths=[path]
+  f.config.pipelines.delivery={reviewEvidence:true,ownerSelfReview:true,maintenanceProposal:proposal,reviewRounds:1}
+  const issue={...issueForReview(),number:7,key:'gh:org/repo#7',revision:'version',generation:'grant'}
+  const request={...f.request,base,issue,feedback:'fix'}
+  const opts={...f.options,authorize:async()=>({grant:89,repair:90})}
+  const {checkpoint:resume}=await repairReview(f.root,f.store,f.config,request,opts)
+  function attempt(content) {
+    const invoke=async input=>{
+      if(input.role==='repair') writeFileSync(join(input.cwd,path),content)
+      return f.options.invoke(input)
+    }
+    return repairReview(f.root,f.store,f.config,{...request,resume,maintenance:true},{...opts,invoke})
+  }
+  await assert.rejects(attempt(updated.replace('其他','改写其他指令')))
+  await assert.rejects(attempt(updated.replace('export','throw')))
+  assert.equal((await attempt(updated)).status,'held')
+  assert.equal(f.reviews.length,2)
+  assert.equal(f.pushes.length,0)
+})
