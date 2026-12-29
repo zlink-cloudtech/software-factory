@@ -419,3 +419,61 @@ test('maintenance binds one checkpoint, issue, source, protected filenames, gran
   assert.equal(confirmed(),false)
   assert.deepEqual(f.config.protectedPaths,['src/'])
 })
+
+test('maintenance accepts handoff descriptions but no prompt, role or permission edits',operator,async t=>{
+  const {repairReview}=await import('../src/repair.mjs')
+  const f=fixture(t)
+  const path='teams/standard.json'
+  const team=JSON.parse(readFileSync(new URL('../teams/standard.json',import.meta.url)))
+  mkdirSync(join(f.root,'teams'))
+  writeFileSync(join(f.root,path),JSON.stringify(team))
+  git(f.root,'add','.')
+  git(f.root,'commit','-m','add team')
+  git(f.root,'push','origin','main')
+  const base=git(f.root,'rev-parse','main')
+  const proposal={number:5,issue:7,head:f.request.head,paths:[path,'src/worker.mjs'],owner:'tester'}
+  f.config.protectedPaths=['teams/','src/worker.mjs']
+  f.config.pipelines.delivery={reviewEvidence:true,ownerSelfReview:true,maintenanceProposal:proposal,reviewRounds:1}
+  const issue={...issueForReview(),number:7,key:'gh:org/repo#7',revision:'version',generation:'grant'}
+  const request={...f.request,base,issue,feedback:'fix'}
+  const opts={...f.options,authorize:async()=>({grant:89,repair:90})}
+  const {checkpoint:resume}=await repairReview(f.root,f.store,f.config,request,opts)
+  async function attempt(change) {
+    const next=structuredClone(team)
+    change(next)
+    const invoke=async input=>{
+      if(input.role==='repair') writeFileSync(join(input.cwd,path),JSON.stringify(next))
+      return f.options.invoke(input)
+    }
+    return repairReview(f.root,f.store,f.config,{...request,resume,maintenance:true},{...opts,invoke})
+  }
+  await assert.rejects(attempt(row=>row.roles.spec.prompt='another prompt'))
+  await assert.rejects(attempt(row=>row.roles.approve.description='different'))
+  await assert.rejects(attempt(row=>row.roles.tech.permission='write'))
+  assert.equal((await attempt(row=>row.roles.tech.description='handoff')).status,'held')
+  assert.equal(f.reviews.length,2)
+  assert.equal(f.pushes.length,0)
+})
+
+test('failed inspections expose only tracked test locations in repair feedback',operator,async t=>{
+  const {repairReview}=await import('../src/repair.mjs')
+  const f=fixture(t)
+  f.config.pipelines.delivery={reviewEvidence:true,reviewRounds:2}
+  f.config.check=[process.execPath,'-e',`console.error('test at test/example.test.mjs:2:4')
+    console.error('test at test/untracked.test.mjs:5:7')
+    console.error('private diagnostic')
+    process.exit(1)`]
+  const feedback=[]
+  const invoke=async input=>{
+    feedback.push(input.feedback)
+    mkdirSync(join(input.cwd,'test'),{recursive:true})
+    writeFileSync(join(input.cwd,'test/example.test.mjs'),String(input.round))
+    return f.options.invoke(input)
+  }
+  const result=await repairReview(f.root,f.store,f.config,{...f.request,issue:issueForReview(),feedback:'fix'},
+    {...f.options,invoke,authorize:async()=>({grant:89,repair:90})})
+  assert.equal(result.status,'held')
+  assert.match(feedback[1],/test\/example.test.mjs:2:4/)
+  assert.doesNotMatch(feedback[1],/untracked|private diagnostic/)
+  assert.equal(f.pushes.length,0)
+})
