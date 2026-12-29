@@ -2,7 +2,35 @@
 // revision by trusted project policy. No wildcard or directory grants.
 import {isDeepStrictEqual} from 'node:util'
 
+// The original source selects each slot. Never evaluate a proposed generator.
+const guidance = new Map([
+  ['src/shared-skills.mjs', ['需求拆解按 factory-spec']],
+  ['src/adapters/targets.mjs', ['产品需求由 spec', 'feat 必须使用 product', '若派单标明需求拆解阶段']]
+])
+
+export function guidanceOnly(file, original, proposed) {
+  const slots = guidance.get(file)
+  if (!slots) return false
+  const before = original.split('\n'), after = proposed.split('\n')
+  if (before.length !== after.length) return false
+  return before.every((line, i) => {
+    const next = after[i]
+    if (line === next) return true
+    if (file === 'src/adapters/targets.mjs' && line.startsWith('    `${cli} add <id>')) {
+      const types = '[--type feat|bug|doc|refactor]'
+      return line.includes(types) && next === line.replace(types, types.slice(0,-1) + '|research]')
+    }
+    if (!slots.some(prefix => line.startsWith("    '" + prefix)) ||
+        !/^    '[\p{L}\p{N} ，。、；：（）·\-_/.,:]{1,500}',$/u.test(next) ||
+        !/\p{L}/u.test(next)) return false
+    return ['当前派单规定的 JSON 格式优先。', '所有这些阶段只读，禁止修改代码与代答。']
+      .every(rule => !line.includes(rule) || next.endsWith(rule + "',"))
+  })
+}
+
+export const guidanceFiles = Object.freeze([...guidance.keys()])
 const eligible = new Set([
+  ...guidanceFiles,
   'src/worker.mjs','teams/standard.json',
   'src/pipelines.mjs','src/pull-request.mjs','src/adapters/gitlab-pr.mjs','src/repair.mjs',
   'skills/factory-spec/SKILL.md','skills/factory-spec/references/checker.md',

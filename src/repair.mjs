@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {acquire,check,checkDocuments,checkEnvironment,clean,gate} from './engine.mjs'
 import {docPolicy} from './doc-policy.mjs'
 import {checkGovernance} from './docs-governance.mjs'
+import {guidanceFiles,guidanceOnly} from './adapters/maintenance.mjs'
 import {reviewRequired,reviewProblems} from './review-gate.mjs'
 import {proposalFor,restrictedFiles,descriptionsOnly} from './adapters/maintenance.mjs'
 import {deliveryAdapter} from './adapters/delivery.mjs'
@@ -100,8 +101,13 @@ function repairGate(cwd,config,refs,proposal) {
   const files=run(cwd,'diff','--no-renames','--name-only','-z',...refs,'--').split('\0').filter(Boolean)
   const protectedFiles=restrictedFiles(config,files)
   requireSafe(protectedFiles.every(file=>proposal.paths.includes(file)))
+  const [before,after]=refs[0]==='--cached' ? [refs[1],''] : refs
+  for (const file of guidanceFiles) {
+    if (!files.includes(file)) continue
+    requireSafe(proposal.paths.includes(file) && !run(cwd,'diff','--summary',...refs,'--',file) &&
+      guidanceOnly(file,run(cwd,'show',before+':'+file),run(cwd,'show',after+':'+file)))
+  }
   if (files.includes('teams/standard.json')) {
-    const [before,after]=refs[0]==='--cached' ? [refs[1],''] : refs
     const team = rev=>JSON.parse(run(cwd,'show',rev+':teams/standard.json'))
     requireSafe(!run(cwd,'diff','--summary',...refs,'--','teams/standard.json') &&
       descriptionsOnly(team(before),team(after)))
