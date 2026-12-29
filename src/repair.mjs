@@ -8,6 +8,7 @@ import {acquire,check,checkDocuments,checkEnvironment,clean,gate} from './engine
 import {docPolicy} from './doc-policy.mjs'
 import {checkGovernance} from './docs-governance.mjs'
 import {reviewRequired,reviewProblems} from './review-gate.mjs'
+import {proposalFor,restrictedFiles} from './adapters/maintenance.mjs'
 import {deliveryAdapter} from './adapters/delivery.mjs'
 import {verifyRepair} from './delivery.mjs'
 import {withoutApprovalKeys} from './approval.mjs'
@@ -90,8 +91,20 @@ function remote(root,config,request,git) {
   }
 }
 
-async function inspect(cwd,config,base,head,signal) {
-  const changes = gate(cwd,config.protectedPaths ?? [],[base,head])
+// The ordinary gate remains unchanged. For an explicit maintenance run the
+// engine still enforces Git modes, mandatory exclusions and every project
+// restriction except the reviewed policy's exact filenames.
+function repairGate(cwd,config,refs,proposal) {
+  if (!proposal) return gate(cwd,config.protectedPaths??[],refs)
+  const changes=gate(cwd,[],refs)
+  const files=run(cwd,'diff','--no-renames','--name-only','-z',...refs,'--').split('\0').filter(Boolean)
+  const protectedFiles=restrictedFiles(config,files)
+  requireSafe(protectedFiles.every(file=>proposal.paths.includes(file)))
+  return changes
+}
+
+async function inspect(cwd,config,base,head,signal,proposal) {
+  const changes = repairGate(cwd,config,[base,head],proposal)
   const policy = docPolicy(config)
   const paired = checkDocuments(cwd,head,policy,changes,'software')
   requireSafe(!paired || paired.ok)
@@ -268,10 +281,22 @@ export async function repairCandidate(root,store,config,request,options={}) {
   }
 }
 
+// Delivery can recognize the generated revision only from a recorded
+// maintenance push. Neither a matching PR number nor a label is sufficient.
+export function confirmProposal(root,store,config,item,issue,options={}) {
+  const {number,head,base,sourceBranch,grant,repair} = item
+  const policy = proposalFor(config,number)
+  if (!policy || policy.issue!==issue?.number || !issue.key || head===policy.head) return false
+  const prior=readJournal(join(store.dir,'repair-'+journalKey(config.pipelines,number)))
+  if (prior?.kind!=='review' || prior.proposal!==digest([policy,issue.key,issue.revision,issue.generation]) ||
+      prior.next!==head || prior.grant!==grant || prior.repair!==repair) return false
+  return recoverRepair(root,store,config,{number,head:policy.head,base,sourceBranch},options)?.head===head
+}
+
 // A checkpoint is only a source tree, never a receipt for the next attempt.
 // Read the exact object and a completed inspection from this PR's private
 // journal. Never copy a worker directory, index or any uncommitted files.
-function checkpointTree(root,config,log,ref,checkpoint,git) {
+function checkpointTree(root,config,log,ref,checkpoint,git,proposal) {
   const {head,base} = ref
   requireSafe(sha(checkpoint) && checkpoint!==head)
   const [first,second,...extra] = git(root,'show','-s','--format=%P',checkpoint).split(' ')
@@ -291,7 +316,7 @@ function checkpointTree(root,config,log,ref,checkpoint,git) {
   })
   requireSafe(found)
   const priorBase = second ?? git(root,'merge-base',head,base)
-  gate(root,config.protectedPaths??[],[priorBase,checkpoint])
+  repairGate(root,config,[priorBase,checkpoint],proposal)
   let output
   try { output=git(root,'merge-tree','--write-tree','--name-only',checkpoint,base) }
   catch (error) {
@@ -300,7 +325,7 @@ function checkpointTree(root,config,log,ref,checkpoint,git) {
   }
   const [tree,...files] = output.split('\n\n')[0].split('\n')
   requireSafe(sha(tree))
-  gate(root,config.protectedPaths??[],[base,tree])
+  repairGate(root,config,[base,tree],proposal)
   return {tree,conflicts:files.join('\n')}
 }
 
@@ -315,6 +340,9 @@ export async function repairReview(root,store,config,request,options={}) {
     !('FACTORY_WORKER' in process.env || 'FACTORY_ROLE' in process.env) &&
     positive(number) && sha(head) && sha(base) && factoryBranch(sourceBranch) && sourceBranch!==config.baseBranch &&
     typeof feedback==='string' && feedback.trim() && feedback.length<=65536 && issue?.body && issue?.title)
+  const proposal=request.maintenance===true ? proposalFor(config,number) : undefined
+  if (request.maintenance) requireSafe(proposal && proposal.head===head && proposal.issue===issue.number &&
+    issue.key && issue.revision && issue.generation && sha(request.resume))
   const key = journalKey(p,number)
   const release = acquire(root,'repair-'+key)
   const ref = {number,head,base,sourceBranch}
@@ -332,7 +360,7 @@ export async function repairReview(root,store,config,request,options={}) {
     const log = journal(store,key)
     requireSafe(!log.previous || (log.previous.phase==='confirmed' && log.previous.next===head) ||
       (log.previous.phase==='failed' && log.previous.head===head))
-    const checkpoint = request.resume===undefined ? undefined : checkpointTree(root,config,log,ref,request.resume,git)
+    const checkpoint = request.resume===undefined ? undefined : checkpointTree(root,config,log,ref,request.resume,git,proposal)
     const dir = join(log.dir,randomUUID())
     mkdirSync(dir,{mode:0o700})
     const work = join(dir,'work')
@@ -356,7 +384,8 @@ export async function repairReview(root,store,config,request,options={}) {
     const parents = merge ? head+' '+base : head
     const ticket = {id:repairId(ref),kind:'software',type:issue.type??'feat',entry:'product',
       title:issue.title,body:issue.body,dependsOn:[]}
-    const task = {ticket,base,signal,attempt:1,spec:JSON.stringify({number,feedback,conflicts,resume:request.resume})}
+    const task = {ticket,base,signal,attempt:1,proposalPaths:proposal?.paths,
+      spec:JSON.stringify({number,feedback,conflicts,resume:request.resume})}
     let tip = head, problems = ''
     const limit = Math.min(config.pipelines.delivery.reviewRounds??3,5)
     requireSafe(positive(limit))
@@ -370,7 +399,7 @@ export async function repairReview(root,store,config,request,options={}) {
       requireSafe(result?.text?.trim() && git(work,'rev-parse','HEAD')===tip && git(work,'branch','--show-current')==='')
       git(work,'add','-A')
       git(work,'diff','--cached','--check',base)
-      gate(work,config.protectedPaths??[],['--cached',base])
+      repairGate(work,config,['--cached',base],proposal)
       requireSafe(git(work,'diff','--cached','--name-only',tip))
       git(work,'commit',...(round===1?[]:['--amend']),'--no-gpg-sign','-m','factory('+ticket.id+'): review repair '+round)
       tip = git(work,'rev-parse','HEAD')
@@ -379,7 +408,7 @@ export async function repairReview(root,store,config,request,options={}) {
       const review = join(dir,'inspection-'+round)
       git(root,'worktree','add','--detach',review,tip)
       try {
-        const checks = await inspect(review,config,base,tip,signal)
+        const checks = await inspect(review,config,base,tip,signal,proposal)
         const save = (stage,row)=>writeFileSync(join(dir,round+'-'+stage+'.json'),JSON.stringify(row),{flag:'wx',mode:0o600})
         save('check',checks)
         if (!checks.ok) {
@@ -399,6 +428,7 @@ export async function repairReview(root,store,config,request,options={}) {
         requireSafe(digest(await authorized())===digest(grant))
         signal?.throwIfAborted()
         const record = {...ref,...grant,phase:'intent',kind:'review',parents,round,next:tip,
+          proposal:proposal && digest([proposal,issue.key,issue.revision,issue.generation]),
           check:digest(checks),review:digest([tip,reply.text])}
         git(root,'update-ref','--no-deref',repairRef(ref,round),tip,'')
         log.save(record)

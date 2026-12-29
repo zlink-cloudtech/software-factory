@@ -8,7 +8,7 @@ import {serveWorkers,runWorker} from './worker.mjs'
 import {acquire,developIssue,verifyRemoteCandidate} from './engine.mjs'
 import {packageCandidate,acceptCandidate} from './candidate.mjs'
 import {scanBacklog,readBacklogIssue,syncBacklogStatus,addMergeLabel} from './backlog.mjs'
-import {repairCandidate,recoverRepair,repairReview,baselineMerge} from './repair.mjs'
+import {repairCandidate,recoverRepair,repairReview,baselineMerge,confirmProposal} from './repair.mjs'
 import {deliveryScan} from './delivery.mjs'
 import {githubPR} from './pull-request.mjs'
 import {gitlabPR} from './adapters/gitlab-pr.mjs'
@@ -206,14 +206,14 @@ export function control(root,config,options={}) {
     return errors
   }
 
-  async function repair(number,head,feedback,resume) {
+  async function repair(number,head,feedback,resume,maintenance) {
     const job = jobs().find(j=>j.state==='candidate' && j.result?.pr?.published &&
       j.result.pr.number===number && j.result.pr.head===head)
     requireCondition(job && await fresh(job.issue),'Expected the current published Issue, PR and head')
     const target=base()
     const sourceBranch='factory/'+jobId(job)+'-'+job.result.head.slice(0,12)
     const settings = {...config,runner:job.team.agent}
-    const result = await repairReview(root,store,config,{number,head,base:target,sourceBranch,issue:job.issue,feedback,resume},
+    const result = await repairReview(root,store,config,{number,head,base:target,sourceBranch,issue:job.issue,feedback,resume,maintenance},
       {...api,invoke:invokeFor(settings,job.team),beforeSubmit:async()=>await fresh(job.issue) && target===base() &&
         jobs().some(j=>j.state==='candidate' && j.issue.key===job.issue.key && j.fence===job.fence &&
           j.result?.pr?.number===number && j.result.pr.head===head)})
@@ -248,6 +248,12 @@ export function control(root,config,options={}) {
       }))
       const rows = await timed('delivery','scan',()=> (options.deliver ?? deliveryScan)(root,store,config,
         {...api,tracked,escalate:options.escalate,beforeWrite:unchanged,beforeSubmit,
+          confirmProposal(item) {
+            const job=jobs().find(j=>j.state==='candidate' && j.result?.pr?.published &&
+              j.result.pr.number===item.number && j.result.pr.head===item.head)
+            unchanged()
+            return !!job && confirmProposal(root,store,config,item,job.issue,{signal})
+          },
           acceptBaseline(expected,remote) {
             const job=jobs().find(j=>j.state==='candidate' && j.result?.pr?.number===expected.number &&
               j.result.pr.head===expected.head)
