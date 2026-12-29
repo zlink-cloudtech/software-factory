@@ -6,6 +6,7 @@ import { argvFor } from './adapters/runners.mjs'
 import { nativeResult } from './adapters/usage.mjs'
 import { docPrompt } from './doc-policy.mjs'
 import { deliveryPrompt } from './productivity.mjs'
+import { reviewRequired, reviewPrompt } from './review-gate.mjs'
 import { mergePolicy } from './merge-policy.mjs'
 
 function makePrompt(teamName, instruction, config, root, task, permission, context) {
@@ -49,6 +50,7 @@ function makePrompt(teamName, instruction, config, root, task, permission, conte
     deliveryPrompt(root, config.runners?.[role] ?? config.runner ?? 'codex', ticket.kind),
     JSON.stringify({ ticket, round, context, spec, feedback, base, head, diff, checks, review, checkArgv: config.check }),
     'checkArgv 是项目检查命令及参数。以实际执行结果为准，说明未验证项。按验收条件标出可重现的命令、观察结果及文件路径或行号。引用资料请标明来源及适用范围。',
+    role === 'review' && reviewRequired(config) ? reviewPrompt(task) :
     role === 'review' || role === 'approve'
       ? `独立核对 git diff ${base} ${head} 和验收条件，报告复核命令、结果、文件证据与缺口，不给出放行或拦截指令。`
       : '返回可供下游独立验证的精简结论，写清依据和局限，不输出与工单无关的内容。若工单有字数限制且无指定口径，按含标点与 Markdown 标记的完整文本核对。'

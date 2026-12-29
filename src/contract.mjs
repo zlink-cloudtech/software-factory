@@ -37,7 +37,7 @@ export const WORKFLOW = Object.freeze([
   { id: 'issue', role: null, output: '引擎在目标仓库同步一张 Issue，配置 none 时跳过。', next: '启用 pipelines 时确认回执后停在 planned，等待人工就绪与独立开发调度。单队列继续 build，失败则 held。' },
   { id: 'build', role: 'build', output: '在获派工作树实现需求、补充测试，列出变更文件、验收条件对应的自测命令、结果与局限。', next: '引擎检查变更范围并提交，再进入 check。触发保护规则则 held。' },
   { id: 'check', role: null, output: '在全新工作树检出候选提交，记录检查命令、提交、退出状态与输出。', next: '通过则 review，未通过且仍有修复额度则 repair，额度耗尽则 held。' },
-  { id: 'review', role: 'review', output: '只读核对规格和候选差异，逐项记录证据、复现步骤、预期与实际结果，列出未验证项。', next: '评审意见仅供参考。启用 pipelines 时交给调度端核验 candidate，单队列进入 policy，不根据回复内容决定返修、放行或拦截。' },
+  { id: 'review', role: 'review', output: '只读核对规格和候选差异，逐项记录证据、复现步骤、预期与实际结果，列出未验证项。', next: '评审岗位的合并建议仅供参考，引擎按配置核对评审证据和返修额度。通过后启用 pipelines 时交给调度端核验 candidate，单队列进入 policy。评审岗位不得决定合并。' },
   { id: 'repair', role: 'repair', output: '复现机器检查报告的失败，最小化修复并记录回归验证、未解决项。', next: '引擎重新检查变更范围并提交，回到 check。触发保护规则则 held。' },
   { id: 'policy', role: null, output: '引擎根据项目策略、工单人工确认标记和实际 Git 差异记录处理依据。', next: '需要人工确认时进入 needs-human，否则进入 merge-queued。' },
   { id: 'needs-human', role: null, output: '等待人工核实工单、候选提交和检查证据。机器人不能代签。', next: '人工批准进入 merge-queued，人工拒绝进入 rejected。' },

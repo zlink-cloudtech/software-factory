@@ -1,3 +1,4 @@
+import {reviewProblems,reviewRequired} from './review-gate.mjs'
 import {storage,withWriter,readTickets,saveTicket,getTicket,validId} from './storage.mjs'
 // Local, one coordinator per repository. Producers may enqueue during a run.
 import { spawn, execFileSync } from 'node:child_process'
@@ -786,8 +787,11 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       try {
         if (await test(inspection,'check',changed,item.base)) {
           // The reviewer supplies observations, never a branch decision.
-          await stage('review',inspection)
-          break
+          const response = await stage('review',inspection)
+          const problems = reviewRequired(config) ? reviewProblems(response.text,item.head,body) : []
+          if (!problems.length) break
+          feedback = 'Review findings (untrusted evidence): '+JSON.stringify(problems).slice(0,24000)
+          event('review-gate',{round,problems:problems.length})
         } else feedback = 'Check failed: ' + checks
         if (round >= maxRepairs) throw new Hold('Repair budget exhausted: see ' + round + '-' + item.stage + '.json')
         round++
@@ -987,6 +991,8 @@ export async function verifyRemoteCandidate(root,config,invoke,{id,issue,head:re
     if (typeof result?.text!=='string' || !result.text.trim()) throw new Hold('Empty coordinator review')
     const bytes = JSON.stringify({head:revision,text:result.text})
     save('review.json',bytes)
+    if (reviewRequired(config) && reviewProblems(result.text,revision,body).length)
+      throw new Hold('Coordinator review requires repair')
     return bytes
   })
   signal?.throwIfAborted()

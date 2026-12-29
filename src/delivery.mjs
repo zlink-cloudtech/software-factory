@@ -239,7 +239,11 @@ export async function deliveryScan(root,store,config,options={}) {
     if (seen.has(number) || numbers.has(number)) continue
     try {
       const remote = await adapter.read(number)
-      if (!remote.open) rows.push(confirmed(remote,expected))
+      if (!remote.open) {
+        if (remote.head!==expected.head && remote.sourceBranch===expected.sourceBranch && sha(remote.mergeCommit) &&
+            await options.acceptBaseline?.(expected,remote)) expected.head=remote.head
+        rows.push(confirmed(remote,expected))
+      }
     } catch (error) { rows.push({number,...failure(error)}) }
   }
   for (const number of numbers) {

@@ -293,3 +293,18 @@ test('remote worker sends the checked commit from a separate checkout without pu
   assert.equal(git(worker,'show',f.published[0].head+':feature'),f.published[0].id)
   assert.equal(git(f.root,'show',f.published[0].head+':feature'),f.published[0].id)
 })
+
+test('an independent review with a missing acceptance item cannot publish even after green checks',operator,async t=>{
+  const f=fixture(t)
+  f.config.pipelines.delivery={reviewEvidence:true}
+  const original=f.options.invokeFor
+  f.options.invokeFor=(settings,team)=>async input=>{
+    const result=await original(settings,team)(input)
+    if(input.role!=='review') return result
+    return {text:JSON.stringify({head:input.head,coverage:[{id:'scope',status:'missing',evidence:'not implemented'}],findings:[]})}
+  }
+  await f.tick()
+  assert.equal(f.status(1).state,'quarantined')
+  assert.equal(f.published.length,0)
+  assert.deepEqual(f.roles,['tech','build','review'])
+})

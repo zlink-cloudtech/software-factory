@@ -65,7 +65,7 @@ export function deliveryAdapter(root,{baseBranch,pipelines},exec=run,signal) {
     throw new DeliveryHold('incomplete-page')
   }
   const allowed = login => typeof login==='string' && operators.some(op=>op.toLowerCase()===login.toLowerCase())
-  const driver = (gh ? github : gitlab)({api,page,repository,baseBranch,allowed})
+  const driver = (gh ? github : gitlab)({api,page,repository,baseBranch,allowed,ownerSelfReview:pipelines.delivery?.ownerSelfReview===true})
   async function authorized(item,label) {
     if (!item.labels.includes(label)) return
     const events = item.events.filter(e=>e.label===label)
@@ -120,5 +120,13 @@ export function deliveryAdapter(root,{baseBranch,pipelines},exec=run,signal) {
     check(item.events.every(e=>positive(e.id)),'label-history')
     return authorized(item,'factory:merge')
   }
-  return {...driver,inspect,grant}
+  async function reviewRepair({number,head,base,sourceBranch}) {
+    const {item,grant,repair} = await admission(number)
+    // An out-of-date PR can report the original base SHA. repairSource checks the live, protected ref.
+    check(gh && sha(base) && positive(repair) && item.head===head && item.sourceBranch===sourceBranch &&
+      item.pr.auto_merge===null,'repair-authorization')
+    await driver.repairSource({sourceBranch,head,base})
+    return {grant,repair}
+  }
+  return {...driver,inspect,grant,reviewRepair}
 }

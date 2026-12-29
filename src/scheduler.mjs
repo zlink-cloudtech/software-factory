@@ -77,6 +77,16 @@ export function jobProgress(store,key) {
   } finally { db.close() }
 }
 
+export function boardProgress(store,key) {
+  const db = open(store.dir,true)
+  if (!db) return
+  try {
+    db.exec('PRAGMA trusted_schema=OFF')
+    const row = db.prepare("SELECT state, json_extract(result,'$.id') AS id, json_extract(result,'$.pr.number') AS pr FROM jobs WHERE key=?").get(key)
+    if (row) return {id:row.id,state:row.state,pr:row.pr}
+  } finally { db.close() }
+}
+
 export function workerTeams(teams) {
   check(Array.isArray(teams) && teams.length && new Set(teams.map(t=>t.name)).size === teams.length)
   return teams.map(({name:label,agent,capacity,capabilities=[]})=>{

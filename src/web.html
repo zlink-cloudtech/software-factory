@@ -233,7 +233,7 @@ function render(){
  if(view===3)$('sub').textContent+=' · 近 48 小时与上 48 小时对比'
  $('heading').textContent=tabs[view].textContent;$('title').textContent=['工单队列','知识来源','阶段指标','原生群派单'][view];$('tools').style.display=view?'none':'flex'
  $('count').textContent=view===0?rows.length+' / '+s.total:view===1?k.length:view===2?'近 48 小时与上 48 小时':'共 '+data.roomActivity.length+' 次'
- const overview=[['全部工单',s.total,'待执行 '+s.queued+' · 待合并 '+s['merge-queued']],['执行中',s.running,multi?'等待创建 PR '+s['pr-ready']+' 单':'并发上限 '+c+' 单'],['已合入',s.merged,'无需修复 '+s.firstPass+' 单'],['需处理',s.held+s.failed+s['needs-human']+s['needs-clarification'],'待澄清 '+s['needs-clarification']+' · 待审 '+s['needs-human']+' · 拦截 '+s.held+' · 失败 '+s.failed]]
+ const overview=[['全部工单',s.total,'待执行 '+s.queued+' · 开发候选 '+s.candidate+' · 待合并 '+s['merge-queued']],['执行中',s.running,multi?'等待创建 PR '+s['pr-ready']+' 单':'并发上限 '+c+' 单'],['已合入',s.merged,'无需修复 '+s.firstPass+' 单'],['需处理',s.held+s.failed+s['needs-human']+s['needs-clarification'],'待澄清 '+s['needs-clarification']+' · 待审 '+s['needs-human']+' · 拦截 '+s.held+' · 失败 '+s.failed]]
  if(scoped)overview[0][0]=history?'历史记录':'当前工单'
  if(history)overview[3][0]='历史拦截与失败'
  const library=[['知识来源',k.length,'已配置的入口'],['必需入口',required.length,'缺失 '+missing+' 项'],['可访问',ok,'仅检查入口文件'],['不可访问',k.length-ok,'请核对本机路径']]

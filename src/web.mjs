@@ -10,6 +10,7 @@ import { storage, projects, readTickets, readEvents } from './storage.mjs'
 import { metricsForProjects } from './metrics.mjs'
 import { roomActivity, summarizeActivity } from './activity.mjs'
 import { ROLES, TICKET_STATES as states } from './contract.mjs'
+import { boardProgress } from './scheduler.mjs'
 import { prometheus } from './prometheus.mjs'
 
 const page = fileURLToPath(new URL('./web.html', import.meta.url))
@@ -205,6 +206,50 @@ function annotateHistory(store, tickets) {
   }
 }
 
+// Join only exact project-local tracker identities. Keep the underlying rows
+// and their event timelines for history and retrospective metrics.
+function trackerKey(item) {
+  const key = item.external?.key
+  if (typeof key === 'string' && /^(gh|glab):[\w.-]+(?:\/[\w.-]+)+#[1-9]\d*$/.test(key)) return key.toLowerCase()
+  if (item.state !== 'planned') return
+  const { provider, number, url } = item.issue ?? {}
+  if (!Number.isSafeInteger(number) || number <= 0 || typeof url !== 'string') return
+  const match = provider === 'gh' ? /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)$/.exec(url)
+    : provider === 'glab' && /^https:\/\/gitlab\.com\/([\w.-]+(?:\/[\w.-]+)+)\/-\/issues\/(\d+)$/.exec(url)
+  if (match && match[2] === String(number)) return provider + ':' + match[1].toLowerCase() + '#' + number
+}
+
+function groupAttempts(store, items, tickets) {
+  const groups = new Map()
+  for (const [i, item] of items.entries()) {
+    const key = trackerKey(item)
+    const ticket = tickets[i]
+    if (!key || ticket.history) continue
+    const n = Number(key.split('#')[1])
+    if (!Number.isSafeInteger(n)) continue
+    ticket.issueNumber = n
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push({ ticket, created: date(item.createdAt) ?? ticket.updatedAt ?? '' })
+  }
+  for (const [key, rows] of groups) {
+    let progress
+    if (store.provider === 'sqlite') {
+      try { progress = boardProgress(store, key) } catch { /* Preserve the queue if control data is unavailable. */ }
+    }
+    rows.sort((a,b) => Number(b.ticket.id === progress?.id) - Number(a.ticket.id === progress?.id) ||
+      Number(a.ticket.state === 'planned') - Number(b.ticket.state === 'planned') ||
+      b.created.localeCompare(a.created) || b.ticket.id.localeCompare(a.ticket.id))
+    const current = rows[0].ticket
+    for (const {ticket} of rows.slice(1)) {
+      if (['held','failed','planned','candidate','rejected','merged'].includes(ticket.state))
+        ticket.history = {reason:'superseded', by:current.id}
+    }
+    if (current.id !== progress?.id || !Number.isSafeInteger(progress.pr) || progress.pr <= 0) continue
+    current.prNumber = progress.pr
+    if (progress.state === 'done') current.history = {reason:'delivered', pr:progress.pr}
+  }
+}
+
 function readQueue(store) {
   if (store.provider === 'files') {
     const queue = join(store.dir, 'queue')
@@ -214,12 +259,14 @@ function readQueue(store) {
       if (file.endsWith('.json') && !regular(join(queue, file), 8 * 1024 * 1024)) throw new Error('Invalid record')
     }
   }
-  const tickets = readTickets(store).map(item => {
+  const items = readTickets(store)
+  const tickets = items.map(item => {
     const kind = ticketKind(item.kind)
     const entry = planningEntry(requirementType(item.type, kind), item.entry)
     return summarize(store, { ...item, kind, entry })
   })
   annotateHistory(store, tickets)
+  groupAttempts(store, items, tickets)
   return tickets
 }
 

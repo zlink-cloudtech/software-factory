@@ -67,6 +67,12 @@ export async function pipelineCommand(command,args,{root,loadConfig,loadTeam,sig
   const [action,key,fence] = positionals
   if (command==='pipeline' && action==='status' && positionals.length===1) return print(ctrl.status())
   trustedProject(root,config)
+  if (command==='pipeline' && action==='repair' && positionals.length===4) {
+    guard(/^[1-9][0-9]*$/.test(key) && /^[0-9a-f]{40}$/.test(fence),'Expected PR number and exact head')
+    const result=await ctrl.repair(Number(key),fence,file(positionals[3]))
+    if (result.status!=='repaired') process.exitCode=1
+    return print(result)
+  }
   if (command==='pipeline' && ['retry','cancel'].includes(action) && positionals.length===3)
     return print(ctrl.reconcile(key,action,Number(fence)))
   if (command==='scan' && !positionals.length) return print(await ctrl.scanOnce())

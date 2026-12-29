@@ -237,3 +237,60 @@ test('read-only recovery requires exact journal, old scheduler head, local pin a
     assert.equal(f.pushes.length,1)
   }
 })
+
+test('review repair integrates current main, independently reviews and pins the updated source',operator,async t=>{
+  const {repairReview,baselineMerge}=await import('../src/repair.mjs')
+  const f=fixture(t)
+  f.config.pipelines.delivery={reviewEvidence:true,reviewRounds:1}
+  writeFileSync(join(f.root,'unrelated'),'base change')
+  git(f.root,'add','.')
+  git(f.root,'commit','-m','new base')
+  git(f.root,'push','origin','main')
+  const base=git(f.root,'rev-parse','main')
+  const request={...f.request,base,issue:issueForReview(),feedback:'AC1 must be fixed'}
+  const opts={...f.options,authorize:async()=>({grant:89,repair:90}),invoke:async input=>{
+    const r=await f.options.invoke(input)
+    return input.role==='review'?{text:JSON.stringify({head:input.head,coverage:[{id:'AC1',status:'verified',evidence:'feature test'}],findings:[]})}:r
+  }}
+  const result=await repairReview(f.root,f.store,f.config,request,opts)
+  assert.equal(result.status,'repaired')
+  assert.equal(result.head,f.tip())
+  assert.deepEqual(f.roles,['repair','review'])
+  assert.equal(git(f.root,'show','-s','--format=%P',result.head),f.request.head+' '+base)
+  assert.equal(baselineMerge(f.root,f.request.head,result.head,base),false)
+  assert.equal(recoverRepair(f.root,f.store,f.config,request,opts).head,result.head)
+  git(f.root,'switch','--detach',f.request.head)
+  git(f.root,'merge','--no-edit',base)
+  assert.equal(baselineMerge(f.root,f.request.head,git(f.root,'rev-parse','HEAD'),base),true)
+})
+
+function issueForReview() {return {title:'test',body:'AC1 ready',type:'feat'}}
+
+test('manual repair refuses a revoked grant or an unresolved defect without updating the PR',operator,async t=>{
+  const {repairReview}=await import('../src/repair.mjs')
+  const f=fixture(t)
+  f.config.pipelines.delivery={reviewEvidence:true,reviewRounds:1}
+  const request={...f.request,issue:issueForReview(),feedback:'fix'}
+  const opts={...f.options,authorize:async()=>({grant:89})}
+  await assert.rejects(repairReview(f.root,f.store,f.config,request,opts))
+  assert.equal(f.roles.length,0)
+  opts.authorize=async()=>({grant:89,repair:90})
+  assert.equal((await repairReview(f.root,f.store,f.config,request,opts)).status,'held')
+  assert.equal(f.tip(),request.head)
+  assert.equal(f.pushes.length,0)
+})
+
+test('review evidence binds the commit, all criteria and every significant finding',async()=>{
+  const {reviewProblems}=await import('../src/review-gate.mjs')
+  const head='a'.repeat(40)
+  const row={head,coverage:['AC1','AC2'].map(id=>({id,status:'verified',evidence:'assertion'})),findings:[]}
+  const problems=()=>reviewProblems(JSON.stringify(row),head,'AC1 AC2 AC2')
+  assert.deepEqual(problems(),[])
+  row.findings.push({severity:'medium',detail:'regression'})
+  assert.ok(problems().length)
+  row.findings[0].severity='low'
+  assert.deepEqual(problems(),[])
+  row.coverage.pop()
+  assert.ok(problems().length)
+  assert.ok(reviewProblems('PASS',head,'').length)
+})

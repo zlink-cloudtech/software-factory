@@ -22,6 +22,7 @@
     "src/pipeline-cli.mjs",
     "src/delivery.mjs",
     "src/repair.mjs",
+    "src/review-gate.mjs",
     "src/worker.mjs",
     "src/candidate.mjs",
     "src/scheduler.mjs",
@@ -65,7 +66,7 @@
     "operators": ["Homqyy"],
     "readiness": "manual",
     "pollSeconds": 60,
-    "delivery": {"escalation":"decision","threshold":0.5}
+    "delivery": {"escalation":"decision","threshold":0.5,"ownerSelfReview":true,"reviewEvidence":true,"reviewRounds":5}
   },
   "docs": {
     "languages": [
