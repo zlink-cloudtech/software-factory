@@ -24,7 +24,13 @@ The CLI loads project configuration and starts the corresponding control flow. T
 | Assignment of authorized Issues | [Pipelines](../src/pipelines.mjs) connect [Issue checks](../src/backlog.mjs), the [scheduler](../src/scheduler.mjs), and [workers](../src/worker.mjs). A stale assignment cannot submit results for the current one |
 | Remote delivery | [Candidate verification](../src/candidate.mjs), [delivery](../src/delivery.mjs), and [repair](../src/repair.mjs) check candidate integrity, merge conditions, and repair authorization respectively |
 | Ticket and scheduler storage | The file backend of [ticket storage](../src/storage.mjs) saves ticket JSON. The SQLite backend also writes events alongside ticket records. The [scheduler](../src/scheduler.mjs) separately records authorizations, leases, and candidate receipts for Issue pipelines |
-| Board data | The [Web service](../src/web.mjs) reads ticket records and joins project-local scheduler progress and history annotations. The board has read-only access to ticket state |
+| Factory operations | The [factory query service](../src/factory-service.mjs) selects projects, reads tickets, and aggregates stage and dispatch metrics. The [Web server](../src/web.mjs) exposes read-only queries to the console and monitoring dashboard |
+
+### Factory query service
+
+`factory status` and `factory metrics` call the service in process and work without a Web server. The engine and query service use the same [ticket reader](../src/ticket-records.mjs) for default types and planning entries on older tickets. Local execution details in CLI status stay on the command line. The [Web ticket view](../src/ticket-view.mjs) selects fields for display and joins scheduler progress and history annotations within each project. Registry identifiers distinguish tickets with the same ID in different projects.
+
+The console refreshes summaries and requests details when an operator opens a ticket. The separate monitoring dashboard requests aggregates for a time window and loads dispatch records by page. Both use local read-only endpoints. Older clients can still read the full snapshot at `/api/board`. The monitoring link can point to an external dashboard. See the [runbook](operations.en.md#web) for endpoints and configuration.
 
 ### Stages and permissions
 
@@ -151,7 +157,7 @@ The board archives only these four persisted states. A dependency is released wh
 | Ticket | Identified by `id` within a project. Records the ticket's `state`, `stage`, dependencies, attempts, and delivery information. The SQLite backend stores tickets and database events in `state.db`. The legacy file backend stores tickets in `queue/<id>.json` |
 | Execution attempt and check round | `attempt` identifies one execution attempt of a ticket and `round` identifies a check round within that attempt. Execution evidence is stored by ticket and attempt |
 | Issue scheduler job | `control.db` tracks the current job by `issue.key` within a project. The authorization `generation`, Issue revision, and assignment `fence` identify the current authorization and assignment. A candidate receipt links the development ticket ID, candidate commit, and check evidence. The coordinator attaches the PR separately |
-| Board history annotation | SQLite projects can use `board-history.json` to annotate a successor, delivery through a PR, pending acceptance, or closure. The board also derives history annotations from Issue and scheduler progress. Annotations affect the board's grouping. The original state comes from the ticket record |
+| Ticket history annotation | SQLite projects can use `board-history.json` to annotate a successor, delivery through a PR, pending acceptance, or closure. The ticket view also derives history annotations from Issue and scheduler progress. Annotations affect grouping in the console and dashboard. The original state comes from the ticket record |
 
 See [storage](storage.en.md) for project identity, storage location, and migration from the file backend. The Issue state, scheduler job `state`, and ticket `state` record platform status, scheduling progress, and the ticket lifecycle respectively. An Issue can have several authorization generations and can be linked to multiple tickets.
 

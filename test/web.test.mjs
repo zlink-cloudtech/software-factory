@@ -10,13 +10,20 @@ import { get } from 'node:http'
 import { enqueue as add } from '../src/engine.mjs'
 import { serve } from '../src/web.mjs'
 import { saveTicket, storage } from '../src/storage.mjs'
-import { importActivity } from '../src/activity.mjs'
+import { importActivity, recordActivity } from '../src/activity.mjs'
+import { factoryService } from '../src/factory-service.mjs'
+import { boardProgress } from '../src/scheduler.mjs'
+import { kinds, kindName, roomStates } from '../src/web/model.mjs'
 
 const cli = fileURLToPath(new URL('../bin/factory.mjs', import.meta.url))
 function workspace(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'factory-web-')))
   const root = join(home, 'project')
   const original = { HOME: process.env.HOME, FACTORY_HOME: process.env.FACTORY_HOME }
+  for (const key of ['FACTORY_DASHBOARD_URL', 'FACTORY_PROMETHEUS_URL']) {
+    original[key] = process.env[key]
+    delete process.env[key]
+  }
   process.env.HOME = home
   process.env.FACTORY_HOME = join(home, 'factory')
   t.after(() => {
@@ -44,6 +51,13 @@ async function start(t, root, config = {}, all = false) {
   return 'http://' + address + ':' + port
 }
 
+async function moduleSource(url, name) {
+  const res = await fetch(url + '/web/' + name + '.mjs')
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-type'), /text\/javascript/)
+  return res.text()
+}
+
 test('local board is live, read-only, and excludes private evidence and paths', async t => {
   const root = workspace(t)
   writeFileSync(join(root, 'README.md'), 'SECRET')
@@ -55,6 +69,7 @@ test('local board is live, read-only, and excludes private evidence and paths', 
   }) + '/api/board'
   const first = await (await fetch(url)).json()
   assert.equal(first.stats.total, 0)
+  assert.equal(Object.hasOwn(first, 'projectName'), false)
   assert.equal(first.deliveryMode, 'local')
   assert.equal(existsSync(join(root, '.factory')), false)
   assert.deepEqual(first.knowledge, [
@@ -289,7 +304,10 @@ test('factory web defaults to the home registry from any directory and preserves
     const page = await fetch(url)
     assert.equal(page.status, 200)
     assert.match(page.headers.get('content-type'), /text\/html/)
-    assert.match(await page.text(), /api\/board/)
+    assert.match(await page.text(), /src="\/web\/console.mjs"/)
+    assert.match(await moduleSource(url.slice(0, -1), 'console'), /api\/console/)
+    const { tickets } = await (await fetch(url + 'api/console')).json()
+    assert.deepEqual(tickets.map(t => t.id).sort(), ids)
     const exit = once(child, 'exit')
     child.kill('SIGINT')
     assert.equal((await exit)[0], 0)
@@ -312,7 +330,11 @@ test('global board survives removal of the checkout hosting the CLI and reads ne
   rmSync(checkout, { recursive: true })
   assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0)
   add(root, { id: 'NEW', title: 'After launch' })
-  assert.match(await (await fetch(url)).text(), /api\/board/)
+  assert.match(await (await fetch(url)).text(), /src="\/web\/console.mjs"/)
+  const base = url.slice(0, -1)
+  for (const name of ['console', 'monitor', 'model', 'tickets', 'ui']) await moduleSource(base, name)
+  assert.equal((await fetch(url + 'monitor')).status, 200)
+  assert.equal((await (await fetch(url + 'api/monitor')).json()).stats.total, 1)
   const board = await (await fetch(url + 'api/board')).json()
   assert.deepEqual(board.tickets.map(t => t.id), ['NEW'])
 })
@@ -362,17 +384,17 @@ test('invalid ticket kind rejects the board with 503 and leaks nothing', async t
 test('board page labels ticket kinds in Chinese without changing privacy boundaries', async t => {
   const root = workspace(t)
   const url = await start(t, root)
-  const html = await (await fetch(url)).text()
-  assert.match(html, /const kinds=\{software:'软件',skill:'技能',mcp:'MCP 服务',readme:'说明文档'\}/)
-  assert.match(html, /const kindOf=k=>Object\.hasOwn\(kinds,k\)\?k:'software'/)
-  assert.match(html, /const kindName=k=>kinds\[kindOf\(k\)\]/)
-  assert.match(html, /field\('类型',kindName\(t\.kind\)\)/)
-  assert.match(html, /t\.id\+' · '\+kindName\(t\.kind\)/)
-  assert.match(html, /requesting:'派单请求中',requested:'已请求',scheduled:'已排程',posted:'已进群',answered:'已回执'/)
-  assert.match(html, /t\.state==='running'&&last\?\.stage===t\.stage&&roomName\(last\)/)
-  assert.match(html, /群派单 · /)
-  assert.match(html, /工单结果以当前状态为准/)
-  assert.doesNotMatch(html, /innerHTML/)
+  assert.deepEqual(kinds, { software:'软件', skill:'技能', mcp:'MCP 服务', readme:'说明文档' })
+  for (const [key, value] of Object.entries(kinds)) assert.equal(kindName(key), value)
+  for (const key of ['__proto__', 'constructor', undefined]) assert.equal(kindName(key), '软件')
+  assert.deepEqual(roomStates, {
+    requesting:'派单请求中', requested:'已请求', scheduled:'已排程', posted:'已进群', answered:'已回执'
+  })
+  const client = await moduleSource(url, 'tickets')
+  assert.match(client, /field\('类型', kindName\(t.kind\)\)/)
+  assert.match(client, /群派单 · /)
+  assert.match(client, /工单结果以当前状态为准/)
+  for (const name of ['ui','console','tickets','monitor']) assert.doesNotMatch(await moduleSource(url, name), /innerHTML/)
   enqueue(root, { id: 'D-1', title: 'SECRET title', kind: 'mcp' })
   const body = await (await fetch(url + '/api/board')).text()
   assert.ok(!body.includes(root))
@@ -435,10 +457,10 @@ test('PR delivery shows pending states and safe PR numbers without exposing remo
   assert.equal(stats.firstPass, 1)
   assert.equal(stats.merged, 1)
   assert.equal((await fetch(api, { method:'POST', body:'factory pr open PR-0' })).status, 405)
-  const html = await (await fetch(url)).text()
-  assert.match(html, /factory pr open /)
-  assert.match(html, /factory pr sync /)
-  assert.match(html, /GitHub 已合并.*同步本地基线/)
+  const client = await moduleSource(url, 'tickets')
+  assert.match(client, /factory pr open /)
+  assert.match(client, /factory pr sync /)
+  assert.match(client, /GitHub 已合并.*同步本地基线/)
 })
 
 test('System One advice is bound to ticket evidence and exposes only an allowed status and probability', async t => {
@@ -492,9 +514,9 @@ test('System One advice is bound to ticket evidence and exposes only an allowed 
   assert.equal((await (await fetch(url + '/api/board')).json()).tickets[0].approvalAdvice, null)
   writeFileSync(current, '{')
   assert.equal(await summary(), null)
-  const html = await (await fetch(url)).text()
-  assert.match(html, /System One 建议/)
-  assert.match(html, /仅供人工参考/)
+  const client = await moduleSource(url, 'tickets')
+  assert.match(client, /System One 建议/)
+  assert.match(client, /仅供人工参考/)
 })
 
 test('auto-merge shows only known codes for pr-open without marking a remote result locally merged', async t => {
@@ -514,9 +536,9 @@ test('auto-merge shows only known codes for pr-open without marking a remote res
   assert.deepEqual(tickets.map(t => t.autoMerge), [...allowed, null, null, null])
   assert.equal(stats['pr-open'], 6)
   assert.equal(stats.merged, 0)
-  const html = await (await fetch(url)).text()
-  assert.match(html, /远端已合并，待本地同步/)
-  assert.match(html, /factory pr sync /)
+  const client = await moduleSource(url, 'tickets')
+  assert.match(client, /远端已合并，待本地同步/)
+  assert.match(client, /factory pr sync /)
 })
 
 test('room receipts distinguish planning and development within the same role and round', async t => {
@@ -574,10 +596,10 @@ test('waiting tickets point to the terminal before merge and keep all clarificat
   assert.equal(job.stage,state)
   assert.equal(job.round,0)
   assert.equal(job.events[0].round,1)
-  const html = await (await fetch(url)).text()
-  const detail = html.slice(html.indexOf('function detail(t)'), html.indexOf('if(t.merge)'))
+  const client = await moduleSource(url, 'tickets')
+  const detail = client.slice(client.indexOf('function guidance(t)'), client.indexOf('function decision(t)'))
   assert.ok(detail.includes('factory spec answer '))
-  assert.match(detail,/t\.state==='needs-clarification'[\s\S]*'factory spec show '\+t\.id/)
+  assert.match(detail,/t\.state === 'needs-clarification'[\s\S]*'factory spec show ' \+ t\.id/)
 })
 
 test('all-project board isolates duplicate ids, includes detached projects and aggregates both windows', async t => {
@@ -667,11 +689,19 @@ test('all-project board isolates duplicate ids, includes detached projects and a
   assert.equal(local.stats.total, 1)
   assert.equal(local.metrics.current.stages.build.samples, 19)
   assert.equal(local.roomStats.previous.unknown, 1)
-  const page = await (await fetch(url)).text()
-  assert.match(page, /选择项目/)
-  assert.match(page, /原生群派单/)
-  assert.match(page, /近 48 小时与上 48 小时/)
-  assert.doesNotThrow(() => new Function(page.split('<script>')[1].split('</script>')[0]))
+  const index = await (await fetch(url + '/api/console')).json()
+  assert.deepEqual(index.projects, projects)
+  assert.equal(index.tickets.length, 2)
+  assert.equal((await fetch(url + '/api/ticket?id=T-1')).status, 404)
+  const detail = await (await fetch(url + '/api/ticket?project=' + id + '&id=T-1')).json()
+  assert.deepEqual(detail, filtered.tickets[0])
+  const monitor = await (await fetch(url + '/api/monitor?project=' + id)).json()
+  assert.deepEqual(monitor.stats, filtered.stats)
+  assert.deepEqual(monitor.metrics.current.stages, filtered.metrics.current.stages)
+  const activity = await (await fetch(url + '/api/dispatches?project=' + id)).json()
+  assert.deepEqual(activity.rows, filtered.roomActivity)
+  assert.match(await moduleSource(url, 'ui'), /选择项目/)
+  assert.match(await moduleSource(url, 'monitor'), /原生群派单/)
 })
 
 test('current board counts one run per tracker and keeps unrelated drafts, failures and history', async t=>{
@@ -696,4 +726,208 @@ test('current board counts one run per tracker and keeps unrelated drafts, failu
   assert.equal(data.tickets.find(t=>t.id==='NOW').issueNumber,18)
   assert.equal(data.tickets.find(t=>t.id==='PLAN').history.by,'NOW')
   assert.doesNotMatch(JSON.stringify(data),/gh:org/)
+})
+
+test('batch queries preserve current attempts and isolate malformed scheduler results', t => {
+  const root = workspace(t)
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0)
+  const store = storage(root, { create: true })
+  const service = factoryService({ root })
+  const at = '2026-01-01T00:00:00.000Z'
+  const key = n => 'gh:org/project#' + n
+  for (const [id, n] of [['DELIVERED',1], ['OTHER',2], ['OPEN',3]]) {
+    const ticket = { id, title: id, dependsOn: [], external: { key: key(n) }, state:'candidate', createdAt: at }
+    saveTicket(store, { ...ticket, attempt:1 }, true, { at, stage:'repair' })
+    saveTicket(store, { ...ticket, attempt:2 }, false, { at, stage:'review', round:0 })
+  }
+  const path = join(store.dir, 'control.db')
+  assert.equal(service.console().currentStats, undefined)
+  assert.equal(existsSync(path), false)
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
+  const db = new DatabaseSync(path)
+  try {
+    db.exec('CREATE TABLE jobs (key TEXT PRIMARY KEY, state TEXT, result TEXT)')
+    const write = db.prepare('INSERT INTO jobs VALUES (?, ?, ?)')
+    write.run(key(1), 'done', JSON.stringify({ id:'DELIVERED', pr:{ number:31 }, note:'SECRET' }))
+    write.run(key(2), 'done', 'bad JSON')
+    write.run(key(3), 'delivering', JSON.stringify({ id:'OPEN', pr:{ number:33 } }))
+  } finally { db.close() }
+  const before = readFileSync(path)
+  assert.deepEqual(boardProgress(store, key(1)), { id:'DELIVERED', state:'done', pr:31 })
+  const index = service.console()
+  const summary = service.monitor()
+  const board = service.board()
+  assert.equal(index.currentStats.total, 2)
+  assert.equal(index.historyStats.total, 1)
+  assert.deepEqual(summary.stats, board.stats)
+  assert.deepEqual(summary.currentStats, board.currentStats)
+  assert.equal(summary.currentStats.reviews, 2)
+  assert.equal(summary.historyStats.reviews, 1)
+  assert.equal(summary.stats.repairs, 0)
+  assert.deepEqual(service.ticket('', 'DELIVERED').history, { reason:'delivered', pr:31 })
+  assert.equal(service.ticket('', 'OTHER').history, undefined)
+  assert.equal(service.ticket('', 'OPEN').prNumber, 33)
+  assert.doesNotMatch(JSON.stringify([index, summary, board]), /SECRET|gh:org|bad JSON/)
+  assert.deepEqual(readFileSync(path), before)
+})
+
+test('console and monitor use distinct, self-contained clients from a fixed asset list', async t => {
+  const root = workspace(t)
+  const base = await start(t, root)
+  for (const path of ['/', '/tickets', '/insights', '/project', '/monitor']) {
+    const response = await fetch(base + path)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.match(response.headers.get('content-security-policy'), /script-src 'self'/)
+    const html = await response.text()
+    assert.doesNotMatch(html, /unsafe-inline|<script>|<iframe/)
+    if (path === '/monitor') {
+      assert.match(html, /src="\/web\/monitor.mjs"/)
+      assert.doesNotMatch(html, /console.mjs|drawer/)
+    } else {
+      assert.match(html, /src="\/web\/console.mjs"/)
+      assert.match(html, /href="\/monitor" target="_blank" rel="noopener noreferrer"/)
+      assert.match(html, /敬请期待/)
+      assert.doesNotMatch(html, /monitor.mjs/)
+    }
+    assert.equal(html.includes('id="plant"'), path === '/')
+    for (const [, asset] of html.matchAll(/(?:href|src)="(\/web\/[^"]+)"/g)) {
+      const res = await fetch(base + asset)
+      assert.equal(res.status, 200, asset)
+      assert.match(res.headers.get('content-type'), asset.endsWith('.mjs') ? /javascript/ : /text\/css/)
+    }
+  }
+  const js = await moduleSource(base, 'console')
+  assert.doesNotMatch(js, /api\/(?:monitor|telemetry|board|dispatches)/)
+  const monitor = await moduleSource(base, 'monitor')
+  assert.match(monitor, /api\/monitor/)
+  assert.doesNotMatch(monitor, /api\/(?:console|ticket|board)/)
+  assert.equal(existsSync(join(root, '.factory')), false)
+})
+
+test('service, CLI, and monitoring agree on windows without adding evidence to the console poll', async t => {
+  const root = workspace(t)
+  const item = enqueue(root, { id: 'DEMO', title: 'VISIBLE', body: 'SECRET' })
+  const row = { ...item, state: 'running', stage: 'review', attempt: 1, planning: { draft:'SECRET' } }
+  saveTicket(storage(root), row)
+  const run = join(root, '.factory/state/runs/DEMO/1')
+  mkdirSync(run, { recursive: true })
+  const at = hours => new Date(Date.now() - hours * 3600000).toISOString()
+  const lines = rows => rows.map(r => JSON.stringify(r)).join('\n')
+  writeFileSync(join(run, 'events.jsonl'), lines([
+    { stage:'build', at:at(12), round:0 }, { stage:'review', at:at(1), round:1, note:'SECRET' }
+  ]))
+  const receipt = { ticket:'DEMO', attempt:1, role:'review', state:'answered', text:'SECRET' }
+  writeFileSync(join(run, 'room.jsonl'), lines([
+    { ...receipt, round:1, state:'posted' }, { ...receipt, round:0 }, { ...receipt, round:2 }
+  ]))
+  writeFileSync(join(run, 'metrics.jsonl'), lines([1, 27, 60, 400].map((hours, i) =>
+    ({ at:at(hours), stage:'build', ok:i !== 1, durationMs:1000, usage:{ inputTokens:0, text:'SECRET' } }))))
+  const service = factoryService({ root })
+  const base = await start(t, root)
+  const query = async path => {
+    const response = await fetch(base + '/api/' + path)
+    assert.equal(response.status, 200, path)
+    const body = await response.text()
+    assert.doesNotMatch(body, /SECRET|events\.jsonl|\.factory|planning/)
+    return JSON.parse(body)
+  }
+  const list = await query('console')
+  assert.equal(list.stats.running, 1)
+  assert.equal(list.tickets[0].title, 'VISIBLE')
+  assert.equal(list.tickets[0].room, 'posted')
+  for (const key of ['metrics','roomActivity','roomStats']) assert.ok(!(key in list))
+  for (const key of ['events','merge','approvalAdvice','body','systemOne']) assert.ok(!(key in list.tickets[0]))
+  const detail = await query('ticket?id=DEMO')
+  assert.equal(detail.events.length, 2)
+  assert.equal(detail.events[1].room, 'posted')
+  const board = await query('board')
+  assert.deepEqual(detail, board.tickets[0])
+  for (const [hours, samples] of [[24,1], [48,2], [168,3], [720,4]]) {
+    const monitor = await query('monitor?hours=' + hours)
+    assert.equal(monitor.metrics.hours, hours)
+    assert.equal(monitor.roomStats.hours, hours)
+    assert.equal(monitor.metrics.current.stages.build.samples, samples)
+    assert.deepEqual(monitor.stats, board.stats)
+    assert.doesNotMatch(JSON.stringify(monitor), /VISIBLE|DEMO|roomActivity|tickets|knowledge|mergeMode/)
+    const report = service.metrics({ hours, now: Date.parse(monitor.updatedAt) })
+    assert.deepEqual(report, { ...monitor.metrics, projects:1, roomStats:monitor.roomStats })
+  }
+  const cliRead = (...args) => {
+    const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  assert.deepEqual(cliRead('status'), service.status())
+  assert.equal('planning' in service.status()[0], false)
+  const metrics = cliRead('metrics', '--hours', '24')
+  assert.deepEqual(metrics.current.stages, (await query('monitor?hours=24')).metrics.current.stages)
+  assert.equal(metrics.previous.stages.build.failures, 1)
+})
+
+test('new routes preserve local-only, GET-only access and refuse ambiguous selections', async t => {
+  const root = workspace(t)
+  const base = await start(t, root)
+  enqueue(root, { id:'A', title:'Ticket' })
+  for (const path of ['/monitor', '/tickets', '/web/ui.mjs', '/api/console', '/api/monitor', '/api/ticket?id=A', '/api/dispatches']) {
+    assert.equal((await fetch(base + path, { method: 'POST' })).status, 405, path)
+    assert.equal((await fetch(base + path, { headers: { origin:'https://other.invalid' } })).status, 403, path)
+  }
+  for (const path of ['/api/status', '/api/approve', '/api/console?project=foo', '/api/console?path=.',
+    '/api/ticket', '/api/ticket?id=..%2FA', '/api/ticket?id=UNKNOWN', '/api/ticket?id=A&id=A',
+    '/api/monitor?hours=-1', '/api/monitor?hours=12', '/api/monitor?hours=24&hours=48',
+    '/api/monitor?project=&project=', '/api/dispatches?page=0', '/api/dispatches?page=1e3',
+    '/api/dispatches?project=%2F', '/web/src/web.mjs', '/web/..%2Fengine.mjs', '/web/factory.svg', '/src/web.mjs']) {
+    const response = await fetch(base + path)
+    assert.equal(response.status, 404, path)
+    assert.equal(await response.text(), 'Not found')
+  }
+})
+
+test('optional dashboard URL is fixed at startup and never receives client parameters', async t => {
+  const root = workspace(t)
+  for (const url of ['https://grafana.example/d/factory', 'http://localhost:3099/d/overview']) {
+    process.env.FACTORY_DASHBOARD_URL = url
+    const local = await start(t, root)
+    delete process.env.FACTORY_DASHBOARD_URL
+    const res = await fetch(local + '/monitor?project=SECRET&url=https://other.invalid', { redirect: 'manual' })
+    assert.equal(res.status, 302)
+    assert.equal(res.headers.get('location'), url)
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
+    assert.equal((await fetch(local + '/api/monitor')).status, 200)
+    assert.doesNotMatch(await (await fetch(local + '/api/console')).text(), /grafana|localhost/)
+  }
+  for (const url of ['https://user:SECRET@example.org/', 'https://example.org/?token=SECRET',
+    'https://example.org/#SECRET', 'http://external.invalid/', 'file:///etc/', 'javascript:alert(0)', '//other.invalid/']) {
+    process.env.FACTORY_DASHBOARD_URL = url
+    const local = await start(t, root)
+    const res = await fetch(local + '/monitor?url=https://other.invalid', { redirect: 'manual' })
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('location'), null)
+    assert.doesNotMatch(await res.text(), /SECRET/)
+  }
+})
+
+test('dispatch history has bounded pages separate from the monitor totals', async t => {
+  const root = workspace(t)
+  enqueue(root, { id:'A', title:'SECRET' })
+  const store = storage(root)
+  for (let i = 0; i < 25; ++i) {
+    recordActivity(store, { token:'SF_' + String(i).padStart(32, '0'), role:'review', ticket:'A',
+      round:i, attempt:1, text:'SECRET' }, 'answered', Date.now() - 500)
+  }
+  const base = await start(t, root)
+  const summary = await (await fetch(base + '/api/monitor')).json()
+  assert.equal(summary.roomStats.current.samples, 25)
+  const pages = []
+  for (const page of [1, 2, 3]) {
+    const data = await (await fetch(base + '/api/dispatches?page=' + page)).json()
+    assert.doesNotMatch(JSON.stringify(data), /SECRET|SF_|token|body|sessionId/)
+    assert.equal(data.total, 25)
+    assert.equal(data.page, page)
+    assert.equal(data.size, 20)
+    pages.push(data.rows)
+  }
+  assert.deepEqual(pages.map(rows => rows.length), [20,5,0])
+  assert.equal(new Set(pages.flat().map(row => row.round)).size, 25)
 })

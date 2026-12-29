@@ -49,7 +49,7 @@ const RUNNERS = TARGETS
 const TEAM_RE = /^[a-z][a-z0-9-]{0,62}$/
 const TICKET_RE = /^(?!.*\.\.)(?!.*\.(?:lock)?$)[a-z0-9][a-z0-9._-]{0,79}$/i
 
-const HELP = `软件工厂 factory —— 项目命令在目标项目根目录运行，汇总看板可在任意目录运行
+const HELP = `软件工厂 factory —— 项目命令在目标项目根目录运行，汇总控制台可在任意目录运行
 
 用法：
   factory build [orca|codex|dsh] [--team <团队>] [--out <目录>]
@@ -89,7 +89,7 @@ const HELP = `软件工厂 factory —— 项目命令在目标项目根目录�
                                                         mcp 交付 JS/TS/Python 的 MCP 注册实现和带断言的离线测试
   factory status                                        以 JSON 打印工单状态
   factory [--state-dir <绝对路径>] storage status|migrate|backup\n  factory storage migrate [--include-worktrees]       核验后合并旧工作树状态\n  factory storage import-room <目录>                  导入历史派单摘要
-  factory web [--all | --current] [--port <端口>]      本机只读看板，默认汇总所有已登记项目，--current 只看当前项目
+  factory web [--all | --current] [--port <端口>]      本机只读控制台与工厂监控，默认汇总所有已登记项目，--current 只看当前项目
                                                         默认端口 4317，0 自动分配
   factory advise <id>                                   估计待审候选需额外专家复核的概率，仅提供建议，不改变工单状态
                                                         requestedModel 为请求模型，model 为服务返回的模型标识
@@ -631,8 +631,8 @@ const commands = {
 
   async status(args) {
     parse(args, {}, { max: 0 })
-    const { status } = await load('engine.mjs')
-    print(status(root).map(summary))
+    const { factoryService } = await load('factory-service.mjs')
+    print(factoryService({ root }).status())
   },
 
   async web(args) {
@@ -643,7 +643,7 @@ const commands = {
     const { serve } = await load('web.mjs')
     const server = await serve(root, values.current ? loadConfig() : {}, { port: Number(values.port), all: !values.current })
     onInterrupt = () => server.close()
-    print(`只读看板 http://127.0.0.1:${server.address().port}/  按 Ctrl+C 关闭`)
+    print(`只读控制台 http://127.0.0.1:${server.address().port}/  工厂监控 /monitor  按 Ctrl+C 关闭`)
   },
 
   async pr(args) {
@@ -772,14 +772,9 @@ const commands = {
     const units = values.days !== undefined ? 'days' : 'hours'
     const amount = values[units] ?? '48'
     if (!/^[1-9]\d{0,3}$/.test(amount)) fail('--'+units+' 需要 1 至 9999 的整数')
-    const options = {hours:Number(amount)*(units === 'days' ? 24 : 1),now:Date.now()}
-    const {metricsForProjects} = await load('metrics.mjs')
-    const {roomActivity,summarizeActivity} = await load('activity.mjs')
-    const {storage,projects,readTickets} = await load('storage.mjs')
-    const stores = values.all ? projects(root) : [storage(root)].filter(s=>s.id || s.provider === 'files')
-    const data = stores.map(store=>({store,tickets:readTickets(store)}))
-    print({...metricsForProjects(data,options),projects:data.length,
-      roomStats:summarizeActivity(stores.flatMap(roomActivity),options)})
+    const { factoryService } = await load('factory-service.mjs')
+    const service = factoryService({ root, all: values.all })
+    print(service.metrics({ hours: Number(amount) * (units === 'days' ? 24 : 1) }))
   },
 
   async retro(args) {

@@ -36,4 +36,4 @@
 **DSH Team 任务板只跟踪会话分工。** 即使两个岗位都已完成，也要通过项目入口登记一次。
 
 - **从 Issue 调度开发的项目**。先查重，再在项目的 GitHub 或 GitLab 仓库新建 Issue。填入确认过的标题和正文，请授权人在最后一次编辑后添加 `factory:ready`。记下 Issue 编号，后续从这里看 `factory:in-progress` 和关联的 PR 或 MR。若无人领取，请维护者[检查调度条件](pipelines.md#ready)。
-- **默认的单队列项目**。把草案交给操作员[登记工单](operations.md#single-queue)，拿到工单号后在[看板](../README.md#看板)核对。无需再手动创建 Issue。
+- **默认的单队列项目**。把草案交给操作员[登记工单](operations.md#single-queue)，拿到工单号后在[工单管理](../README.md#看板)核对。无需再手动创建 Issue。

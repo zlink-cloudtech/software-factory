@@ -36,4 +36,4 @@ Return to the coordinator with your decision.
 **The DSH Team board tracks work inside the session.** Even after both planners finish, you still need to submit the ticket through your project’s intake process.
 
 - **Projects that schedule work from Issues.** Check for duplicates, then create an Issue in the project’s GitHub or GitLab repository. Enter the agreed title and body. Ask an operator to add `factory:ready` after the last edit. Save the Issue number to follow `factory:in-progress` and the linked PR or MR. If no team picks it up, ask a maintainer to [check scheduling](pipelines.en.md#ready).
-- **Default single-queue projects.** Give the draft to the operator to [register the ticket](operations.en.md#single-queue). Check the ID they return on the [board](../README.en.md#board). There is no need to create an Issue yourself.
+- **Default single-queue projects.** Give the draft to the operator to [register the ticket](operations.en.md#single-queue). Check the ID they return on the [console](../README.en.md#board). There is no need to create an Issue yourself.

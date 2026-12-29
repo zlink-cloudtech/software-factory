@@ -67,6 +67,13 @@ export function getTicket(store,id) {
   return providers[store.provider].get(store,id)
 }
 export const readEvents = (store,id) => providers[store.provider].events(store,validId(id))
+// The legacy file backend keeps one JSONL log per attempt. Only SQLite
+// can read multiple attempts through a single read-only transaction.
+export function readAttemptEvents(store, tickets) {
+  if (store.provider !== 'sqlite') return
+  for (const ticket of tickets) validId(ticket.id)
+  return sqlite.attemptEvents(store, tickets)
+}
 export function saveTicket(store,item,create=false,event) {
   validId(item.id)
   return withWriter(store,()=>providers[store.provider].save(store,item,create,event))

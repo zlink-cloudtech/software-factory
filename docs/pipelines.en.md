@@ -117,7 +117,7 @@ Read `factory pipeline status`. The `key` identifies a job and `fence` identifie
 | `candidate` | Check verification and `pr`. Inspect any linked request on the remote |
 | `quarantined` | For an expired lease, failed verification, or uncertain outcome, inspect worktrees, commits, and remote requests |
 
-When an Issue has both `factory:ready` and `factory:blocked`, inspect the latest attempt. The board's ticket details identify protected path violations and build timeouts while hiding paths and raw errors. Run `factory status` on the worker to identify the attempt, then inspect the retained worktree. Ask a maintainer to handle changes that require editing files in `protectedPaths`. After a timeout, confirm the original process has exited.
+When an Issue has both `factory:ready` and `factory:blocked`, inspect the latest attempt. The console's ticket details identify protected path violations and build timeouts while hiding paths and raw errors. Run `factory status` on the worker to identify the attempt, then inspect the retained worktree. Ask a maintainer to handle changes that require editing files in `protectedPaths`. After a timeout, confirm the original process has exited.
 
 Stop the scheduler before manual recovery. Only jobs in `quarantined` or `candidate` accept `factory pipeline retry <key> <fence>` or `factory pipeline cancel <key> <fence>` for the current assignment. Retry requires valid authorization and no attached PR. Reconcile uncertain remote writes before submitting again.
 
@@ -133,6 +133,6 @@ Use trusted machines and code. Native worktrees cannot isolate OS permissions. T
 
 ## Monitoring and verification
 
-Use `factory context` for the index and `factory knowledge read 1 path/to/detail.md` for a scoped read from the first source. Point `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP receiver. `factory web` can use `FACTORY_PROMETHEUS_URL` to query stage executions over 48 hours. Convert deltas to cumulative series in the backend. Totals span projects on the same backend. Unknown usage stays absent.
+Use `factory context` for the index and `factory knowledge read 1 path/to/detail.md` for a scoped read from the first source. Point `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP receiver. Set `FACTORY_PROMETHEUS_URL` for `factory web` to also show stage execution totals from the past 48 hours in the [monitoring dashboard](operations.en.md#web). Convert deltas to cumulative series in the backend. Totals span projects on the same backend. Unknown usage stays absent.
 
 Test both a working receiver and an unreachable endpoint. Telemetry helps compare duration and sample coverage and cannot authorize merges. See [retrospectives](evolution.en.md) for analysis.

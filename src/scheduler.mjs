@@ -77,14 +77,27 @@ export function jobProgress(store,key) {
   } finally { db.close() }
 }
 
-export function boardProgress(store,key) {
+// Read the selected jobs in one snapshot, even when thousands of tickets
+// share the same project. Never expose the rest of a scheduler result.
+export function boardProgressByKey(store,keys) {
+  const progress = new Map()
   const db = open(store.dir,true)
-  if (!db) return
+  if (!db) return progress
   try {
-    db.exec('PRAGMA trusted_schema=OFF')
-    const row = db.prepare("SELECT state, json_extract(result,'$.id') AS id, json_extract(result,'$.pr.number') AS pr FROM jobs WHERE key=?").get(key)
-    if (row) return {id:row.id,state:row.state,pr:row.pr}
+    db.exec('PRAGMA trusted_schema=OFF; BEGIN')
+    const query = db.prepare(`SELECT state, json_extract(result,'$.id') AS id,
+      json_extract(result,'$.pr.number') AS pr FROM jobs WHERE key=? AND json_valid(result)`)
+    for (const key of keys) {
+      const row = query.get(key)
+      if (row) progress.set(key, {id:row.id,state:row.state,pr:row.pr})
+    }
+    db.exec('COMMIT')
+    return progress
   } finally { db.close() }
+}
+
+export function boardProgress(store,key) {
+  return boardProgressByKey(store,[key]).get(key)
 }
 
 export function workerTeams(teams) {
