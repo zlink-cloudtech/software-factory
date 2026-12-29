@@ -66,6 +66,21 @@ Before starting, check that the branch matches `baseBranch`, the worktree is cle
 - **Continuous intake.** `factory run --watch` keeps polling. Press Ctrl+C to stop. Exit codes for `SIGINT` and `SIGTERM` are 130 and 143 respectively.
 - **Monitor progress.** Run `factory web` from any directory and open the printed local address. The default view includes [all projects registered under one storage root](storage.en.md#board). For a single project and its configuration, run `factory web --current` at the project root. The default port is 4317. Use `--port 0` for automatic selection. The server listens on `127.0.0.1` only, with the board at `/` and read-only JSON at `/api/board`. Titles are visible. Bodies and raw logs are hidden.
 
+### Move checked tickets to board history
+
+Operators can annotate older tickets that have a replacement or a separate delivery record. Verify the replacement, Issue and PR first. Use `factory storage status` to confirm the project uses SQLite. Open `/api/board` and copy the ticket's `id`, `state`, `attempt` and `updatedAt` from the correct project. Maintain a private `board-history.json` file in the reported storage directory `dir`, keyed by ticket ID. Example format follows.
+
+~~~json
+{
+  "APP-1": {"state":"held","attempt":1,"updatedAt":"2026-01-01T08:00:00.000Z","reason":"superseded","by":"APP-2"},
+  "APP-2": {"state":"planned","attempt":2,"updatedAt":"2026-01-02T08:00:00.000Z","reason":"delivered","pr":42}
+}
+~~~
+
+- For `superseded`, set `by` to another ticket in the same project. Use `delivered` for delivery through another PR or `verify` for outstanding acceptance checks. Both require a positive integer `pr`. The board does no remote verification. Only `merged` and `rejected` accept `closed` directly.
+- Eligible states are `held`, `failed`, `planned`, `candidate`, `merged` and `rejected`. The ID, state, attempt and update time must match. Removing an annotation, updating the ticket or providing an unreadable file returns affected tickets to the current list.
+- When annotations match, the overview defaults to current tickets. Switch to history to filter by original state. Search accepts Issue numbers such as `#42`. The `/api/board` response retains all tickets and totals and adds `currentStats` and `historyStats`. Annotations leave tickets, dependencies, approvals, retrospectives and the `factory run` exit code unchanged.
+
 ### Restart or retry
 
 Confirm the old process has exited before restarting. A restart recovers the queue. For tickets left `running` after interruption, the coordinator verifies the recorded local integration commit. Confirmed merges become `merged`. Otherwise the ticket becomes `failed` without automatic replay.

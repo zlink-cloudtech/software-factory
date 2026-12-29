@@ -153,6 +153,7 @@ function summarize(store, item) {
   return {
     id, title: label(item.title), kind: item.kind, state, attempt, round, review, approval, events,
     // Never expose URLs or other remote metadata from a queue record.
+    issueNumber: Number.isSafeInteger(item.issue?.number) && item.issue.number > 0 ? item.issue.number : null,
     prNumber: ['pr-open', 'merged', 'rejected'].includes(state) && Number.isSafeInteger(item.pr?.number) && item.pr.number > 0
       ? item.pr.number : null,
     merge, needsHuman: item.needsHuman === true, blocker: blocker(item, directory),
@@ -182,6 +183,28 @@ function knowledgeSummary(root, source) {
   return { kind, entry: label(basename(entry)), required: !!source.required, available }
 }
 
+// Operator annotations are local to a registered project. They never write
+// through to the queue or carry over to a later attempt or changed record.
+function annotateHistory(store, tickets) {
+  if (store.provider !== 'sqlite') return
+  let notes
+  try { notes = JSON.parse(evidence(store.dir, 'board-history.json')) }
+  catch { return }
+  if (!notes || typeof notes !== 'object' || Array.isArray(notes)) return
+  const ids = new Set(tickets.map(t => t.id))
+  for (const t of tickets) {
+    if (!Object.hasOwn(notes, t.id) || !t.updatedAt || !t.attempt ||
+        !['failed', 'held', 'planned', 'candidate', 'merged', 'rejected'].includes(t.state)) continue
+    const note = notes[t.id]
+    if (note?.state !== t.state || note.attempt !== t.attempt || note.updatedAt !== t.updatedAt) continue
+    const { reason, by, pr } = note
+    if (reason === 'superseded' && by !== t.id && ids.has(by)) t.history = { reason, by }
+    if (['delivered', 'verify'].includes(reason) && Number.isSafeInteger(pr) && pr > 0)
+      t.history = { reason, pr }
+    if (reason === 'closed' && ['merged', 'rejected'].includes(t.state)) t.history = { reason }
+  }
+}
+
 function readQueue(store) {
   if (store.provider === 'files') {
     const queue = join(store.dir, 'queue')
@@ -191,11 +214,13 @@ function readQueue(store) {
       if (file.endsWith('.json') && !regular(join(queue, file), 8 * 1024 * 1024)) throw new Error('Invalid record')
     }
   }
-  return readTickets(store).map(item => {
+  const tickets = readTickets(store).map(item => {
     const kind = ticketKind(item.kind)
     const entry = planningEntry(requirementType(item.type, kind), item.entry)
     return summarize(store, { ...item, kind, entry })
   })
+  annotateHistory(store, tickets)
+  return tickets
 }
 
 function statistics(tickets) {
@@ -248,10 +273,15 @@ function board(root, config, all, selected) {
   }
   if (selected && !sources.length) return null
   const tickets = sources.flatMap(source => source.tickets)
+  const history = tickets.filter(t => t.history)
   const now = Date.now()
   return {
     ...(all ? { projects: catalog, projectId: selected, knowledge: [] } : configuration(root, config)),
     updatedAt: new Date(now).toISOString(), stats: statistics(tickets), tickets,
+    ...(history.length ? {
+      currentStats: statistics(tickets.filter(t => !t.history)),
+      historyStats: statistics(history)
+    } : {}),
     metrics: metricsForProjects(sources, { now }),
     roomActivity: room.sort((a, b) => b.at.localeCompare(a.at)),
     roomStats: summarizeActivity(room, { now })
