@@ -1,0 +1,130 @@
+{
+  "title_pattern": "^.+ System Architecture \\(L0\\)$",
+  "sections": [
+    {
+      "id": "responsibilities",
+      "heading": "System Responsibilities",
+      "depth": 2
+    },
+    {
+      "id": "terms",
+      "heading": "Terms",
+      "depth": 2,
+      "require_table": {
+        "columns": [
+          "Term",
+          "Meaning",
+          "Relation to domain objects"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "constraints",
+      "heading": "Design Constraints",
+      "depth": 2
+    },
+    {
+      "id": "composition",
+      "heading": "System Composition",
+      "depth": 2
+    },
+    {
+      "id": "domain",
+      "heading": "Domain Analysis",
+      "depth": 3,
+      "parent": "composition"
+    },
+    {
+      "id": "business",
+      "heading": "Business Architecture",
+      "depth": 4,
+      "parent": "domain",
+      "require_image": true,
+      "require_table": {
+        "columns": [
+          "Value stream",
+          "Concern"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "technical",
+      "heading": "Technical Architecture",
+      "depth": 3,
+      "parent": "composition",
+      "require_image": true
+    },
+    {
+      "id": "split",
+      "heading": "Subsystem Split",
+      "depth": 3,
+      "parent": "composition",
+      "require_table": {
+        "columns": [
+          "Subsystem",
+          "Domain layer",
+          "Responsibility and configuration boundary",
+          "Cross-boundary relations in the diagram",
+          "L1"
+        ],
+        "min_rows": 1
+      },
+      "require_section_if_marker": {
+        "column": "L1",
+        "marker": "(L1 pending)",
+        "section": "limitations"
+      }
+    },
+    {
+      "id": "risks",
+      "heading": "Risks and Measures",
+      "depth": 2,
+      "require_table": {
+        "columns": [
+          "Risk",
+          "Current state and impact",
+          "Measure (proposed / implemented)"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "limitations",
+      "heading": "Limitations and Pending Review",
+      "depth": 3,
+      "parent": "risks",
+      "required": false
+    },
+    {
+      "id": "confirmations",
+      "heading": "Confirmations Needed",
+      "depth": 3,
+      "parent": "risks",
+      "required": false
+    },
+    {
+      "id": "refactoring",
+      "heading": "Refactoring Analysis",
+      "depth": 2,
+      "required": false
+    },
+    {
+      "id": "current",
+      "heading": "Current Implementation Reference",
+      "depth": 3,
+      "parent": "refactoring",
+      "required": false
+    },
+    {
+      "id": "gaps",
+      "heading": "Gaps and Refactoring Direction",
+      "depth": 3,
+      "parent": "refactoring",
+      "required": false
+    }
+  ],
+  "level_field": "level",
+  "appendix_pattern": "^Appendix (?:[A-Za-z]|[0-9]+): [^\\s].*$"
+}
