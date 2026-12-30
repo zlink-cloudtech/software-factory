@@ -1,71 +1,98 @@
+<p align="center">
+  <img src="docs/images/factory.svg" width="320" alt="A robot arm moving a part to an inspection station">
+</p>
+
 # Software Factory
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
-Software Factory turns requests into reviewable changes in Git projects. Describe the change and how to verify it in a chat with your agent. The factory uses Codex, DSH, or Orca to clarify the request and implement it, runs your project tests, and assigns an independent reviewer.
+[![DSH Web](https://img.shields.io/badge/DSH_Web-0.3.0--rc.3-18665d)](docs/architecture.en.md#components)
+[![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
 
-Suppose an order filter drops the last day of a date range. You can ask for a test that selects one day and returns that day’s orders, then have the factory pause before merging. You can inspect the candidate commit, test results, and review together before deciding whether to accept the change.
+**Select Factory in DSH Web, describe the change and get a local diff backed by a project check and an independent review.**
 
-[Get started](#getting-started) · [Your first ticket](#your-first-ticket) · [Console and monitoring](#board) · [Troubleshoot a ticket](docs/operations.en.md#continuous-operation-and-recovery)
+Factory adds one preset to DeepSeek Harness (DSH). The main session clarifies the request with you and uses native child sessions for planning, implementation, review and repair. You can check progress, stop the work and decide whether to commit.
 
-## Getting started
+[Get started](#start) · [Try a change](#example) · [Check the result](#result) · [User guide](docs/guide/README.en.md)
 
-If your project is set up, skip to [your first ticket](#your-first-ticket). These installation steps are for project maintainers. If you maintain Software Factory itself, this repository already uses the [three pipelines](docs/pipelines.en.md). Start there instead.
+<a id="start"></a>
 
-### 1. Preview the installation
+## Get started
 
-You need Node.js 22.13 or later, Git, and a signed-in runner. The runner is the program that executes each role’s assignments. This example uses Codex. Work at the Git root of a trusted project, on the branch that will receive changes (the base), with a clean worktree.
+Iteration 0 targets a single machine and a trusted local Git project. Have Git, npm, pnpm, Node.js `^24.22.3 || >=26.13.1` and the npm installation of `@deepseek-ai/dsh@0.3.0-rc.3` available. Configure a model that supports tool calls in DSH. This version uses DSH’s `workspace-write` mode and requires full local sandbox enforcement for project checks.
+
+Run these commands from this repository’s root. Building from the current source avoids installing an older release. This copy of `factory` takes precedence in the current terminal.
 
 ```sh
-npm install -g @zlink-cloudtech/software-factory
-git status --short --branch
-factory install codex --dry-run
+dsh --version
+pnpm --version
+prefix="$HOME/.local/share/software-factory/mvp"
+mkdir -p "$prefix"
+archive="$(npm pack --silent --ignore-scripts --pack-destination "$prefix")"
+npm install --offline --prefix "$prefix" --ignore-scripts --no-audit --no-fund "$prefix/$archive"
+export PATH="$prefix/node_modules/.bin:$PATH"
+factory --version
+factory install dsh --dry-run
 ```
 
-Look for `dryRun` set to `true` and a list of proposed files under `changed`. The project files are still untouched. You can stop here to explore the installation plan.
+Check both versions and the preview before installing. If you see `PROFILE_CONFLICT`, inspect existing plugins using the [operations guide](docs/operations.en.md#profile).
 
-### 2. Install and initialize your platform
+```sh
+factory install dsh
+```
 
-Run both commands in the row for your platform, from left to right. Initialization records the current branch and runner in `.factory/config.json` and preserves existing settings.
+Restart any open DSH Web instance. Keep the installation directory in place so the preset can load its plugin. In a new terminal, set `PATH` again or use `node_modules/.bin/factory` under that directory.
 
-Orca asks the owner to confirm seven bots and sync the group. DSH uses the `web` profile by default and may restart it. For an existing team or a different DSH profile, see [platform installation](docs/operations.en.md#build-and-install).
+<a id="example"></a>
 
-| Platform | Install roles | Initialize |
-|---|---|---|
-| Codex | `factory install codex` | `factory init --runner codex` |
-| Orca | `factory install orca --team-name MyName --setup` | `factory init --runner orca` |
-| DSH | `factory install dsh` | `factory init --runner dsh` |
+## Try a change
 
-## Your first ticket
+Use a temporary repository to try the whole process. The addition function uses a minus sign, so the test should initially fail. If you have a trusted project with a clean worktree, you can go to its root and skip to `factory doctor`.
 
-- [Codex](docs/codex-guide.en.md) — Draft acceptance criteria in a project chat, then file an Issue or ask an operator to register the ticket.
-- [Orca](docs/orca-guide.en.md) — Submit a request in the group, answer questions and track the ticket by ID.
-- [DSH](docs/dsh-guide.en.md) — Use the Web preset to get product and technical advice, then submit one ticket.
+```sh
+demo="$(mktemp -d)"
+cd "$demo"
+git init -q
+printf '%s\n' '{"name":"demo","scripts":{"test":"node --test"}}' > package.json
+printf '%s\n' 'module.exports = (a, b) => a - b' > sum.js
+printf '%s\n' 'require("node:assert/strict").equal(require("./sum")(2, 1), 3)' > sum.test.js
+git add package.json sum.js sum.test.js
+git -c user.name=Demo -c user.email=demo@example.invalid -c commit.gpgSign=false commit -qm "Add failing example"
+```
 
-<a id="board"></a>
+```sh
+factory doctor
+dsh web
+```
 
-## Console and monitoring dashboard
+The diagnostic should confirm the DSH installation, show `npm test` as the project check and report that local records are available. Open the project, select **Factory** and describe the change.
 
-Run `factory web` and open the address printed in the terminal. The default is [127.0.0.1:4317](http://127.0.0.1:4317). The console covers all registered projects. These screenshots use `factory web --current` in an isolated sample project.
+> Fix addition. Two plus one gives one and should give three. Keep the existing test and add a case with a negative operand. Run the check and get an independent review.
 
-**Start with the overview.** Two of eight tickets are running. Under ①, select pending human decisions (待人工确认) or questions (待澄清) to filter tickets that need input. Open APP-128 at ② to check progress.
+<a id="result"></a>
 
-![Factory overview showing the production line, ticket counts, pending actions and active stages](docs/images/board-guide.png)
+## Check the result
 
-**Check the timeline.** The counters at ① show the first attempt with no repairs. Events appear newest first. At ②, the ticket has moved from automated checks to independent review. Press Esc to dismiss the details. Ticket management (工单管理) lets you search by ID, title, Issue, or PR.
+When the run reaches `ready`, ask the main session for the changed files, check result and evidence for each acceptance criterion. Verify the work from the same project root.
 
-![First attempt for APP-128, with independent review as the latest event](docs/images/ticket-guide.png)
+```sh
+git status --short
+git diff
+npm test
+factory status --json
+```
 
-To see where time goes, open monitoring (工厂监控) and select a stage on the separate dashboard. Compare duration, failures, and usage across two consecutive periods. Both apps are read-only. See the [runbook](docs/operations.en.md#web) for project scope, refresh settings, and external dashboards.
+The tests should pass, `run.stage` should be `ready` and `matches` should be `true`. Use `git status` to identify new files and inspect untracked contents separately. You decide whether to commit and merge.
 
-## Find a guide by task
+Answer clarification questions in the original session. If the run is `blocked`, preserve the files and check [stop reasons and recovery](docs/operations.en.md#recovery).
 
-| Task | Start here |
-|---|---|
-| Define a request and its acceptance criteria | [Specifications](docs/specification.en.md) · [Example requirement](docs/product/index.en.md) |
-| Update roles, configure checks, or recover a ticket | [Runbook](docs/operations.en.md) · [Storage and backups](docs/storage.en.md) |
-| Assign work from an Issue and track a PR or MR | [Three pipelines](docs/pipelines.en.md) |
-| Add a platform or understand checks and integration | [Architecture](docs/architecture.en.md) · [Workflow contract](src/contract.mjs) |
-| Investigate failures and update manuals and translations | [Retrospectives](docs/evolution.en.md) · [Documentation](docs/documentation.en.md) |
+## Learn more
 
-The workflow draws on [AI Software Factory](https://github.com/patchy631/ai-software-factory). See the [MIT license](LICENSE) and [third-party skill licenses](THIRD_PARTY.md).
+- The [user guide](docs/guide/README.en.md) covers acceptance criteria, progress and handoff.
+- The [operations guide](docs/operations.en.md) covers installation, removal, metrics, troubleshooting and recovery.
+- The [architecture and diagrams](docs/architecture.en.md) describe the host boundary, state and evidence.
+- [Quality and testing](docs/quality-and-testing.en.md) lists repeatable checks and remaining validation gaps.
+
+## License
+
+Available under the [MIT license](LICENSE).

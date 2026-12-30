@@ -1,252 +1,230 @@
-# Software Factory architecture
+# Software Factory target architecture
 
 <a href="architecture.md">简体中文</a> · <a href="architecture.en.md">English</a>
 
-[Overview](#overview) · [System architecture](#system-architecture) · [Key workflows](#key-workflows) · [Data model](#data-model) · [Extensions and platform adapters](#extensions-and-platform-adapters)
+[Overview](#context) · [Overall architecture](#components) · [Key flows](#flows) · [Data model](#data) · [Interface design](#interfaces) · [Risks and mitigations](#risks)
+
+**Diagram index** · [Editable draw.io source](architecture.drawio)
+
+| Page | Title | Section |
+| --- | --- | --- |
+| 01 | [System boundary](images/01-System-boundary.png) | [Overview](#context) |
+| 02 | [Module dependencies](images/02-Module-dependencies.png) | [Overall architecture](#components) |
+| 03 | [Delivery sequence](images/03-Delivery-sequence.png) | [Key flows](#flows) |
+| 04 | [Evidence model](images/04-Evidence-model.png) | [Data model](#data) |
+
+<a id="context"></a>
 
 ## Overview
 
-Software Factory uses the shared `factory` CLI to coordinate specification, development, independent checks, and delivery. A project can run a single queue or use Issues to separate planning, development, and delivery into three pipelines. Both modes share specification checks and development logic, with distinct handoffs and completion evidence.
+A developer opens a local Git project in DeepSeek Harness (DSH) Web, selects the one added preset, **Factory**, and asks to fix a date filter that drops the last day. The main session clarifies the boundary and calls Factory tools to break the request into tasks and verifiable acceptance criteria. The session initiates development, checks, independent review and any repairs. The developer can ask for progress or stop the work in the same conversation.
 
-This guide is for maintainers and integrators. It covers component responsibilities, ticket workflows, persistence boundaries, and platform adapters. For day-to-day tasks, see the [runbook](operations.en.md). For pipeline setup and recovery, see the [pipeline guide](pipelines.en.md).
+**Delivery boundary**　A run starts with a clean worktree and leaves local changes for inspection. Factory can report `ready` only when the project check succeeds and an independent review provides supporting evidence for each criterion on the same candidate. For example, the reviewer must explain how the change includes the last day and excludes the next one. The project’s delivery process owns commits, pushes, merges and releases.
 
-Archiving tickets in terminal states is a target design. Its goal is to make ticket history, ticket status, and delivery outcomes consistent. Sections marked “target design” describe intended behavior. Consult the linked source and runbook for current behavior.
+![System boundary](images/01-System-boundary.png)
 
-## System architecture
+**Figure 01 · System boundary**　Orange denotes the host, grey an in-process plugin, green Factory tools and storage, and white the caller and project resources. Green arrows show calls or writes. Black dashed arrows show the CLI installing the plugin or reading local records for maintenance. The grey dashed line shows where the plugin runs.
 
-The CLI loads project configuration and starts the corresponding control flow. The engine owns tickets and the merge queue in single-queue mode. In Issue pipelines, planning registers the Issue, the scheduler leases work to local or remote workers, and the scheduler verifies candidates and delivery results. Git and the Issue platform provide baseline, authorization, and delivery evidence. The factory keeps the corresponding checks and evidence locally.
+| Boundary | Decisions it owns |
+| --- | --- |
+| DSH Web | Selects the model, receives messages, manages parent and child sessions, and provides file access, sandboxing, cancellation and user interaction |
+| Factory plugin | Limits tools by role, determines the next step, verifies candidates and evidence, and records progress and stop reasons |
+| Factory CLI | Adds or removes the Web plugin, diagnoses configuration and reads local records. Developers submit requests in DSH |
+| Project maintainer | Decides whether to trust the project and its checks, prepares dependencies, inspects changes and decides whether to merge |
 
-| Behavior to trace | Starting module |
-|---|---|
-| Ticket intake | The [CLI](../bin/factory.mjs) loads settings. The [engine](../src/engine.mjs) manages dependencies, attempts, and state |
-| From request to Issue | [Planning](../src/planning.mjs) retains drafts, [clarification](../src/clarification.mjs) records answers, [validation](../src/spec-schema.mjs) checks structure and evidence, and [publication](../src/issues.mjs) verifies receipts |
-| Single-queue merge | [Policy](../src/merge-policy.mjs) assesses risk. The engine serializes integration. [PR handling](../src/pull-request.mjs) and [automatic merging](../src/auto-merge.mjs) verify the remote |
-| Assignment of authorized Issues | [Pipelines](../src/pipelines.mjs) connect [Issue checks](../src/backlog.mjs), the [scheduler](../src/scheduler.mjs), and [workers](../src/worker.mjs). A stale assignment cannot submit results for the current one |
-| Remote delivery | [Candidate verification](../src/candidate.mjs), [delivery](../src/delivery.mjs), and [repair](../src/repair.mjs) check candidate integrity, merge conditions, and repair authorization respectively |
-| Ticket and scheduler storage | The file backend of [ticket storage](../src/storage.mjs) saves ticket JSON. The SQLite backend also writes events alongside ticket records. The [scheduler](../src/scheduler.mjs) separately records authorizations, leases, and candidate receipts for Issue pipelines |
-| Factory operations | The [factory query service](../src/factory-service.mjs) selects projects, reads tickets, and aggregates stage and dispatch metrics. The [Web server](../src/web.mjs) exposes read-only queries to the console and monitoring dashboard |
+### Scope and evidence
 
-### Factory query service
+This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency. Other hosts can reuse the workflow rules. This version integrates only DSH Web.
 
-`factory status` and `factory metrics` call the service in process and work without a Web server. The engine and query service use the same [ticket reader](../src/ticket-records.mjs) for default types and planning entries on older tickets. Local execution details in CLI status stay on the command line. The [Web ticket view](../src/ticket-view.mjs) selects fields for display and joins scheduler progress and history annotations within each project. Registry identifiers distinguish tickets with the same ID in different projects.
+The refactoring baseline is `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b`. Host behavior was checked against `deepseek-harness@8b133e3a0462ac41375188a67742def1bd30c9b0` and the source shipped with `@deepseek-ai/dsh@0.3.0-rc.3`. Version `0.3.0-rc.3` defines the runtime contract.
 
-The console refreshes summaries and requests details when an operator opens a ticket. The separate monitoring dashboard requests aggregates for a time window and loads dispatch records by page. Both use local read-only endpoints. Older clients can still read the full snapshot at `/api/board`. The monitoring link can point to an external dashboard. See the [runbook](operations.en.md#web) for endpoints and configuration.
+Tests with a scripted model in an isolated Web profile verified preset loading, session-specific tool filtering, native file writes, structured results and cancellation. These results cover only host behavior. They do not establish how well a real model completes tasks.
 
-### Local process locks
+<a id="components"></a>
 
-The single queue, pipeline scheduler, and storage maintenance share the [process lock implementation](../src/process-lock.mjs). Acquisition publishes the PID and a random identifier in one symlink operation. Recovery checks that both the owner and any process already recovering the same lock have exited. Live processes and processes whose exit cannot be confirmed remain protected. A short SQLite write transaction serializes recovery and releases when the process exits. An atomic rename replaces the owner and consumes the recovery marker, so the next call can retry an interrupted recovery. Linked Git worktrees share the recovery mutex file in the common Git directory.
+## Overall architecture
 
-### Stages and permissions
+The CLI links the `src/dsh/` directory inside the npm package to DSH’s `web` profile. When the developer selects Factory, DSH composes tools and instructions in its process and creates child sessions on demand. Each step handles the current stage and returns to the main session. Factory has no polling worker between calls or separate process that keeps developing after DSH exits.
 
-The [team template](../teams/standard.json) defines responsibilities. In the [workflow contract](../src/contract.mjs), `WORKFLOW` describes stage order, `permissionFor` sets role permissions, and `botMap` supplies default names. Inspect the current mapping with `factory workflow`.
+![Module dependencies](images/02-Module-dependencies.png)
 
-- **Planning is read-only.** Even when the fixer handles `spec-fix`, it can only return a revised specification. Progress depends on [specification checks](specification.en.md) and project workflow.
-- **The engine owns commits.** Only implementation roles `build` and `repair` can write the assigned worktree. Roles cannot commit or change branches. The engine verifies the branch, HEAD, and cleanliness of read-only worktrees.
-- **Review and approval are separate.** The `review` role records concerns. The `approve` role can organize evidence on request and has no approval authority. Pipeline advice can only [escalate review requirements](pipelines.en.md#deliver).
+**Figure 02 · Module dependencies**　This diagram expands the runtime path. Green denotes Factory modules, orange the host and grey the plugin entry. Solid arrows represent calls. The grey dashed line places the plugin in the DSH process. Only Run store accesses the SQLite storage in Figure 01.
 
-### Component responsibilities for terminal-state archiving (target design)
+### Installation and host bindings
 
-The engine and pipeline scheduler verify their respective transitions and commit state and events through ticket storage. The ticket record is the authoritative source for the lifecycle shown on the board. Scheduler jobs, Git, and the Issue platform supply evidence for transitions. The board determines archive eligibility from the persisted ticket state. Workers and reviewers submit execution results or evidence. When a human decision is required, an authorized operator makes the decision. The engine or pipeline scheduler then verifies and persists the corresponding transition.
+DSH looks for bundles in its own installation first. An older package with the same name can shadow the profile link. The manifest in `src/dsh/package.json` therefore gives the bundled plugin a distinct name, `@zlink-cloudtech/software-factory-dsh`. The CLI checks the composed preset before installation and verifies the link target afterwards. Users install a single npm package.
 
-## Key workflows
+| Unit | Responsibility and boundary |
+| --- | --- |
+| Factory CLI (`bin/factory.mjs`, `src/cli/`) | Uses DSH’s plugin manager for installation and removal. Checks for conflicts in a temporary profile before installation and verifies registration and link ownership. Diagnostics read configuration. Run queries use Run store |
+| Factory plugin (`src/dsh/cordis.patch.yml`, `src/dsh/plugin.mjs`) | Declares one `@deepseek-ai/dsh-agent-preset` combining project instructions, file tools, questions and Factory tools. Registration stays in the preset scope and preserves the default preset, model and permissions |
+| DSH bindings (`src/dsh/`) | Adapts the current session, directory, cancellable children and sandboxed checks. Returns the next step and evidence summary to the main session. Binds role instructions and permissions |
 
-### Workflow core
+The DSH registry loads the plugin tree eagerly. Multiple sessions share a preset generation. The plugin distinguishes callers by host-assigned or host-confirmed session identity. A single plugin-wide role variable would mix those sessions. The main session sees only workflow and question tools. Planning, implementation, review and repair each use a fresh native `spawn` child that inherits the parent’s preset generation. Children share project files and have separate contexts. Only implementation and repair have native `write` and `edit`.
 
-![Single queue tickets finish at merged. Pipelines wait for Issue authorization and finish at done after delivery.](images/workflow.en.png)
+The plugin filters tools by session with `ctx.tools.setRoot` and checks identity, paths and permissions before dispatch with `ctx.tools.guard`. Prompts alone cannot enforce permissions. Unregistered children, expired bindings and remote working directories cannot operate on the project. Tool result events supply observations. Only the rules below decide workflow outcomes.
 
-<details>
-<summary>View the diagram in Chinese</summary>
+### Execution and gates
 
-![单队列与三条生产线的中文流程图](images/workflow.png)
+| Unit | Inputs and outputs |
+| --- | --- |
+| Run service (`src/core/run.mjs`) | Checks the worktree, session ownership and revision. Records a stage start, requests one role or check and commits the state determined by the rules. Serializes execution per worktree |
+| Workflow rules (`src/core/`) | Computes the next stage from the stored plan, candidate identity and validated results. Checks acceptance coverage, test outcome, repair budget and terminal states. Pure rules have no access to Cordis, Git, files or databases |
+| Git workspace (`src/local/workspace.mjs`) | Inspects the Git baseline, index and file changes without writing. Computes candidate fingerprints and provides accessible files and diffs. Edits and checks go through host capabilities |
+| Run store (`src/local/store.mjs`) | Owns local SQLite records and locking outside the worktree. Saves state and events atomically and provides session recovery data and operational views |
 
-</details>
+The run service receives bound operations. A new host would need to implement identity, tool restrictions, isolated execution, structured results, cancellation and confined checks within that host. Factory defines no cross-host agent roster or dispatch protocol. Missing capabilities stop the affected operation with a reason for the main session.
 
-The diagram shows successful paths. For the date filter, the product planner confirms that the end date counts. The technical planner links that condition to implementation and test tasks. An independent reviewer supplies excerpts. The engine checks for tasks and evidence for every criterion. Missing coverage can stop work before coding.
+### Deployment prerequisites
 
-### Isolation and worktrees
+The first version needs DSH Web with a tool registry and local `spawn`, Git, Node.js and a local disk. DSH `0.3.0-rc.3` declares Node.js `^24.22.3 || >=26.13.1`. The user works at the project root with dependencies prepared and `workspace-write` permissions. The project must provide an automated check that runs under confinement. The plugin neither installs project dependencies nor escalates permissions.
 
-Two tickets can start on the same base and pass independently yet fail together. The single queue allows parallel development and integrates by queue time, breaking ties by ticket ID. By the second integration the base may already include the first change. That is why the engine tests again.
+<a id="flows"></a>
 
-| Worktree purpose | Checkout | What the engine checks |
-|---|---|---|
-| `work` | Development branch | The diff is real and in scope, with no deletions, type changes, or protected files |
-| `inspection` | Candidate commit | Deliverables, document pairs, and tests pass on a clean checkout |
-| `integration` | Temporary merge of candidate and current base | Recheck risk, scope, tests, and admission evidence, then verify that the base is stable |
+## Key flows
 
-Isolation is done by the tool. The factory does not copy project files or maintain its own worktrees. `src/adapters/workspace.mjs` exports `workspaceProvider(root, config)`, providing `acquire({purpose, ref, id, attempt, out})` to obtain a worktree handle and `release(handle)` to release it by handle. `purpose` distinguishes `work`, `inspection` and `integration`. The `ref` identifies the commit or base to check out.
+<a id="pipelines"></a>
 
-- When the default `runner` is `orca`, the provider defaults to native worktrees via `orca worktree create` and `orca worktree rm`, with `workspaceProvider=orca`.
-- Other headless runners use `git worktree add` and `git worktree remove`, with `workspaceProvider=git`. Inspection and integration worktrees add `--detach` for existing commits.
-- The configuration option `workspaceProvider` accepts `git` or `orca` to override the default choice.
-- `codex exec --ephemeral` conflicts with `--worktree`, and `dsh headless` has no separate worktree option. The factory already creates worktrees via the provider, so calling these runners must not create them again.
-- After a restart the persistent merge queue is recoverable. Old worktrees left by the previous process must be checked per the [runbook](operations.en.md#continuous-operation-and-recovery). Worktrees do not isolate OS permissions, and candidate code may execute before human approval. See [Check Environment](operations.en.md#configuration-and-permissions).
+### From request to local changes
 
-### Independent repair
+The main session continues with the run ID and revision returned by Factory. One call starts at most one role or one check. The stored state determines the next step. The user does not supply roles, scripts or commands. If the model stops between stages, the user can say “continue” in the original session to pick up from the record.
 
-Candidate `check` failure evidence goes to `repair`. When structured review is enabled, the engine checks evidence from the reviewer and counts issues confirmed by the gate against the same repair budget. Reviewers report observations and evidence. The engine gate triggers repairs. After a repair, the engine commits the changes and re-verifies them in a new worktree. If the candidate still fails after `maxRepairs` repairs, the ticket enters `held`. A separate role reviews the repair.
+![Delivery sequence](images/03-Delivery-sequence.png)
 
-Codex and DSH start an independent process per invocation. Orca isolates roles via different bots. The same role reuses its fixed group member session across tickets and rounds. Every dispatch must re-verify the ticket and worktree. Never assume session context is cleared.
+**Figure 03 · Delivery sequence**　Orange denotes the host and green the Factory modules. Solid arrows show calls and dashed arrows show returns. The diagram omits the preset entry and Git reads. The loop represents successive calls from the DSH main session. It pauses for user input or a blocker. The interruption return assumes the host can still finish cleanup.
 
-**Recovery depends on the failure stage.** Empty implementations, empty fixes, and full reversions trigger `NO_CHANGES`. Candidate check failures can trigger repair. Integration conflicts or failed integration checks lead to `held`. Runner errors typically lead to `failed`. Consult the [runbook](operations.en.md#continuous-operation-and-recovery) before restarting. Remote CI repair requires [pipeline authorization](pipelines.en.md#deliver).
+| Stage | Evidence and next step |
+| --- | --- |
+| Start | Require a clean local worktree, a baseline commit and an available check entry. Reserve the worktree for this run, bind the main session, record the baseline commit, branch, index and worktree fingerprint, then enter `plan` |
+| Plan `plan` | A read-only child inspects the project and returns tasks and numbered acceptance criteria. A business decision leads to `clarify`. The main session asks the user and supplies the answer for replanning. A complete plan leads to `build` |
+| Build `build` | A fresh child changes the project and tests. Factory verifies the changes, records the candidate fingerprint and enters `check` |
+| Check `check` | The host executes the project check selected from the baseline. Only a successful normal exit leads to `review`. An ordinary test failure leads to `repair`. Sandbox failures, timeouts or file changes stop progress |
+| Review `review` | A fresh read-only child reads the candidate diff and supplies a verdict and evidence per criterion ID. Findings lead to `repair`. Only full acceptance on the fingerprint that passed the check leads to `ready` |
+| Repair `repair` | A new child addresses the failure. Factory verifies the changes and updates the fingerprint, invalidating previous checks and reviews. Return to `check` and request a fresh review on success. A run allows at most two repairs |
+| Finish | `ready` applies only to the candidate at that point. The main session reports changed files, acceptance evidence and the check outcome. Later edits preserve historical records but cannot inherit the old verdict |
 
-### Ticket state diagram (target design)
+On every ordinary advance, after acquiring the worktree lock and before executing the stage, Factory compares the baseline commit, branch, index and worktree fingerprint with the last recorded values. Any mismatch puts the run in `blocked` and preserves the previous record and files.
 
-This diagram describes the ticket lifecycle shared by the single queue and Issue pipelines. When planning and development share a ticket, authorization moves it from `planned` to `queued`. When they use separate records, the dashed edge shows a separate development ticket taking over and starting at `queued`. After verifying the handoff, the coordinator marks the original planning ticket `superseded` and records the successor ticket ID. Stage events capture execution steps and evidence.
+At stage end, the baseline commit, branch and index must be unchanged. Only `build` and `repair` may change the worktree fingerprint. Both must produce actual changes. Factory compares each Git change since stage start with the host’s record of actual writes during that stage. Only changes permitted for that stage and supported by its write records may enter the candidate. Failed verification puts the run in `blocked`.
 
-```mermaid
-flowchart TD
-    Q["queued"] --> R["running"]
-    R --> C["needs-clarification"]
-    C -->|answers complete| Q
-    R -->|Issue published| P["planned"]
-    P -->|ready, same ticket| Q
-    P -. separate successor .-> Q
-    P -->|handoff verified| S["superseded"]
+For example, the check passes but the reviewer notices that no test covers 23:59 on the last day. A repair child adds the boundary case. Factory fingerprints the new candidate, runs the check again and requests another read-only review. The first check cannot support the second candidate.
 
-    R -->|Issue candidate| B["candidate"]
-    B -->|verified, PR linked| O["pr-open"]
-    R -->|human gate| H["needs-human"]
-    R -->|policy allows| M["merge-queued"]
-    H -->|approved| M
-    H -->|rejected| J["rejected"]
-    M -->|checks pass| T["pr-ready"]
-    T -->|PR created| O
-    T -->|base advanced| M
-    M -->|acceptance and baseline| D["merged"]
-    O -->|merge, acceptance, sync| D
-    O -->|unmerged and rejected| J
+### Concurrency, interruption and recovery
 
-    R -->|execution fails| F["failed"]
-    R -->|gate blocks| L["held"]
-    M -->|integration blocked| L
-    Q -->|authorization absent| L
-    F -->|retry authorized| Q
-    L -->|block resolved| Q
-    R -->|execution uncertain| U["quarantined"]
-    B -->|verification uncertain| U
-    U -->|retry after review| Q
+- **Concurrent calls and retries**　Every mutation acquires the worktree lock before checking the run, ownership and revision. A competing call gets a busy response immediately. After a lost reply, read status first. Stale revisions cannot repeat a committed stage.
+- **Child cleanup**　Forward user cancellation to the check or a child still starting up. Once Factory has a child handle, it must await `dispose()` on success, error and cancellation. On cancellation, call it immediately. Revoke the binding once execution and cleanup have both settled. Cleanup failure puts the run in `blocked` even when `result` succeeds. Cancellation also blocks the run and preserves the files.
+- **Process exit**　Factory commits the stage start separately before execution. A host crash releases only the OS lock. The unfinished run retains its persistent worktree reservation. An abnormal check process exit or uncertainty about surviving processes also keeps the reservation in place. Reacquiring the lock cannot trigger automatic replay or let a new run take over.
+- **Inspection and authorization**　Before resuming or closing, the operator must first confirm that no processes remain and inspect the baseline, branch, index and worktree. The operator then authorizes that specific action through DSH. Only `allowed-once` permits the action. Otherwise the reservation and files remain intact.
+- **Resume or close**　Only the original session may explicitly retry a recoverable interruption, once the fault is resolved and the workspace matches its state at stage start. Partial writes, baseline drift, invalid results and exhausted repairs block the run. If recovery is impossible or the original session is gone, use the procedure above to close the run through the Factory preset. Recording `closed` releases the reservation, preserves all files and grants no pass. A new run still requires a clean baseline.
 
-    N["Eligible non-terminal ticket"] -->|authorized cancellation| A["cancelled"]
-    N -->|verified handoff| S
-
-    D --> Z["History"]
-    J --> Z
-    A --> Z
-    S --> Z
-```
-
-- **Single-queue delivery.** Project policy moves the ticket to `needs-human` or `merge-queued`. During integration, the engine merges and reruns the checks. For local delivery, the engine writes `merged` after verifying the acceptance evidence and confirming that the fast-forward result is in the target baseline. For PR delivery, the ticket first enters `pr-ready`.
-- **Issue pipeline delivery.** Publishing the requirement leads to `planned`. A worker can claim development only after checks on current authorization, dependencies, and eligibility. After the coordinator verifies the candidate and links a PR, the ticket enters `pr-open`. CI repair can update the candidate commit on the same PR.
-- **Follow-up after a PR merge.** The ticket stays in `pr-open` until the merge, acceptance, and applicable synchronization are verified. After a remote merge, missing required acceptance evidence shows “Awaiting acceptance verification.” A local baseline or applicable Issue that still needs synchronization shows “Awaiting synchronization.” The two indicators are evaluated independently and can appear together. The ticket retains the PR and merge commit for verification and follow-up acceptance checks.
-- **Troubleshooting and recovery.** Single-queue tickets in `failed` or `held` can retry under the existing conditions. In Issue pipelines, `held` waits for authorization or another blocker to clear, and `quarantined` means a lease, execution, or candidate result requires investigation. Before recovery, check for active execution or in-flight remote writes, and verify the current authorization and assignment. If a PR already exists, reconcile its result through the delivery workflow.
-- **Closing and superseding a ticket.** “Eligible non-terminal ticket” in the diagram refers to a ticket that meets the closing prerequisites. Before cancellation or handoff, verify that the original execution has stopped, the old assignment can no longer publish, and any in-flight PR has a known disposition. The coordinator must first resolve uncertain remote outcomes. Closing a PR without merging provides evidence of its disposition. The authorized reason determines the terminal state. Closing a PR as part of cancellation or handoff leads to `cancelled` or `superseded`, respectively. A verified unmerged PR leads to `rejected` when the disposition confirms rejection of the delivery. A ticket with a verified merge stays on the delivery path for outstanding acceptance checks or synchronization.
-
-#### Terminal states and archiving
-
-| State | Entry conditions | Releases dependencies |
-|---|---|---|
-| `merged` | The ticket's acceptance evidence is verified and the target baseline contains the corresponding result. PR delivery also requires verification of the remote merge and synchronization of the local baseline. Issue pipelines also require Issue synchronization | Yes |
-| `rejected` | The authorized disposition rejects the delivery, based on the operator's decision for the current candidate or on verification that the associated PR closed without merging and that this closure constitutes rejection | No |
-| `cancelled` | An authorized operator terminates the ticket, and the coordinator verifies the disposition of execution, leases, and associated PRs | No |
-| `superseded` | The successor and the scope it takes over have been verified, the old ticket meets the closing prerequisites, and the successor ID has been persisted | No |
-
-The board archives only these four persisted states. A dependency is released when its referenced ticket reaches `merged`. Moving a dependency to a successor requires explicitly updating the reference and waiting for that ticket to merge. Terminal tickets cannot be reopened or retried in place. Continuing the same requirement creates a new ticket. In Issue pipelines, a fresh authorization generation for the same Issue can also create a new ticket. The original ticket and evidence remain queryable.
+<a id="data"></a>
 
 ## Data model
 
-### Current records and identities
+### Runs, candidates and evidence
 
-| Record | Identity and responsibility |
-|---|---|
-| Ticket | Identified by `id` within a project. Records the ticket's `state`, `stage`, dependencies, attempts, and delivery information. The SQLite backend stores tickets and database events in `state.db`. The legacy file backend stores tickets in `queue/<id>.json` |
-| Execution attempt and check round | `attempt` identifies one execution attempt of a ticket and `round` identifies a check round within that attempt. Execution evidence is stored by ticket and attempt |
-| Issue scheduler job | `control.db` tracks the current job by `issue.key` within a project. The authorization `generation`, Issue revision, and assignment `fence` identify the current authorization and assignment. A candidate receipt links the development ticket ID, candidate commit, and check evidence. The coordinator attaches the PR separately |
-| Ticket history annotation | SQLite projects can use `board-history.json` to annotate a successor, delivery through a PR, pending acceptance, or closure. The ticket view also derives history annotations from Issue and scheduler progress. Annotations affect grouping in the console and dashboard. The original state comes from the ticket record |
+![Evidence model](images/04-Evidence-model.png)
 
-See [storage](storage.en.md) for project identity, storage location, and migration from the file backend. The Issue state, scheduler job `state`, and ticket `state` record platform status, scheduling progress, and the ticket lifecycle respectively. An Issue can have several authorization generations and can be linked to multiple tickets.
+**Figure 04 · Evidence model**　Green denotes data managed by Factory. The filled diamond marks the owner of a record. Numbers indicate multiplicity. A run can have several candidates, each with its own check and review. Interrupted attempts produce events without occupying the slot for a completed result.
 
-### Evidence
+| Object | Stored data | Invariant |
+| --- | --- | --- |
+| Run | Run ID, main session ID digest, request summary, clarifications, baseline, check entry, stage, revision, pending attempt and blocker | Each durable change increments `revision`. Only `ready` and `closed` release the reservation |
+| Plan | Tasks and acceptance criteria `{id, text}` | IDs are unique. The plan freezes on entering implementation. No plan takes effect during clarification |
+| Candidate | Round, writer session ID digest, changed files and fingerprint | The first round is 1. Each valid repair adds a round. Earlier rounds remain for traceability |
+| Check | Check entry, candidate fingerprint, exit code and duration | Only a normal host-reported exit counts. A nonzero exit can inform a repair |
+| Review | Reviewer session ID digest, candidate fingerprint, per-criterion decision and evidence, findings and verdict | Each criterion ID appears exactly once. Review must be independent of the writer. Only a pass for the current candidate counts |
+| Event | Run ID, revision, time, kind, attempted stage, resulting stage, candidate round, reason code, duration and denied tool count. Completed checks and reviews also record an exit code or verdict | Ordered by revision within a run. Each state commit appends one event. A monotonic clock measures stage duration. Timestamps locate events in time |
 
-Run `factory storage status` and substitute the returned `dir` for `<state>`. An `attempt` identifies a run of the ticket. A `round` identifies a check within it. For example, if a candidate passes after one repair, compare `0-check.json` with `1-check.json`.
+Operational queries separate current run states from past attempts. Pending attempts form a subset of active runs. Only attempts with a recorded duration contribute to stage timings. A nonzero exit on the last check still counts as a failed check when it leads to `REPAIR_LIMIT`. This preserves the blocking reason and makes rework visible even after a successful delivery.
 
-Evidence for each attempt is written to `<state>/runs/<id>/<attempt>/` as execution progresses.
+### Establishing candidate identity
 
-- `events.jsonl` records stages. The file `workspaces.jsonl` records worktrees. Check `error.json` on exceptions.
-- `<round>-<role>.json` saves the role's raw output and commit. `<round>-check.json` and `<round>-integration-check.json` save check commands, commits, results and truncated output.
-- `policy.json` binds policy results to the ticket, attempt, base, candidate branch, commit, and current specification and technical tasks. It records digests of configuration and check and review files. Before proceeding, the engine verifies the phase, binding, and process result of candidate and integration checks. Human decisions are saved separately in `human.json`.
+The baseline includes the `HEAD` commit, branch reference and a digest of Git index entries. Factory takes tracked changes and non-ignored new files reported by Git, orders them by relative path and records their type, executable bit and raw byte digest. These details and the baseline form a SHA-256 fingerprint. Recalculation reads file contents so a same-name, same-size edit changes the fingerprint. This version accepts only ordinary text file changes within the permitted scope.
 
-The Issue pipeline stores [criterion-level acceptance](pipelines.en.md#acceptance) in `<state>/acceptance/`. The index binds the PR, source branch, candidate commit, integration base, Issue revision, readiness generation, assignment fence, and check policy. The record contains the computed integration tree, process results, and applicable manual verification for each criterion. Final synchronization checks the actual merged tree. Model reviews and repairs still use their own records.
+The writer’s tool results supply actual paths and post-write contents. Factory compares changes during the stage with the final observed write digests. Factory supplies the fingerprint for checks and reviews. The model cannot set it. Dependency directories, ignored artifacts, external services and environment variables fall outside the fingerprint. Matching fingerprints establish candidate consistency at observation points. They cannot establish a reproducible test environment.
 
-Orca records each group dispatch's role, round, marker and available scheduling/receipt identifiers in `room.jsonl` in the same directory. Full prompts are stored in local temporary files. Group messages carry only the task summary, file reference and dispatch marker. Receipts must come from the member session of that dispatch. Association conflicts stop the flow.
+### Local persistence
 
-### Terminal records and consistency (target design)
+The run directory is `~/.software-factory/v1/<workspaceKey>/`. The key is the SHA-256 digest of the canonical worktree root. The directory and files are private to the current user. Switching branches in the same worktree retains the records. Moving the project or switching OS users selects a different record space.
 
-A ticket is identified by its project ID and ticket ID. The ticket record stores its lifecycle `state`. Execution attempts and check rounds continue to retain their own results. Publication, acceptance follow-up, and synchronization progress are recorded as delivery information. A terminal-state event must record the reason, time, source of the decision, and verifiable evidence references. Recording `merged` requires verifying the applicable acceptance and delivery results. For a PR merge, the evidence must link the repository, target branch, PR, verified candidate, and merge commit. For other terminal states, retain the decision and disposition evidence for the actual associations, such as confirmation that a PR closed without merging. A supersession event must reference the successor within the same project and the scope it takes over. Self-references and cycles are invalid.
+- `lock.sqlite` holds a `BEGIN IMMEDIATE` write lock for one mutation across processes. Closing the connection releases the lock. There is no timeout-based inference that an owner died.
+- In `runs.sqlite`, the `runs` table stores resumable JSON snapshots and `events` appends records by run and revision. Stage start and settlement use separate short transactions. Readers can see the last committed state while a stage holds the worktree lock. Unrecognized formats, versions or integrity failures stop writes and preserve the existing data.
+- Requests, plans, filenames and review evidence may contain private project details. Factory keeps full model conversations, complete patches, environment variables and raw command output out of the event table. Routine diagnostics expose only identifiers, stages, reason codes and statistics. DSH manages its own session retention.
 
-The engine or scheduler checks the ticket ID and expected current state, then verifies the identities involved in the transition. In Issue pipelines, transitions involving an Issue check its identity and revision. Transitions involving authorization check its generation. Transitions involving claimed work check its assignment `fence`. A ticket in `planned` or `queued` before a claim needs no assignment fence. A transition involving an existing or proposed PR association must verify that the PR belongs to the ticket's delivery. Receipts from an old assignment cannot overwrite newer state.
+<a id="interfaces"></a>
 
-SQLite writes the terminal state and its event in one transaction. The remote merge, local baseline, and Issue synchronization are outside that transaction, so the result of each step must remain verifiable. After a partial failure, resume from confirmed results. Submitting the same terminal event again must be idempotent. Conflicting evidence awaits verification. A dependency binds to a ticket ID within the project or to an immutable identifier that resolves to that ticket alone. A new authorization for the same `issue.key` does not change the target of an existing dependency. Dependent work is eligible for a claim under the scheduler's rules only after the target ticket's `merged` state is durable. A scheduler job's `done` cannot release it early.
+## Interface design
 
-The board uses the same ticket state for its list, details, filters, and counts. History contains terminal tickets in the project or project selection, and the current list contains the other tickets. Details can show the successor relationship, delivery evidence, and previous execution states.
+### Main session tools
 
-### Migrating existing tickets (target design)
+The preset ID is `software-factory` and its display name is `Factory`. The main session accepts a conversational request and can use DSH’s `ask_user_question`. These are model-facing contracts. Users describe the outcome they want.
 
-An authorized operator pauses writers, takes a backup, and checks tickets, scheduler records, and delivery evidence. Projects using the legacy file backend first [migrate to SQLite](storage.en.md#migration). Persisted `merged` and `rejected` outcomes carry over as migration inputs. For the remaining records, when delivery uses a PR, first check the associated PR's actual remote merge result and verify the association with the ticket, verified candidate, repository, and target branch. These checks also apply when a matching scheduler job is `done` or the delivery PR is recorded separately. For local delivery, verify the ticket's fast-forward result. Route tickets with verified merges through delivery first, then add state transition events under the following conditions.
+| Tool | Parameters | Result and limits |
+| --- | --- | --- |
+| `factory_start` | `request` | Records a request summary and returns the run ID, revision and `plan`. An unfinished run prompts a status lookup |
+| `factory_status` | None | Reads the latest run for this worktree. The owner can retrieve the plan and next step. Other sessions get only a summary to identify the reservation and request closure |
+| `factory_step` | `id`, `revision` and, only during `clarify`, a required `answer` | Advances the current stage. A clarification informs replanning and grants no authority. The main session cannot specify the target stage, check outcome or approval |
+| `factory_resume` | `id`, `revision` | After inspection and one-time DSH authorization, restores a recoverable interruption to its pending stage. Execution requires another step |
+| `factory_close` | `id`, `revision` | Closes an unfinished run after one-time DSH authorization. Another Factory main session in the same worktree can initiate closure. Finished records cannot change |
 
-| Legacy record or evidence | Ticket state after migration |
-|---|---|
-| Delivery result, acceptance, target baseline, and applicable synchronization are verified | Write `merged` |
-| The PR is verified as the ticket's delivery and has merged, with acceptance or synchronization pending | Migrate the ticket to `pr-open` and record the pending items. Keep it in the current list until the required evidence is complete |
-| An authorized decision rejecting the current candidate is verified, or the associated PR is verified closed without merging and the authorized disposition is confirmed to reject the delivery | Record the rejection decision and any applicable evidence of the PR disposition, then write `rejected` |
-| The PR is verified as the ticket's delivery and remains open | Migrate the ticket to `pr-open` and continue tracking the PR in the current list. Evaluate pending acceptance and synchronization after confirming the merge |
-| A documented successor took over the work, and verification confirms that the original ticket did not merge | Verify the scope and closing prerequisites, write `superseded`, and record the successor ticket ID |
-| A documented, authorized cancellation exists, and verification confirms that the ticket did not merge | Verify the disposition of execution, leases, and PRs before writing `cancelled` |
-| Only a legacy history annotation exists, delivery ownership or the disposition reason is unclear, or the evidence is insufficient or conflicts | Preserve the original non-terminal state and keep the ticket in the current list pending verification |
+Mutating tools reject unknown fields. Stable reason codes distinguish invalid input, stale revisions, busy worktrees, drift, missing capabilities and failed gates. Read the latest revision before retrying. Only DSH supplies session identity, working directory, cancellation signal and `approval.request` outcome.
 
-`board-history.json` is an input to verification. A matching Issue number, a later commit timestamp, or a PR number by itself is insufficient evidence of a handoff or delivery. Migration must preserve the original ticket IDs, attempts, and evidence. Verify terminal states, history membership, and dependency handling. Repeating the migration must leave the event history free of duplicates.
+### Role and host contracts
 
-## Extensions and platform adapters
+DSH bindings obtain the local root from `ctx.workingDirectory` and start native `spawn` children with `ctx.subagents.startActivation`. They set `delivery: 'caller'`, `maxDepth: 1` and a distinct `childId`. Task input contains only the material the role needs. Accepted results require `stopReason === 'completed'`, a match against `outputSchema`, Factory semantic validation and successful handle disposal.
 
-Platform-specific behavior is concentrated in plugin generation, project installation, and role execution. The shared CLI still coordinates the workflow. The plugin’s `workflow.json` lets maintainers verify the installed workflow and role mapping. Approval advice uses separate provider adapters.
+| Role | Available operations | Submission via `structured_output` |
+| --- | --- | --- |
+| Planning | `factory_files`, `read` | A clarification question or a nonempty list of tasks and acceptance criteria |
+| Implementation and repair | Planning reads plus `write` and `edit`. Repair also has candidate diffs | A change summary. Factory compares writes observed through `tools/result` with the files |
+| Review | Planning reads and `factory_diff` | A decision and concrete evidence for each criterion ID, plus outstanding findings. Factory verifies that all candidate diffs were read before computing the verdict |
 
-### Platform adapters
+`factory_files` lists permitted project files. `factory_diff` returns a candidate diff one file and page at a time. Reviewers must read every page of every changed file and submit `structured_output` in a later model response. A single response can request multiple tools, so a verdict written alongside a request for more evidence cannot take that evidence into account. Factory uses DSH’s `toolStep` to distinguish responses and rejects a verdict submitted in the response that requested the last page.
 
-The table lists extension points by responsibility. For the files and entry points available after installation, see [build and install](operations.en.md#build-and-install).
+Children cannot call main-session controls, use a general shell, request escalation or delegate recursively. Ordinary chat text cannot serve as a role result. A zero-depth `rewind` session created by retracting a message has a new identity and cannot inherit the original session’s right to advance a run.
 
-| Module | Responsibility |
+### Project checks
+
+If the baseline tracks `scripts/check`, run it with `sh scripts/check`. If the file is empty or contains only whitespace and full-line comments, return `CHECK_MISSING` and refuse to start. Only when the baseline does not track that file does Factory select `npm run check` or `npm test`, in that order, from a tracked `package.json`. Refuse to start if neither is available. Pin the selected command and protect entry files. Maintainers must verify that the script actually checks project behavior.
+
+DSH’s `ctx.shell.resolve` and `ctx.shell.execute` run the check in the foreground at the local project root, using the session’s workspace-write policy without extra writable roots. Accept an exit only with full sandbox enforcement, no denial, no timeout, no abort and no terminating signal. Both child sessions and checks have deadlines.
+
+### Maintenance commands
+
+`factory install dsh` and `factory uninstall dsh` manage only this package’s Web registration and support `--dry-run`. Keep the package location available and remove its link before moving it. `factory doctor` diagnoses the host, installation ownership and project prerequisites. `factory status`, `factory history` and `factory metrics` read the latest run, stage events and project aggregates respectively. They support `--json`. Diagnostics and queries cannot advance stages or grant authorization. See `factory help` for other read-only utilities.
+
+<a id="risks"></a>
+
+## Risks and mitigations
+
+### Risks and protection boundaries
+
+The table distinguishes rules for Factory to enforce, host capabilities and maintainer responsibilities. See [Quality and testing](quality-and-testing.en.md) for coverage and [Operations](operations.en.md) for incident handling.
+
+| Risk | Control and residual limits |
 | --- | --- |
-| `src/adapters/targets.mjs` | One renderer per platform that renders the team and contract into that platform's native files. Also handles file projection during install |
-| `src/adapters/native.mjs` | Generates each platform's native plugin descriptor, `package.json`, skills and sidebar entry |
-| `src/adapters/dsh.mjs` | Generates the DSH bundle's `cordis.patch.yml` and registers the project package into the DSH profile via `dsh plugin --profile <profile> add link:<directory>` |
-| `src/adapters/panel.mjs` | Generates the Orca static sidebar page showing roles, workflow and common commands only. It never requests the host or the network |
-| `src/adapters/runners.mjs` | Builds per-platform CLI invocation arguments from `runner` and `runners` |
-| `src/build.mjs` | Native plugin build. Renders one plugin bundle per platform under `dist/orca`, `dist/codex`, `dist/dsh` from `teams/<team>.json`. Output is deterministic and never overwrites files not generated by this tool |
-| `src/install.mjs` | Preflight and hash recording before install. Writes the temporarily built plugin bundle to `.factory/tools/<platform>/`, refuses to overwrite locally edited or unmanaged files, and records writes in `.factory/installs/<platform>.json` |
-| `src/update.mjs` | Updates project platforms and bound bots from install records. It rebuilds from the current CLI source, or with `--latest` fetches the new CLI from npmjs and lets it continue. Keeps the installer's preflight and conflict refusal, and never creates new groups |
-| `src/productivity.mjs` | Ticket kind contract `acceptance` and `ticketKind`, validates `--kind`. The function `deliveryPrompt` appends the corresponding read-only manuals to role prompts. The function `inspectDelivery` performs static evidence checks for skill, MCP and README deliveries |
-| `src/invoke.mjs` | Writes role and permission prompts, chooses a separate process or Orca native group by `runner`, and checks that the reply belongs to this dispatch |
-| `src/orca.mjs` | Generates temporary task files and dispatch markers, dispatches to native group roles, and waits for and verifies the final reply |
-| `src/adapters/orca-room-post.mjs` | Checks the bot owner's Home and group member session, and asks Home to schedule a one-off group automation for this bot |
-| `src/adapters/orca-room-store.mjs` | Read-only verification of the seven seats of the local native group. Matches replies in raw group messages by dispatch marker, automation record, bot and seat |
+| Duplicate preset, configuration override or version mismatch | Check the DSH version, composed configuration and link ownership before installation. Preserve user configuration on conflict. Static checks cannot establish runtime activation. Exercise the real Web registry and sessions separately |
+| Role escalation, plugin reload or reopened child | Restrict tools by preset scope, parent and child identity and an active binding. Deny unknown children, escalation and out-of-bounds paths. Never transfer permissions from a call still being cleaned up. Other in-process plugins remain trusted |
+| A local executor ignores sandbox parameters | Check executor capability and probe confinement with a harmless command before running project scripts. Verify the sandbox receipt again afterward. Missing or partial enforcement blocks the run. File write restrictions do not isolate the network or hide credentials and readable files. Run only trusted projects |
+| Concurrent user or process edits | Verify the worktree before, between and after stages. Check file boundaries and observed writes. Reject links, out-of-scope and protected paths. The lock coordinates Factory calls only. It cannot prevent a malicious process under the same account or detect every transient edit that is reverted |
+| Crash, full disk or damaged records | Commit the start and settlement separately. A failed commit cannot report success. Preserve the worktree and records and treat the stage as interrupted. Operators stop relevant sessions before backup or restore. Age alone never justifies removing a lock file |
+| Wrong review or weak tests | Require the reviewer to read diffs and justify each criterion. Factory can enforce only mechanically verifiable conditions. Independent sessions may use the same model and tests may miss behavior. Maintainers still need to inspect high-risk changes |
+| Log exposure and storage growth | Build routine views from fixed event fields and bound model inputs and results. Keep records private to the user and treat backups as private project data. This version does not automatically purge history |
 
-### Extending with a New Platform
+<a id="orca-run"></a>
 
-1. Register the platform adapter in `src/adapters/targets.mjs` and provide `render`, which returns a list of `{ path, content, mode }`. Reuse existing render functions and `ctx`. Do not copy `workflow.json`. Put native plugin descriptors and skills in `src/adapters/native.mjs`. `src/install.mjs` installs the bundle under `.factory/tools/<platform>` and calls the adapter's `project` to plan where platform-specific files go. The installer calls `isRoleFile` to identify the platform's role files when retiring obsolete managed files.
-2. If the new platform needs its own worktree mechanism, add a `workspaceProvider` option in `src/adapters/workspace.mjs` implementing `acquire` and `release`. Do not bypass the engine to create directories yourself.
-3. If the new platform needs an independent invocation method, add a `runner` branch in `src/adapters/runners.mjs` passing role permissions and prompts. Model replies are only evidence and never control the workflow.
-4. Reuse the shared `factory` CLI. Do not copy `src/` or `bin/` into `dist/<platform>`.
-5. Generate artifacts with `factory build`, run `npm run check`, then preview installation in the target project with `--dry-run`.
+### Refactoring scope
 
-### Approval Advice Providers
+The [overview baseline](#context) is the starting point. The first release switches directly to the new runtime contract without a compatibility layer for earlier versions. New runs ignore old tickets, configuration, roles and generated artifacts. Maintainers should stop old processes, back up their data separately and remove previously installed presets. Installation will not take over or delete other packages.
 
-`src/approval.mjs` manages advice policy and keeps advice receipts separate from approval evidence. Advice providers operate independently of native platform providers. The factory captures keys, removes them from the environment, and redacts risk data using an allowlist. Each `POST` uses Bearer authentication, rejects redirects, times out after 10 seconds, and limits the response to 64 KiB. `src/system-one.mjs` preserves the legacy interface.
+| Baseline implementation | Target owner and treatment |
+| --- | --- |
+| Multiple runners, Orca groups, role presets and command-line dispatch | Remove multi-host installation and group collaboration. DSH bindings adapt the current Web session. Planning, implementation, repair and review are roles within one preset |
+| Queues, pipelines, remote issues, distributed workers, automatic merging and approval backends | Remove scheduling and forge integrations. Run service advances serially within the worktree and requests one-time DSH authorization where needed. This repository’s own PR rules apply independently |
+| Legacy specifications, acceptance, candidate commits and worktree allocation | Workflow rules own planning and evidence. Git workspace observes the selected worktree. Factory creates no additional checkout and makes no commits for the user |
+| Ticket storage, Web dashboards, metrics server and CLI | Run store keeps local events. DSH provides interaction and the CLI provides operational queries. Repository checks, documentation checks and packaging run in development |
 
-To add a provider for [approval advice](operations.en.md#approval-advice), follow these steps.
+### Limitations and pending review
 
-1. Create an adapter in `src/adapters/approval/`. Set a fixed `endpoint` to an HTTPS URL without a username, password, query, or fragment. The `keyEnv` must name an environment variable unique to the provider. The name starts with an uppercase letter, contains only uppercase letters, digits, or underscores, and ends with `_API_KEY`.
-2. Implement `build(model, state)` to construct the request body and `parse(json)` to validate the provider’s response and return `{ model, probability }`. Reuse `noul.mjs` for compatible formats.
-3. Statically register the trusted adapter in `src/adapters/approval/registry.mjs`. Project configuration can select a registered provider but cannot supply a URL or load a script.
-
-### Extension boundaries for the ticket lifecycle (target design)
-
-New execution platforms or delivery adapters follow the [ticket state diagram and archiving rules](#ticket-state-diagram-target-design). Adapters return the execution results or delivery evidence needed by the engine and scheduler. Adapter-specific status can support troubleshooting. The engine or scheduler responsible for the transition verifies and writes the ticket’s terminal state.
+This version does not guarantee cross-machine locking, migration of old sessions, compatibility with other DSH versions or continued execution after host exit. Verify sandbox availability on each deployment platform. A scripted model can exercise the workflow contract. Real-model decomposition, defect detection and continued tool use need separate evaluation on representative projects.

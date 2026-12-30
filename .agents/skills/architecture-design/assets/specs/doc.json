@@ -1,0 +1,16 @@
+{
+  "risks": "Risks and Measures",
+  "limitations": "Limitations and Pending Review",
+  "confirmations": "Confirmations Needed",
+  "front_matter_fields": {
+    "level": "level",
+    "version": "version",
+    "created_at": "created_at",
+    "author": "author",
+    "updated_at": "updated_at",
+    "maintainer": "maintainer",
+    "code_baseline": "code_baseline"
+  },
+  "date_format": "%Y-%m-%d",
+  "appendix_pattern": "^Appendix (?:[A-Za-z]|[0-9]+): [^\\s].*$"
+}

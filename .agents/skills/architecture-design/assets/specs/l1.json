@@ -1,0 +1,198 @@
+{
+  "title_pattern": "^.+ Subsystem Architecture \\(L1\\)$",
+  "sections": [
+    {
+      "id": "responsibilities",
+      "heading": "System Responsibilities",
+      "depth": 2
+    },
+    {
+      "id": "terms",
+      "heading": "Terms",
+      "depth": 2,
+      "required": false
+    },
+    {
+      "id": "constraints",
+      "heading": "Design Constraints",
+      "depth": 2
+    },
+    {
+      "id": "composition",
+      "heading": "System Composition",
+      "depth": 2
+    },
+    {
+      "id": "domain",
+      "heading": "Domain Analysis",
+      "depth": 3,
+      "parent": "composition"
+    },
+    {
+      "id": "references",
+      "heading": "Reference Architectures and Commonality",
+      "depth": 4,
+      "parent": "domain",
+      "require_table": {
+        "columns": [
+          "Reference project",
+          "Evidence relevant to this layer (with version)",
+          "Insight for the domain split"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "streams",
+      "heading": "Value Streams and Subdomains",
+      "depth": 4,
+      "parent": "domain",
+      "require_image": true,
+      "require_table": {
+        "columns": [
+          "Subdomain (carrier)",
+          "L0 value streams",
+          "Activities and data boundary"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "model",
+      "heading": "Domain Model and Aggregates",
+      "depth": 4,
+      "parent": "domain",
+      "require_image": true,
+      "require_table": {
+        "columns": [
+          "Aggregate root",
+          "Data held and relations",
+          "Lifecycle and invariants"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "technical",
+      "heading": "Technical Architecture",
+      "depth": 3,
+      "parent": "composition"
+    },
+    {
+      "id": "layered",
+      "heading": "Layered View",
+      "depth": 4,
+      "parent": "technical",
+      "required": false
+    },
+    {
+      "id": "overall",
+      "heading": "Overall Architecture",
+      "depth": 4,
+      "parent": "technical",
+      "require_image": true
+    },
+    {
+      "id": "mapping",
+      "depth": 4,
+      "parent": "technical",
+      "pattern": "Mapping Domain Objects to .+",
+      "require_table": {
+        "columns": [
+          "Domain object",
+          "Technical implementation"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "internal",
+      "pattern": "(?P<component>.+) Internal Collaboration",
+      "depth": 4,
+      "parent": "technical",
+      "required": false,
+      "require_image": true
+    },
+    {
+      "id": "components",
+      "heading": "Component Responsibilities",
+      "depth": 3,
+      "parent": "composition",
+      "require_table": {
+        "columns": [
+          "Component",
+          "Responsibility and interaction contract"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "flows",
+      "heading": "Key Flows",
+      "depth": 2,
+      "require_table": {
+        "columns": [
+          "Scenario",
+          "Source",
+          "Phase"
+        ],
+        "min_rows": 1
+      }
+    },
+    {
+      "id": "risks",
+      "heading": "Risks and Measures",
+      "depth": 2,
+      "required": false
+    },
+    {
+      "id": "limitations",
+      "heading": "Limitations and Pending Review",
+      "depth": 3,
+      "parent": "risks",
+      "required": false
+    },
+    {
+      "id": "confirmations",
+      "heading": "Confirmations Needed",
+      "depth": 3,
+      "parent": "risks",
+      "required": false
+    },
+    {
+      "id": "refactoring",
+      "heading": "Refactoring Analysis",
+      "depth": 2,
+      "required": false
+    }
+  ],
+  "tables": {
+    "errors": [
+      "Scenario",
+      "Returned semantics",
+      "Verified by"
+    ]
+  },
+  "selection_link_pattern": "(?:technology[ _-]+selection|selection(?:[-_./ ]|$))",
+  "selected_baseline_key_pattern": "(?:^|[-_ ])(?:selected|selection)(?:$|[-_ ])",
+  "level_field": "level",
+  "baseline_field": "code_baseline",
+  "shared_error_heading": "Error Semantics",
+  "in_scope_phases": [
+    "First phase"
+  ],
+  "phase_values": {
+    "first_phase": "First phase",
+    "validate_per": "Validate per .+",
+    "not_included": "Not included \\(.*\\S.*\\)"
+  },
+  "non_scenario_headings": [
+    "Error Semantics",
+    "Conventions"
+  ],
+  "scenario_table_roles": {
+    "scenario": "Scenario",
+    "phase": "Phase"
+  },
+  "appendix_pattern": "^Appendix (?:[A-Za-z]|[0-9]+): [^\\s].*$"
+}

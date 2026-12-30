@@ -48,7 +48,13 @@ Status: proposed | implemented | rejected (one sentence explaining why)
 
 ## Evidence directories
 
-Treat the contents of `factory/` and `acceptance/` as evidence only. Retrospectives contain aggregate counts and fixed categories and exclude raw logs. Evidence must meet the [promotion criteria](../../docs/evolution.en.md#promotion-gate), undergo independent review, and receive human confirmation before it can enter `docs/`. Review comments alone cannot authorize a merge.
+Treat the contents of `factory/` and `acceptance/` as evidence only. Retrospectives contain aggregate counts and fixed categories and exclude raw logs. Evidence must meet the [promotion criteria](#promotion-gate), undergo independent review, and receive human confirmation before it can enter `docs/`. Review comments alone cannot authorize a merge.
+
+## Promotion Gate
+
+1. Provide reproducible records of reviews, checks, and board statistics. A result from simulated data alone, such as an L2 test fixture, cannot establish behavior in a real project.
+2. State the scope and gaps. Remove times, keys, private paths and raw text.
+3. When promoting from `.agents/notes/` to `docs/`, create a separate ticket with `--require-human`. After the operator verifies evidence and approves the candidate, it still must pass the integration check to be merged.
 
 ## Privacy
 

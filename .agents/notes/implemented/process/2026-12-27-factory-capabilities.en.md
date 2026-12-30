@@ -8,9 +8,9 @@ Retrospectives yield reusable lessons. Some belong in documentation. Others work
 
 ## Decision
 
-Use the existing ticket and independent review process. The coordinator first confirms that a retrospective recommendation is worth implementing, then selects an explicit deliverable type. Workers develop productivity features in ordinary source directories and verify them first with offline examples. Integration covers the source merge only. Activation, network access, credential grants, and publication each require separate authorization.
+This repository maintains skills in source control. Verify changes with offline examples before submitting them for independent review. Merging source changes grants no permission to activate them, access the network, use credentials or publish. Documentation maintainers share [factory-docs](../../../../skills/factory-docs/SKILL.md) to avoid maintaining the same facts in multiple places. The [documentation decision](2026-12-27-docs-learning.en.md) covers ownership, decision records and translation direction.
 
-All roles share a single documentation skill so project rules, skills, and generated platform files can rely on the same facts. The [documentation decision](2026-12-27-docs-learning.en.md) covers ownership, decision records, and translation direction.
+In the baseline before the refactor, the coordinator screened retrospective recommendations and chose a deliverable type. The factory then applied [checks for that type](https://github.com/zlink-cloudtech/software-factory/blob/223a44ba2d5940697844ca72edc350cfc70d3e0b/src/productivity.mjs). The current npm package ships one [DSH Web preset](../../../../docs/architecture.en.md#components) and excludes repository maintenance skills.
 
 ## Alternatives
 
@@ -18,4 +18,4 @@ A separate productivity team would duplicate scheduling, retry, and merge logic.
 
 ## Impact and verification
 
-The [evolution guide](../../../../docs/evolution.en.md) maintains the current acceptance rules. Run `node --test test/productivity.test.mjs test/shared-skills.test.mjs test/update.test.mjs` to verify deliverables, distribution, and update safeguards. Structural checks cannot establish service semantics or how often skills trigger. Project tests and independent review remain necessary.
+Run `npm run build` to [verify the package contents](../../../../scripts/verify-package.mjs) and preset. Run `node --test test/gates.test.mjs` to confirm that repairs require fresh checks and another independent review. Structural checks cannot establish service semantics or how often skills trigger. Project tests and independent review remain necessary.

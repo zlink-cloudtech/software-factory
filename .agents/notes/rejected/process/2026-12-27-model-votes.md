@@ -12,6 +12,8 @@
 
 ## 备选方案
 
-提高通过票数仍无法证明谁批准了哪次提交。现行[合并门禁](../../../../docs/operations.md#合并门禁与人工批准)由引擎依据项目策略、工单要求和实际差异判定是否需要人工确认。评审意见保留为证据，操作员可据此复核具体候选。
+提高通过票数仍无法证明谁批准了哪次提交。重构前基线的[合并策略](https://github.com/zlink-cloudtech/software-factory/blob/223a44ba2d5940697844ca72edc350cfc70d3e0b/src/merge-policy.mjs)根据项目策略、工单要求和实际差异判定是否需要人工确认。评审意见保留为证据，操作员可据此复核具体候选。
 
-运行 `node --test test/engine.test.mjs test/merge-engine.test.mjs`，检查模拟评审结论无法决定流转，以及候选变化或人工回执缺失时不能沿用批准。这些测试不衡量评审意见的质量。
+当前[本地门禁](../../../../src/core/rules.mjs)要求同一候选通过检查与独立评审。`ready` 只说明这份本地改动满足门禁，不能代替人工批准或授权合并。[提交和合并](../../../../docs/architecture.md#context)由项目自行处理。
+
+运行 `node --test test/run.test.mjs test/gates.test.mjs`，核对调用方不能自行声明批准、评审证据不全不能通过、修复后必须重新检查和评审。这些测试不衡量评审意见的质量，也不验证项目的合并权限。

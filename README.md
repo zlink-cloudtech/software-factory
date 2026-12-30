@@ -1,71 +1,98 @@
+<p align="center">
+  <img src="docs/images/factory.svg" width="320" alt="机械臂将零件送上检测台">
+</p>
+
 # 软件工厂
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
-软件工厂在 Git 项目里把需求变成可评审的改动。你可以在熟悉的智能体会话里说明想改变什么、如何验证结果。工厂调用 Codex、DSH 或 Orca 澄清需求、实现改动。它会运行项目测试，并安排另一个岗位独立评审。
+[![DSH Web](https://img.shields.io/badge/DSH_Web-0.3.0--rc.3-18665d)](docs/architecture.md#components)
+[![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
 
-比如，订单筛选漏掉了结束日。你可以要求“只选一天时也能查到当天的订单”，并让工厂在合并前停下来。拿到候选提交后，你可以对照测试结果和评审记录，决定是否接受这次修改。
+**在 DSH Web 选择 Factory，说出需求，最后拿到一份经过检查和独立评审的本地改动。**
 
-[首次接入](#首次接入) · [第一张工单](#第一张工单) · [控制台与监控](#看板) · [工单停住了](docs/operations.md#持续运行与恢复)
+Factory 给 DeepSeek Harness（DSH）增加一个预设。主会话与你澄清需求，调用原生子会话拆分任务、修改代码、评审和修复。你可以随时问进度、停止工作，并决定是否提交。
 
-## 首次接入
+[快速开始](#start) · [试做一次修改](#example) · [检查结果](#result) · [用户手册](docs/guide/README.md)
 
-项目已接入工厂，可以直接从[第一张工单](#第一张工单)开始。以下安装步骤供项目维护者使用。如果你在维护软件工厂本身，本仓库已配置[三条生产线](docs/pipelines.md)，可直接查看对应的操作流程。
+<a id="start"></a>
 
-### 1. 预览安装
+## 快速开始
 
-准备 Node.js 22.13 或更高版本、Git 和一个已登录的运行器。运行器就是实际执行岗位任务的程序。下面以 Codex 为例。在可信项目的 Git 根目录执行，先确认当前分支是准备接收改动的分支（基线），且工作树干净。
+第 0 迭代面向单机和可信的本地 Git 项目。准备 Git、npm、pnpm、Node.js `^24.22.3 || >=26.13.1` 和通过 npm 安装的 `@deepseek-ai/dsh@0.3.0-rc.3`。先在 DSH 配好支持工具调用的模型。本版使用 DSH 的 `workspace-write` 模式，项目检查需要完整的本地沙箱。
+
+在本仓库根目录执行下面的命令。从当前源码打包可避免安装到旧版。安装到独立目录后，当前终端会优先使用这份 `factory`。
 
 ```sh
-npm install -g @zlink-cloudtech/software-factory
-git status --short --branch
-factory install codex --dry-run
+dsh --version
+pnpm --version
+prefix="$HOME/.local/share/software-factory/mvp"
+mkdir -p "$prefix"
+archive="$(npm pack --silent --ignore-scripts --pack-destination "$prefix")"
+npm install --offline --prefix "$prefix" --ignore-scripts --no-audit --no-fund "$prefix/$archive"
+export PATH="$prefix/node_modules/.bin:$PATH"
+factory --version
+factory install dsh --dry-run
 ```
 
-预览结果中，`dryRun` 应为 `true`，`changed` 列出计划写入的文件。此时项目文件还没改变。如果只想先看看工厂会安装什么，可以到这里停下。
+核对 DSH 和工厂版本，确认预演通过后再装配。若报告 `PROFILE_CONFLICT`，先按[运行手册](docs/operations.md#profile)核对原有插件。
 
-### 2. 安装并初始化所选平台
+```sh
+factory install dsh
+```
 
-选择你使用的平台，从左到右执行对应行的两条命令。初始化会把当前分支和运行器记入 `.factory/config.json`，保留已有配置。
+重启已经打开的 DSH Web。请保留安装目录，预设会从这里加载插件。换终端后需重新设置 `PATH` 或直接使用该目录下的 `node_modules/.bin/factory`。
 
-Orca 需要机主确认七个机器人并同步群。DSH 默认注册到 `web`，可能重启该配置。已有团队或需要指定 DSH 配置时，先查[平台安装说明](docs/operations.md#构建与安装)。
+<a id="example"></a>
 
-| 平台 | 安装岗位 | 初始化 |
-|---|---|---|
-| Codex | `factory install codex` | `factory init --runner codex` |
-| Orca | `factory install orca --team-name MyName --setup` | `factory init --runner orca` |
-| DSH | `factory install dsh` | `factory init --runner dsh` |
+## 试做一次修改
 
-## 第一张工单
+用一个临时仓库体验全过程。示例里的加法函数误用了减号，测试应先失败。已有可信项目且工作树干净时，可以直接进入项目根目录，跳到 `factory doctor`。
 
-- [Codex](docs/codex-guide.md) · 在项目会话里和协调员写好验收标准，提交 Issue 或交给操作员登记。
-- [Orca](docs/orca-guide.md) · 在群里直接提需求、回答问题，凭工单号查进度。
-- [DSH](docs/dsh-guide.md) · 在 Web 会话中让产品和技术岗位分别检查需求，汇总成一张工单。
+```sh
+demo="$(mktemp -d)"
+cd "$demo"
+git init -q
+printf '%s\n' '{"name":"demo","scripts":{"test":"node --test"}}' > package.json
+printf '%s\n' 'module.exports = (a, b) => a - b' > sum.js
+printf '%s\n' 'require("node:assert/strict").equal(require("./sum")(2, 1), 3)' > sum.test.js
+git add package.json sum.js sum.test.js
+git -c user.name=Demo -c user.email=demo@example.invalid -c commit.gpgSign=false commit -qm "Add failing example"
+```
 
-<a id="看板"></a>
+```sh
+factory doctor
+dsh web
+```
 
-## 控制台与监控看板
+诊断应显示 DSH 已装配、项目检查入口为 `npm test`、本地记录可用。打开这个项目，选择 **Factory**，直接告诉它想改什么。
 
-运行 `factory web`，打开终端打印的地址，默认是 [127.0.0.1:4317](http://127.0.0.1:4317)。控制台汇总已登记的项目。下图在隔离的示例项目中用 `factory web --current` 打开。
+> 修好加法。现在 2 加 1 得到 1，应该得到 3。保留原有测试，再补一个负数用例。请完成检查和独立评审。
 
-**先看总览。** 八张工单中有两张正在执行。点 ① 中的“待人工确认”或“待澄清”即可筛出需要处理的工单。点 ② 的 APP-128 查看进度。
+<a id="result"></a>
 
-![软件工厂总览显示生产线、工单数量、待处理事项和正在执行的阶段](docs/images/board-guide.png)
+## 检查结果
 
-**核对执行记录。** ① 表示首次执行，还没有修复过。最新事件排在最上方，② 表示自动检查后进入了独立评审。按 Esc 关闭详情。在“工单管理”中可以搜索编号、标题、Issue 或 PR。
+看到 `ready` 后，请让主会话说明改动文件、检查结果和每个验收条件的依据。在同一项目根目录核对现场。
 
-![APP-128 的首次执行记录，最新事件是独立评审](docs/images/ticket-guide.png)
+```sh
+git status --short
+git diff
+npm test
+factory status --json
+```
 
-想知道哪个阶段最耗时？点“工厂监控”，在独立看板上选中一个阶段，对比前后两期的耗时、失败次数和用量。控制台和看板均为只读。[运行手册](docs/operations.md#web)介绍了项目范围、刷新和外部看板配置。
+预期加法测试通过，`run.stage` 为 `ready`，`matches` 为 `true`。用 `git status` 核对新增文件，未跟踪文件的内容需要单独查看。提交和合并由你决定。
 
-## 按任务查手册
+若收到澄清问题，在原会话回答。遇到 `blocked` 时保留现场，先查[停止原因与恢复方式](docs/operations.md#recovery)。
 
-| 你想做什么 | 从哪里开始 |
-|---|---|
-| 把需求写清楚，确定验收标准 | [规格工单](docs/specification.md) · [产品需求示例](docs/product/index.md) |
-| 升级岗位、配置检查或恢复工单 | [运行手册](docs/operations.md) · [存储与备份](docs/storage.md) |
-| 从 Issue 分派任务，跟踪 PR 或 MR | [三条生产线](docs/pipelines.md) |
-| 接入新平台，理解检查和集成 | [架构说明](docs/architecture.md) · [流程契约](src/contract.mjs) |
-| 分析失败，更新手册和译文 | [复盘与演进](docs/evolution.md) · [文档维护](docs/documentation.md) |
+## 深入了解
 
-工厂借鉴了 [AI Software Factory](https://github.com/patchy631/ai-software-factory) 的流程设计。项目采用 [MIT 许可证](LICENSE)，引入的技能见[第三方许可](THIRD_PARTY.md)。
+- [用户手册](docs/guide/README.md)介绍如何给出验收条件、跟进修改和交接结果。
+- [运行手册](docs/operations.md)说明如何装卸、读指标、排障和恢复。
+- [架构与图表](docs/architecture.md)解释宿主边界、状态和证据。
+- [质量与测试](docs/quality-and-testing.md)提供可重复的验证方法和仍需实测的范围。
+
+## 许可
+
+本项目采用 [MIT 许可证](LICENSE)。
