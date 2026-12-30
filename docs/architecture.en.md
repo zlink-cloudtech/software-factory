@@ -176,7 +176,9 @@ DSH bindings obtain the local root from `ctx.workingDirectory` and start native 
 | Implementation and repair | Planning reads plus `write` and `edit`. Repair also has candidate diffs | A change summary. Factory compares writes observed through `tools/result` with the files |
 | Review | Planning reads and `factory_diff` | A decision and concrete evidence for each criterion ID, plus outstanding findings. Factory verifies that all candidate diffs were read before computing the verdict |
 
-`factory_files` lists permitted project files. `factory_diff` returns a candidate diff by file. Children cannot call main-session controls, use a general shell, request escalation or delegate recursively. Ordinary chat text cannot serve as a role result.
+`factory_files` lists permitted project files. `factory_diff` returns a candidate diff one file and page at a time. Reviewers must read every page of every changed file and submit `structured_output` in a later model response. A single response can request multiple tools, so a verdict written alongside a request for more evidence cannot take that evidence into account. Factory uses DSH’s `toolStep` to distinguish responses and rejects a verdict submitted in the response that requested the last page.
+
+Children cannot call main-session controls, use a general shell, request escalation or delegate recursively. Ordinary chat text cannot serve as a role result. A zero-depth `rewind` session created by retracting a message has a new identity and cannot inherit the original session’s right to advance a run.
 
 ### Project checks
 
