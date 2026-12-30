@@ -2,422 +2,261 @@
 
 <a href="architecture.md">简体中文</a> · <a href="architecture.en.md">English</a>
 
-[概述](#概述) · [总体架构](#总体架构) · [关键流程](#关键流程) · [Issue 流水线](#pipelines) · [数据模型](#数据模型) · [扩展与平台适配](#扩展与平台适配)
+[1 系统边界](#context) · [2 组件与隔离](#components) · [3 单队列](#queue) · [4 Issue 流水线](#pipelines) · [5 数据与恢复](#data) · [6 部署与治理](#operations)
 
-## 概述
+本文面向维护者，沿用 [README](../README.md) 的订单筛选缺陷，追踪一项需求由谁接手、凭什么放行、在哪里确认交付。本文以 `main` 上的提交 `273ad02` 为基线，该提交的[包版本](../package.json)为 `0.9.0`。安装步骤见 README，尚未实现的设计不在本文范围内。
 
-软件工厂通过共享的 `factory` CLI 编排规格、开发、独立检查和交付。项目可以运行单队列，也可以通过 Issue 把需求、开发和交付分成三条生产线。两种方式共用规格检查和开发能力，交接点和完成凭证各有定义。
+<a id="context"></a>
 
-本文面向维护者和扩展者，说明组件职责、工单流转、持久化边界和平台适配。追踪一张 Issue 时，可从[三条生产线的交接表](#pipelines)查到下一步所需的授权和凭证。
+## 1 系统边界与两种交付路径
 
-标为「目标设计」的章节描述工单终态归档方案。现行 Issue 流水线以调度任务的 `done` 解除依赖。目标设计改为核验所依赖工单的 `merged` 状态。
-
-## 总体架构
-
-命令入口加载项目配置并启动对应的控制流程。单队列由引擎维护工单和合并队列。Issue 流水线由需求端登记 Issue，调度端向本机或远端执行端发放租约，候选和交付结果由调度端核验。Git 和 Issue 平台提供基线、授权与交付凭证，工厂在本地保存相应的判断和证据。
-
-| 想追踪的行为 | 从哪个模块开始 |
-|---|---|
-| 工单如何进入流程 | [命令入口](../bin/factory.mjs)加载配置，[引擎](../src/engine.mjs)管理依赖、尝试与状态 |
-| 如何从需求得到 Issue | [规划](../src/planning.mjs)保存草案，[澄清](../src/clarification.mjs)记录答复，[校验](../src/spec-schema.mjs)检查结构与证据，[发布](../src/issues.mjs)核对回执 |
-| 单队列如何决定合并 | [策略](../src/merge-policy.mjs)计算风险。引擎负责串行集成，[PR 模块](../src/pull-request.mjs)和[自动合并模块](../src/auto-merge.mjs)核对远端 |
-| 已授权的 Issue 由谁执行 | [生产线](../src/pipelines.mjs)连接[需求检查](../src/backlog.mjs)、[调度](../src/scheduler.mjs)和[执行端](../src/worker.mjs)。领取任务后，旧分配的结果不能代替当前结果 |
-| 谁核对远端交付 | [候选复验](../src/candidate.mjs)、[交付](../src/delivery.mjs)和[修复](../src/repair.mjs)分别检查候选、合并条件和修复授权 |
-| 工单和调度记录存在哪里 | [工单存储](../src/storage.mjs)的文件后端保存工单 JSON，SQLite 后端还随工单写入事件。[调度器](../src/scheduler.mjs)为 Issue 流水线另存授权、租约和候选回执 |
-| 如何查询工厂运行情况 | [工厂查询服务](../src/factory-service.mjs)确定项目范围、读取工单并汇总阶段和派单指标。[Web 服务](../src/web.mjs)将只读查询提供给控制台和监控看板 |
-
-### 工厂查询服务
-
-`factory status` 和 `factory metrics` 直接在进程内调用查询服务，无需启动 Web 服务。引擎和查询服务通过[工单读取模块](../src/ticket-records.mjs)统一处理旧工单的类型和入口默认值。CLI 的工单状态含本机执行信息，仅供本机命令使用。Web 端通过[工单视图](../src/ticket-view.mjs)选取可展示的字段，按项目关联调度进度和历史标注。跨项目查询使用登记表中的项目标识，同名工单按项目区分。
-
-控制台刷新时只读取工单摘要，打开详情时再查询单张工单。独立监控看板按时段读取汇总指标，按页获取派单明细。两端共用本机只读接口，保留 `/api/board` 供旧客户端读取完整快照。可单独将监控入口指向外部看板，参见[监控数据来源](#monitoring)。
-
-### 本机进程锁
-
-单队列、流水线调度和存储维护共用[进程锁](../src/process-lock.mjs)。获取锁时用符号链接一次写入 PID 和随机标识。回收前核验持有者和同一把锁的回收者均已退出，存活或无法确认退出的进程仍受保护。短 SQLite 写事务串行化回收，事务随进程退出释放。回收时以原子重命名替换持有者并消耗回收标记，所以回收中断后下一次调用可以重试。Git 关联工作树共用 Git 公共目录中的回收互斥文件。
-
-### 阶段与权限
-
-[团队模板](../teams/standard.json)定义岗位职责。[流程契约](../src/contract.mjs)用 `WORKFLOW` 说明阶段顺序，`permissionFor` 给出岗位权限，`botMap` 提供默认名称。使用 `factory workflow` 可以查看当前模板的映射。
-
-- **规格阶段只读。** 即使调用修复岗处理 `spec-fix`，它也只能返回修订后的规格。能否进入开发取决于[规格检查](../src/spec-schema.mjs)和项目的交付方式。
-- **引擎负责提交。** 只有代码阶段的 `build` 和 `repair` 能写获派工作树。岗位不得提交或切换分支。引擎检查分支、HEAD 和只读工作树是否干净。
-- **评审和审批分开。** `review` 记录疑点。名称为 `approve` 的岗位没有审批权，能按需整理证据。生产线启用建议时也只能[提高复核要求](#deliver)。
-
-### 终态归档的组件职责（目标设计）
-
-引擎和流水线调度端分别核验自己负责的流转，并经工单存储提交状态与事件。工单记录是看板生命周期的权威来源。调度任务、Git 和 Issue 平台为状态转换提供证据，看板从已持久化的工单状态判断归档资格。执行端与评审岗位只提交执行结果或证据。需要人工决定时，由授权操作员作出决定，再由引擎或流水线调度端核验并持久化对应的状态转换。
-
-## 关键流程
-
-### 流程核心
+工单 `ORD-1` 报告订单列表漏掉了结束当天的订单。用户要求筛选单日时返回当天全部订单，排除次日订单，并为此补充回归测试。软件工厂以 Node.js 命令行程序在项目中运行，把这些条件写入规格，交给实现岗位。实现完成后，工厂对候选提交运行项目检查。检查通过后，独立的评审岗位才会评审这版改动。维护者可以从候选提交追到检查记录，判断哪一版改动经过了验证。
 
 ```mermaid
-flowchart TD
-    S["Specification verified"] -->|Single queue| W["Implement, check and review"]
-    W --> G["Apply policy and integrate serially"]
-    G -->|Fast-forward or merge PR and sync| M["Ticket: merged"]
-    S -->|Planning| P["Publish Issue. Ticket: planned"]
-    P --> I["Operator grants factory:ready"]
-    I -->|Development| C["Lease job, implement and submit candidate"]
-    C --> R["Scheduler verifies candidate and links PR or MR"]
-    R -->|Delivery| D["Verify merge grant, checks and acceptance"]
-    D --> B["Verify merge and sync base and Issue"]
-    B --> T["Job: done"]
+flowchart LR
+    U["User"] -->|Request| F["Software Factory"]
+    O["Operator"] -->|Decisions| F
+    F -->|Role tasks| R["Codex / Orca / DSH"]
+    R -->|Changes and reports| F
+    F <-->|Worktrees and commits| G["Git"]
+    F <-->|Issues and PRs or MRs| P["GitHub / GitLab"]
+    O -->|Issue readiness| P
 ```
 
-图中只画成功路径。以日期筛选为例，产品岗确认“结束日也计入”，技术岗把它关联到实现和测试任务。独立评审者提供原文证据，引擎检查每个验收条件是否都有对应任务和证据。缺少时，流程会在写代码之前停下。
+运行器执行岗位任务，工厂根据检查结果、项目策略和必要的人工决定控制流程。Git 保存代码版本和接收改动的基线分支。使用远端平台时，工厂还要核对平台上的 Issue 或合并记录。**判断走哪条路径，先看项目是否配置了 `pipelines`**。两条路径都可能创建 Issue。
+
+| 选择条件 | 谁接手规格 | 如何确认交付 |
+| --- | --- | --- |
+| 由一个队列连续推进，省略 `pipelines` | [引擎](../src/engine.mjs)在同一张工单上继续开发 | 默认在集成复测通过后快进本地基线。若选择 GitHub 拉取请求（PR）交付，还要核验远端合并、受测内容和本地基线。成功后工单为 `merged` |
+| 由授权人决定何时启动开发，配置 `pipelines` | 需求工单发布 Issue 后停在 `planned`。[调度器](../src/pipelines.mjs)从人工标记就绪的 Issue 中分配开发任务 | 调度器核验 GitHub PR 或 GitLab 合并请求（MR）的合并结果，确认本地基线已包含合并提交，检查适用的验收证据并同步 Issue。随后调度任务为 `done` |
+
+README 示例使用新项目默认的单队列。[Issue 配置](../src/issues.mjs)中的 `issues.provider` 默认为 `gh`，只有单队列可以设为 `none` 来省略远端登记。Issue 流水线要求 `issues.provider` 与 `pipelines.provider` 一致，两者都用 `gh` 或都用 `glab`，并将 `delivery.mode` 设为 `pull-request`。
+
+[本仓库](../.factory/config.json)使用 GitHub Issue 流水线，改动经独立分支的 PR 合入 `main`。因此，在这里看到 `ORD-1` 为 `planned` 时，应沿 Issue 查调度任务和 PR 才能判断修复是否交付。
+
+<a id="components"></a>
+
+## 2 组件职责与执行隔离
+
+三个平台共用 [`factory` 命令入口](../bin/factory.mjs)。维护者可以从两个方向追踪一次派单。岗位收到什么指令取决于团队定义和当前阶段，岗位交回结果后能否继续则由引擎或调度器判断。
+
+| 环节 | 源码职责 | 可核对的结果 |
+| --- | --- | --- |
+| 构建与安装 | [构建器](../src/build.mjs)按[团队定义](../teams/standard.json)和[流程契约](../src/contract.mjs)生成平台插件、技能和 `workflow.json`。CLI 安装命令在临时目录发起构建。[安装器](../src/install.mjs)负责预检，再按[平台适配器](../src/adapters/targets.mjs)的方案写入项目 | `.factory/tools/<platform>/` 保存安装包，可从中核对阶段和岗位映射。插件调用共享 CLI |
+| 运行与调度 | CLI 读取项目配置。[引擎](../src/engine.mjs)分配工作树、生成候选提交并执行检查。[Issue 调度器](../src/pipelines.mjs)另管开发任务的分配与回收 | 工单记录执行阶段，调度任务记录当前分配 |
+| 岗位执行 | [调用模块](../src/invoke.mjs)通常优先使用 `runners` 中的岗位设置，其次使用 `runner`，默认用 `codex`。Codex 和 DSH 每次启动新进程，从标准输入接收任务。Orca 复用固定群会话 | 引擎记录岗位回复作为证据，岗位无权改变工单状态或代替操作员审批 |
+
+Issue 开发和协调端对远端候选的复验都使用获派团队的运行器。调度器将本次执行的 `runner` 设为该团队的 `agent`，同时清空 `runners`，使各岗位使用同一运行器。
 
 ### 隔离与工作树
 
-两个工单可能从同一基线出发，单独测试都通过，合在一起却失败。单队列允许并行开发，但按入队时间逐个集成，时间相同时按工单号排序。轮到第二个候选时，基线可能已经包含第一个候选。这就是集成时再次执行检查的原因。
+`ORD-1` 的规格修订和代码修复都可以交给 `repair`。规格阶段一律为 `read-only`，修订结果通过 JSON 返回。进入代码阶段，只有 `build` 和 `repair` 获得 `workspace-write`，限在指定工作树改动所需文件。引擎核对受保护路径并提交，每轮从候选提交另建检查工作树，检查通过后在其中进行只读评审。单队列集成时再建工作树，验证候选与最新基线合在一起的结果。
 
-| 工作树用途 | 检出的内容 | 引擎要确认什么 |
-|---|---|---|
-| `work` | 开发分支 | 改动确实存在，范围符合规则，没有删除、类型变化或受保护文件变更 |
-| `inspection` | 候选提交 | 从干净的检出验证交付文件、文档配对和项目测试 |
-| `integration` | 最新基线和候选的临时合并结果 | 重新检查风险、改动范围、测试结果和入队依据，确认基线没有移动 |
+[工作树适配器](../src/adapters/workspace.mjs)默认在本次执行的 `runner` 为 `orca` 时调用 Orca，其余情况调用 Git，可用 `workspaceProvider` 单独指定。工厂核对仓库、分支和提交，拒绝[复用实现工作树做检查](../test/workspace-engine.test.mjs)。释放时若身份改变或存在未提交改动，就保留现场。
 
-隔离由工具完成，工厂不复制项目文件，也不维护自己的工作树。`src/adapters/workspace.mjs` 导出 `workspaceProvider(root, config)`，提供 `acquire({purpose, ref, id, attempt, out})` 取得工作树句柄，提供 `release(handle)` 按原句柄释放。`purpose` 区分 `work`、`inspection` 和 `integration`，`ref` 是要检出的提交或基线。
-
-- 默认 `runner` 为 `orca` 时，提供方默认走 `orca worktree create` 与 `orca worktree rm` 的原生工作树，`workspaceProvider=orca`。
-- 其余 headless runner 使用 `git worktree add` 与 `git worktree remove`，`workspaceProvider=git`，检查与集成工作树针对已存在的提交加 `--detach`。
-- 配置项 `workspaceProvider` 可选 `git` 或 `orca`，用来覆盖默认选择。
-- `codex exec --ephemeral` 与 `--worktree` 互斥，`dsh headless` 没有独立工作树参数。工厂已通过提供方建好工作树，调用这些 runner 时不得再让它们创建。
-- 重启后可恢复持久化合并队列，释放旧工作树前须核对原进程和分配记录。工作树不隔离系统权限，人工审批前就可能执行候选代码。
-
-### 独立修复
-
-候选 `check` 的失败证据交给 `repair`。启用结构化评审时，引擎核验评审岗位提供的证据，并将门禁确认的问题纳入同一返修预算。评审岗位提供观察和证据，返修由引擎门禁触发。修复后，引擎提交改动并在新工作树重新验证。达到 `maxRepairs` 后仍未通过则进入 `held`。修复由独立岗位复审。
-
-Codex 和 DSH 每次调用启动独立进程。Orca 通过不同机器人隔离岗位，同一岗位跨工单和轮次复用固定群成员会话。每次派单都要重新核对工单与工作树，不能假设会话上下文已清空。
-
-**失败发生的位置决定了恢复办法。** 空实现、空修复或全部还原会触发 `NO_CHANGES`。候选检查可以触发修复，集成冲突或集成检查失败则进入 `held`。运行器异常通常进入 `failed`。重试前先核对[执行证据](#证据)。生产线的远端 CI 修复另需[修复授权](#deliver)。
-
-### 工单状态图（目标设计）
-
-这张图描述单队列与 Issue 流水线共用的工单生命周期。需求与开发共用一张工单时，授权后由 `planned` 进入 `queued`。分别存储时，图中虚线表示开发端以独立工单接手并从 `queued` 开始。控制端确认交接后，将原需求工单置为 `superseded`，记录对应的接手工单 ID。各执行步骤及其证据由阶段事件记录。
-
-```mermaid
-flowchart TD
-    Q["queued"] --> R["running"]
-    R --> C["needs-clarification"]
-    C -->|answers complete| Q
-    R -->|Issue published| P["planned"]
-    P -->|ready, same ticket| Q
-    P -. separate successor .-> Q
-    P -->|handoff verified| S["superseded"]
-
-    R -->|Issue candidate| B["candidate"]
-    B -->|verified, PR linked| O["pr-open"]
-    R -->|human gate| H["needs-human"]
-    R -->|policy allows| M["merge-queued"]
-    H -->|approved| M
-    H -->|rejected| J["rejected"]
-    M -->|checks pass| T["pr-ready"]
-    T -->|PR created| O
-    T -->|base advanced| M
-    M -->|acceptance and baseline| D["merged"]
-    O -->|merge, acceptance, sync| D
-    O -->|unmerged and rejected| J
-
-    R -->|execution fails| F["failed"]
-    R -->|gate blocks| L["held"]
-    M -->|integration blocked| L
-    Q -->|authorization absent| L
-    F -->|retry authorized| Q
-    L -->|block resolved| Q
-    R -->|execution uncertain| U["quarantined"]
-    B -->|verification uncertain| U
-    U -->|retry after review| Q
-
-    N["Eligible non-terminal ticket"] -->|authorized cancellation| A["cancelled"]
-    N -->|verified handoff| S
-
-    D --> Z["History"]
-    J --> Z
-    A --> Z
-    S --> Z
-```
-
-- **单队列交付。** 引擎按项目策略进入 `needs-human` 或 `merge-queued`。进入集成时，引擎执行合并和复测。本地交付须核验验收证据，并确认快进结果已进入目标基线，才能写入 `merged`。配置 PR 交付时，工单先进入 `pr-ready`。
-- **Issue 流水线交付。** 需求发布后进入 `planned`。当前授权、依赖和执行资格核验通过后才能领取开发任务。调度端复验候选并关联 PR 后，工单进入 `pr-open`。CI 返修可以更新同一 PR 的候选提交。
-- **PR 合并后的待办。** 工单保留 `pr-open` 直到合并、验收和适用的同步都已核验。远端已合并时，缺少必要验收证据显示「待补验收」，本地基线或适用的 Issue 尚未同步显示「待同步」。两项待办独立判断，可以同时显示。工单保留 PR 和合并提交，供核验和补验收。
-- **排障与恢复。** 单队列的 `failed` 和 `held` 可按现有条件重试。Issue 流水线的 `held` 等待授权或其他阻断解除，`quarantined` 表示租约、运行或候选结果需核查。恢复前核查是否仍有执行或尚未确认的远端写入，并核对当前授权与分配。已有 PR 时在交付路径核查其结果。
-- **关闭与替代。** 图中的「Eligible non-terminal ticket」表示满足关闭前提的工单。取消或替代前须确认原执行已停止、旧分配无法再发布、在途 PR 已有明确处置。控制端须先核实不确定的远端结果。PR 关闭且未合并仅作为处置证据，最终态取决于授权处置原因。取消或替代时关闭 PR，对应 `cancelled` 或 `superseded`。依据未合并结果确认拒绝交付时，才进入 `rejected`。已经核实合并的工单留在交付路径处理待补验收或待同步。
-
-#### 最终态与归档
-
-| 状态 | 进入条件 | 解除依赖 |
-|---|---|---|
-| `merged` 已合入 | 工单的验收证据已核验，目标基线已包含对应交付结果。走 PR 交付时还须核验远端合并并完成本地基线同步，Issue 流水线还须完成 Issue 同步 | 是 |
-| `rejected` 已拒绝 | 授权处置结论为拒绝交付。依据为当前候选的操作员拒绝决定，或所属 PR 已核验关闭且未合并并据此确认拒绝 | 否 |
-| `cancelled` 已取消 | 授权操作员决定终止该工单，控制端核验执行、租约与关联 PR 均已处置 | 否 |
-| `superseded` 已替代 | 已核验接手工单及其承接范围，旧工单已满足关闭前提，且持久化了接手工单 ID | 否 |
-
-看板只归档这四种已持久化的状态。依赖只由所引用工单的 `merged` 结果解除。需要把依赖移交给接手工单时，必须显式改绑并等待其合入。终态工单不能原地重开或重试。继续处理同一需求时创建新工单，Issue 流水线也可在同一个 Issue 上通过新的授权代次生成新工单。旧工单及其证据可继续查询。
-
-<a id="pipelines"></a>
-
-## Issue 流水线
-
-启用 `pipelines` 后，需求线通过 Issue 移交规格，开发线通过 PR 或 MR 移交候选，交付线核实验收、合并和同步结果。需求工单停在 `planned` 时，Issue 已发布。开发调度器还要核验就绪授权、依赖和团队容量。
-
-| 生产线 | 查询依据 | 交接条件 |
-|---|---|---|
-| 需求 | 按本地工单号查询，例如 `factory spec show APP-128` | 发布 Issue 并记录远端编号 |
-| 开发 | 用 Issue 编号对照 `factory pipeline status` 的 `key`、`state`、`reason` | 调度端复验候选并关联 PR 或 MR |
-| 交付 | 按 PR 或 MR 编号查看远端检查、审批和交付扫描结果 | 合并结果已进入本地基线，适用的验收通过且 Issue 已同步，调度任务进入 `done` |
-
-[配置项目](#setup) · [授权开发](#ready) · [确认交付](#deliver) · [逐项验收](#acceptance) · [恢复任务](#recovery) · [多机部署](#workers) · [监控](#monitoring)
-
-<a id="setup"></a>
-
-### 项目配置与信任边界
-
-在专用的可信克隆中，把下列字段合入 `.factory/config.json`，保留原有基线、检查和保护路径。换成自己的仓库和操作员账号。GitLab 项目把两个提供商都设为 `glab`。省略 `pipelines.teams` 时沿用项目团队。
-
-~~~json
-{
-  "issues": {"provider": "gh"},
-  "delivery": {"mode": "pull-request", "autoMerge": false},
-  "pipelines": {
-    "provider": "gh", "repository": "example/project",
-    "operators": ["release-owner"], "readiness": "manual", "pollSeconds": 60,
-    "delivery": {"escalation": "none"},
-    "teams": [{"name":"web","agent":"codex","capacity":1,"capabilities":["js"]}]
-  }
-}
-~~~
-
-示例中的 `autoMerge` 为 `false`。开发线仍能推送分支、创建请求和更新标签。交付扫描需要另行开启。轮询间隔 `pollSeconds` 默认 60 秒，可设为 5 到 3600 秒。
-
-启动前确认以下三项。
-
-1. 项目策略已提交到 `baseBranch`。工作树干净，`origin` 的拉取和推送地址都指向配置的 github.com 或 gitlab.com 仓库。策略变化后先停止服务，同步各克隆再重启。
-2. 运行 `git pull --ff-only` 同步基线。如果无法快进，先核对分支差异，保留本地修改。
-3. 预建授权标签 `factory:ready`、`factory:merge`、`factory:repair`，以及状态标签 `factory:in-progress`、`factory:in-review`、`factory:blocked`、`factory:merged`。
-
-#### 工厂仓库自身的开发范围
-
-岗位会在规划、实现和返修前收到项目的路径限制。引擎仍按实际差异执行检查。命中 `protectedPaths` 的改动会在创建 PR 前被拦截，人工评审不能解除这项限制。
-
-本仓库在共享配置 `.factory/config.json` 的 `merge.humanPaths` 中列出了 CLI 入口和部分需求、开发源码。工厂可以为这些改动创建 PR。交付要求独立审查人批准当前提交。作者和交付账号的普通批准不计入，Owner 自审例外见下文。适配器目录、调度器、合并策略和审批模块仍受保护。本仓库把单次岗位执行上限设为 90 分钟，其他项目的默认值不变。
-
-本仓库开启了 `pipelines.delivery.reviewEvidence`。评审逐项记录候选的观察和缺口。缺项、未实现、格式错误或中高严重度发现进入返修，额度耗尽后停止。确需真人环境的检查必须说明未验证范围。交付扫描另行核验[逐项验收记录](#acceptance)。
-
-GitHub 项目显式启用 `pipelines.delivery.ownerSelfReview` 后，若 PR 作者本人是已登记的操作员，也是个人仓库所有者或组织的在任 Owner，可在 Files changed 提交 Comment 类型的审查，正文只写 `factory:owner-approve <head>`。必须由本人核对并填写当前 40 位提交号。普通评论、旧提交和仓库管理员权限不足以满足条件。仅核对作者最后一份审查。GitHub 原生批准数量、未解决讨论、保护路径和必需检查仍然生效。
-
-<a id="ready"></a>
-
-### 需求发布与开发授权
-
-规划阶段用 `factory context` 读取索引，`factory knowledge read 1 path/to/detail.md` 按需读取第一个知识源中的内容。
-
-`factory planning run` 与 `factory run` 都会执行[规格检查](../src/spec-schema.mjs)，发布 Issue 后该工单停在 `planned`。持续接收新需求用 `factory planning run --watch`。也可以在平台上直接创建 Issue，写明标题，并参照下面的正文。
-
-~~~text
-Type: feat
-Goal: Let store staff find orders by date
-Scope: Add a date range to the order list
-Acceptance: A one-day range includes all orders placed that day
-Priority: P1
-Team: web
-Capabilities: js
-Depends on: none
-~~~
-
-示例指定了上面配置的团队及能力。优先级从 `P0` 到 `P3`，默认 `P2`。有依赖时填写同一仓库的编号，如 `#12, #19`。一张 Issue 对应一个开发任务，任务内部可以再拆分。
-
-只有 `operators` 中的人员可以在定稿后添加 `factory:ready`。标题、正文或分派条件有变时，移除标签，重新核对后再添加。仅看标签是否存在，无法确认这次授权仍然有效。
-
-| 运行方式 | 做什么 | 如何确认 |
-|---|---|---|
-| 先看分配条件 | 没有常驻调度器时运行 `factory scan` 刷新本地记录 | 用 `factory pipeline status` 查看快照，未获授权时看阻断原因 |
-| 执行一批 | `factory development run` 扫描并执行一批，可写入远端 | 查分配的团队、提交和请求编号 |
-| 持续开发 | `factory start` 持续扫描和调度 | 另开终端查看状态。需求线独立运行 |
-
-<a id="deliver"></a>
-
-### 交付门禁与依赖解除
-
-[交付扫描](../src/delivery.mjs)按候选提交核验授权与检查结果。启用交付写入前先评估分支保护，再将顶层 `delivery.autoMerge` 设为 `true` 并提交。随后常驻进程会轮询交付。**`factory delivery scan` 会实际推进一次交付**，可能写入远端。
-
-1. **授权与检查。** 包括人工创建的请求在内，授权人都要添加 `factory:merge`。工厂核对候选提交、基线、保护规则、持续集成（CI）结果和平台审批。启用结构化评审的工厂 PR 还须通过逐项验收。其他请求按平台能力使用合并队列或串行交付。
-2. **风险复核。** `pipelines.delivery.escalation` 可选 `none`、`decision` 或 `agent`。决策服务复用 `approval`，达到阈值时转人工。超时或无效响应也转人工。相同候选、基线和策略可复用结论。建议只能增加复核要求，无法放宽原有规则。
-3. **失败修复。** 只有已登记的工厂分支在 CI 失败且同时获得合并和 `factory:repair` 授权时才自动修复。推送前重做检查和评审，核对远端版本。人工请求、冲突、授权变化或额度耗尽都会停止自动修复。
-4. **同步基线。** 出现 `awaiting-base` 时，先在调度端的基线分支执行 `git pull --ff-only`，再等下一次交付扫描。出现 `awaiting-acceptance` 时，按[逐项验收](#acceptance)核对实际合并树的证据。合并进入基线、适用的验收通过且 Issue 完成同步后，关联任务才会变为 `done`，依赖它的任务才能被领取。
-
-<a id="acceptance"></a>
-
-#### 逐项验收
-
-对启用 `pipelines.delivery.reviewEvidence` 的已登记工厂 PR，先核对 `factory pipeline status` 中的 PR、`head` 和 Issue `revision`，并同步受保护的目标分支。交付扫描会为配置了验收命令的新候选取证。也可运行 `factory pipeline acceptance <PR> <head> <base> <Issue revision>` 补证或重跑。引擎重算集成树，在独立工作树实际执行工程检查和逐项验收命令，记录进程退出结果。验收编号用单独的条目声明，例如 `- AC1: Export contains all order columns`。未编号的验收条件归入 `scope`。
-
-自动验收命令由操作者在受信基线的 `.factory/config.json` 登记。顶层 `acceptanceChecks` 按 Issue `key` 查找，每个条目包含 `revision` 和 `criteria`，后者以验收编号为键、命令参数数组为值。例如 `"criteria": {"AC1": ["node", "--test", "test/order-export.test.mjs"]}`。操作者须确认命令的实际断言覆盖相应验收。未配置命令的条目需要项目授权操作员实测。实测后追加 `--verified AC2 --reason '<action and observed result>'`，在本机交互终端确认。每个人工记录绑定本次候选、需求和基线。自动验收命令失败时，重新修复验证是该条目的恢复路径。
-
-| 证据状态 | 工厂处理 |
-|---|---|
-| 当前候选、Issue 修订和集成基线的全部验收已通过 | 可继续接受平台检查和合并授权核验 |
-| 工程检查或专项命令失败 | 阻断，根据失败项修复后重验 |
-| 缺验收、待人工或候选、基线已变 | 等待补证。原 PR 可在授权有效时补证或返修 |
-| Issue 修订或就绪授权变化 | 停止交付，由操作员重新确认需求并标记就绪 |
-| 平台要求合并队列或合并列车 | 由操作员在平台处理队列，合并后补验实际结果。交付扫描无法用固定基线的凭证验证未来的组合树 |
-| 远端已合并，实际合并树缺证据 | 保留待验收和依赖阻断。同步包含合并的本地基线，用合并提交的第一父提交作为 `<base>` 补证 |
-
-单队列项目可为工单 ID 配置同样的 `acceptanceChecks`，`revision` 使用 `planning.gate.digest`，配置一个工单时须覆盖其全部规格验收编号。引擎在候选和集成阶段执行这些命令。旧的 `merge-queued` 工单缺少规格、技术任务或当前检查回执时会被拦截，可用 `factory retry` 按当前规则重新取证。
-
-#### 在原 PR 上补做验收
-
-对开启结构化评审的 GitHub 项目，操作员确认 Issue 仍就绪且内容未变，为已登记的候选 PR 添加 `factory:merge` 和 `factory:repair`。调度端同步可信基线后，执行 `factory pipeline repair <PR> <head> <path>`。使用权限为 0600 的私有文件，写明验收缺口和复现方式，勿写入凭据。此命令也适用于 CI 已通过的候选。返修经独立授权，可为缺验收记录的 PR 修出新候选。交付前须核验新候选的逐项验收。
-
-返修岗位在独立工作树合入基线并处理冲突，复测和独立评审通过才可快进原分支。默认最多三轮，可用 `pipelines.delivery.reviewRounds` 设为 1 至 5。新提交需重新检查和审查。若只通过 GitHub 同步了基线，工厂核对双亲与本地重算的无冲突合并树，额外编辑或变基不视为基线同步。
-
-本地测试失败时，检查记录最多保留十个能够匹配已跟踪测试文件的位置，并传给下一轮返修。不保存断言内容和原始输出。轮次耗尽后，命令返回本地候选提交 `checkpoint`。操作员核对检查结果并更新反馈后，可在原命令后追加 `--resume <SHA>`。仅接受该 PR 同一远端提交下已检查的本地返修提交。工厂在新工作树合入最新基线，不继承未提交改动、检查结论或审查许可。新一轮仍须核验授权、检查改动范围、复测并独立评审。
-
-#### 维护者提案
-
-常规 `protectedPaths` 不变。仅当已合并的项目治理配置 `pipelines.delivery.maintenanceProposal` 同时指定 GitHub PR、来源提交、Issue、Owner 和精确文件清单，操作员才能在续修命令上追加 `--maintenance`。清单只能从发布、远端交接、返修与规格说明的固定文件中选择，不接受目录或通配符。`teams/standard.json` 只允许更新 `spec` 和 `tech` 的 `description`。引擎会比对其余字段，拒绝提示词或其他岗位变更。不得改变授权、保护或交付规则。操作员须保持原有两个标签有效，内容、分支、基线或授权发生变化时停止并核对。
-
-清单中的 `src/shared-skills.mjs` 和 `src/adapters/targets.mjs` 只允许原位调整四处规格流程说明，以及在 CLI 类型清单末尾追加 research。引擎核对原文所在行、纯文本格式、只读约束和派单格式优先规则，拒绝表达式、换行、权限和其他生成逻辑变更。Owner 仍须核对说明含义和生成结果。
-
-维护者提案必须由工厂产生，只有与原始授权、候选、检查和独立评审回执相符的提交才可进入交付。指定 Owner 必须亲自按上文方式对本次提交自审。普通审批、旧审查或标签不替代该确认。平台检查和阻塞意见继续生效。当前授权仅限 #33，其他 PR 仍按项目保护规则处理。
-
-<a id="recovery"></a>
-
-### 调度状态与故障恢复
-
-**CI 没有拿到运行器。** 已获合并授权的 GitHub PR 若有必需检查被取消、其余必需检查通过，交付扫描会核对当前工作流、提交、分支和 PR。只有 GitHub Actions 明确报告未分配到托管运行器、没有步骤执行且工作流已失败，才会重跑该作业。多项取消时，还须确认同一轮中所有未成功的作业都符合这些条件。普通取消和测试失败不走此路径。每个作业最多提交一次重试，每个 PR 的同一提交最多重试三个作业。出现 `retry-unconfirmed` 时先到 Actions 核对新一轮运行，避免重复提交。
-
-读取 `factory pipeline status`。其中 `key` 标识任务，`fence` 标识本次分配。即使任务编号相同，过期的分配也不能提交结果。
-
-| 状态 | 优先检查 |
-|---|---|
-| `held` | 读 `reason`，检查 Issue 内容、授权人及授权时间 |
-| `queued` | 前置任务是否完成，团队、能力、空闲名额和基线是否匹配 |
-| `leased` | 执行端已领取，核对心跳和工作树，避免重复执行 |
-| `candidate` | 核对复验结果和 `pr`。已关联请求时到远端确认状态 |
-| `quarantined` | 租约过期、复验失败或执行结果不明时，先核对工作树、提交及远端请求 |
-
-当 Issue 同时标有 `factory:ready` 和 `factory:blocked` 时，先核对本次执行。控制台的工单详情能标出受保护路径拦截和实现阶段超时，隐藏具体路径和原始错误。在执行端用 `factory status` 核对本次工单，再检查保留的工作树。若任务必须改动 `protectedPaths` 中的文件，请交由维护者处理。若执行超时，先确认原进程已退出。
-
-需要人工恢复时先停止调度器。只有 `quarantined` 或 `candidate` 任务可以按当前分配执行 `factory pipeline retry <key> <fence>` 或 `factory pipeline cancel <key> <fence>`。重试要求授权仍有效且未关联 PR。远端写入结果不明时先核实，避免重复提交。
-
-<a id="workers"></a>
-
-### 多机调度与租约
-
-同一项目只运行一个调度端。所有机器连接该实例，禁止各自启动独立调度器抢同一需求池。`control.db` 保存领取、心跳、代次和候选。在 `factory storage status` 指向的持久目录备份，切换主机前停旧实例。没有跨调度器的分布式锁。
-
-调度端使用 `factory start --scheduler --roster /private/workers.json`。名册为对象数组，每项包含 `id`、`token` 和 `teams`，团队结构同项目配置，令牌应为独立生成的长随机值。客户端默认回环示例为 `factory worker connect http://127.0.0.1:4319 --id worker1 --token-file /private/worker1`。名册、令牌和私钥使用库外绝对路径及 `0600` 权限。跨机指定 `--host`、`--cert` 和 `--key` 并通过 HTTPS 连接。
-
-仅接入可信机器与代码。原生工作树无法隔离系统权限。调度端从单提交补丁重建候选，传输包应小于 1 MiB。发布前调度端还要在独立工作树中重新检查和评审，因此也需要安装对应的运行器。
-
-<a id="monitoring"></a>
-
-### 监控数据来源
-
-设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 指向 OTLP/HTTP 接收端。为 `factory web` 设置 `FACTORY_PROMETHEUS_URL` 后，[工厂监控](#工厂查询服务)会额外显示后端最近 48 小时的阶段执行总量。后端需将增量转为累计值。同一后端的多个项目会汇总，未知用量留空。
-
-验收时分别测试正常接收和接收端不可达的情况。遥测可用于比较耗时和样本覆盖，不能决定是否合并。
-
-## 数据模型
-
-### 现行记录与标识
-
-| 记录 | 标识与职责 |
-|---|---|
-| 工单 | 项目内以 `id` 标识。记录工单的 `state`、`stage`、依赖、尝试和交付信息。SQLite 后端把工单和数据库事件保存在 `state.db`，旧文件后端把工单保存在 `queue/<id>.json` |
-| 执行尝试与检查轮次 | `attempt` 标识某张工单的一次尝试，`round` 标识该尝试内的检查轮次。执行证据按工单和尝试存放 |
-| Issue 调度任务 | 项目内在 `control.db` 按 `issue.key` 记录当前任务。授权代次 `generation`、Issue 修订和分配序号 `fence` 标识当前授权与分配。候选回执关联开发工单 ID、候选提交和检查证据，调度端另行关联 PR |
-| 工单历史标注 | SQLite 项目可用 `board-history.json` 标注替代、另有交付记录、待补验收或结束。工单视图也会根据 Issue 和调度进度产生历史标注。标注参与控制台和监控看板的分类，工单原始状态仍取自工单记录 |
-
-Issue 状态、调度任务 `state` 与工单 `state` 分别记录平台状态、调度进度和工单生命周期。一个 Issue 可以历经多个授权代次，也可以关联多张工单。
-
-### 证据
-
-运行 `factory storage status`，用返回的 `dir` 替换 `<state>`。`attempt` 表示第几次尝试，`round` 表示本次尝试里的检查轮次。例如首次检查失败、修复一次后通过，可依次查 `0-check.json` 和 `1-check.json`。
-
-每次尝试的证据写入 `<state>/runs/<id>/<attempt>/`，按执行进度生成。
-
-- `events.jsonl` 记录阶段，`workspaces.jsonl` 记录工作树，异常时查看 `error.json`。
-- `<round>-<role>.json` 保存岗位原文和提交。`<round>-check.json` 与 `<round>-integration-check.json` 保存检查命令、提交、结果和截断输出。
-- `policy.json` 将策略结果绑定到工单、尝试、基线、候选分支、提交和当前规格及技术任务，记录配置及检查、评审文件的摘要。引擎在放行时重验候选与集成检查的阶段、绑定和进程结果。人工决定另存 `human.json`。
-
-Issue 流水线的[逐项验收](#acceptance)保存在 `<state>/acceptance/`。记录按 PR、来源分支、候选提交、集成基线、Issue 修订、就绪授权代次、分配序号和检查策略索引。记录包含重算的集成树、进程结果和适用的逐项人工实测。最终同步核对实际合并树。模型评审与返修仍使用各自的记录。
+工作树隔离工作文件，同一系统账户的进程仍共享主机权限。项目检查可能在人工确认前执行候选代码，因此本机和远端执行端都需要可信的运行环境与代码。自定义 `command` 运行器须自行落实沙箱权限。
 
 <a id="orca-run"></a>
 
-Orca 在每次尝试目录的 `room.jsonl` 记录每次群派单的岗位、轮次、标记与可用的排程及回执标识。完整提示保存在本机临时文件，群消息只携带任务摘要、文件引用和派单标记。回执必须来自该次派单的成员会话，关联冲突即停止。排程异常时，先对照派单记录、Orca 原生自动化记录与群消息，确认旧排程已停止，避免重复派单。
+### Orca 原生群与自动化记录
 
-### 终态记录与一致性（目标设计）
+[Orca 派单模块](../src/orca.mjs)为各岗位核对独立机器人和固定群席位，通过原生自动化发送任务摘要、临时任务文件引用和唯一标记。工厂只接收本次派单对应成员会话的最终回复。若回执标识冲突或席位改变，工厂停止等待。
 
-一张工单以项目标识和工单 ID 确定。工单记录保存生命周期 `state`，执行尝试和检查轮次继续保存各自的结果。发布、补验收与同步的进度作为交付信息记录。最终态的状态事件须保存结束原因、时间、决定来源及可复核的证据引用。记录 `merged` 时须核验适用的验收和交付结果，其中 PR 合并证据须能关联仓库、目标分支、PR、受验候选和合并提交。其他最终态按实际关联保存决定与处置凭证，例如 PR 已关闭且未合并的凭证。替代事件须引用同项目接手工单及承接范围，禁止自引用或形成循环。
+排程异常时，先查原生自动化记录和群消息，再按派单标记核对工厂回执。一般工单的 `room.jsonl` 位于本次尝试目录，协调端复验远端候选时则写入状态目录下的 `remote-checks/<id>/<UUID>/`。[PR 返修](../src/repair.mjs)未传入 `recordDispatch`，不会生成这份回执文件。再次派单前需确认旧排程已停止。
 
-引擎或调度端核对工单 ID 和预期的当前状态，再按本次转换所涉及的关联核验身份。Issue 流水线涉及 Issue 时核对身份及修订，涉及授权时核对授权代次，涉及已领取任务时核对对应的分配序号 `fence`。领取前的 `planned` 或 `queued` 工单无须有分配序号。转换涉及已关联或待绑定的 PR 时须核验该 PR 与工单的交付关联。旧分配的回执不能覆盖后续状态。
+<a id="queue"></a>
 
-SQLite 在同一个事务中写入工单终态与状态事件。远端合并、本地基线和 Issue 同步不在该事务内，各步的核验结果须可重复核对。中途失败时从已确认的结果继续。重复提交同一终态事件应幂等，冲突证据应留待核查。依赖绑定到项目内的工单 ID，或能唯一解析到该工单的不可变标识。以同一 `issue.key` 重新授权不会改变已有依赖的目标。只有该目标工单的 `merged` 已持久化后，依赖任务才可按调度条件被领取。调度任务的 `done` 不能提前放行。
+## 3 一张工单如何通过单队列
 
-看板的列表、详情、筛选和统计使用同一工单状态。历史列表由当前项目或所选项目内的最终态工单组成，当前列表由其余工单组成。替代关系、交付证据和历史执行状态可供详情查询。
+单队列用 `state` 表示工单所处的状态，用 `stage` 记录最近一次阶段事件。例如 `ORD-1` 的状态为 `running` 时，阶段可能是实现 `build`、候选检查 `check` 或集成复测 `integration-check`。要判断还有谁在等待它，需看其他工单的 `dependsOn`。只有列出的前置工单全部达到 `merged`，[引擎](../src/engine.mjs)才会调度后续工单。
 
-### 存量工单迁移（目标设计）
+下图只画出通往交付的部分状态转换。工单在开发和集成时都会进入 `running`。
 
-由授权操作员在暂停写入并备份后先核对工单、调度记录和交付证据。旧文件后端先按[存储管理模块](../src/storage-admin.mjs)的迁移流程迁至 SQLite。作为迁移输入，已持久化的 `merged` 和 `rejected` 继续沿用原结论。对其余记录，采用 PR 交付时，先确认关联 PR 的远端合并结果，并核对它与工单、受验候选、仓库和目标分支的关联。匹配的调度任务为 `done` 或存在单独登记的交付 PR 时也须核验这些条件。采用本地交付时，核验该工单的快进结果。已核验合并的工单优先走交付路径，再按以下条件补记状态转换事件。
+```mermaid
+flowchart TD
+    Q["queued"] --> D["running"]
+    D -->|Approval required| H["needs-human"]
+    H -->|Approved| M["merge-queued"]
+    D -->|No approval required| M
+    M -->|Integration| I["running"]
+    I -->|Local| F["merged"]
+    I -->|GitHub PR| P["pr-ready"]
+    P --> O["pr-open"]
+    O -->|Verified sync| F
+```
 
-| 旧记录或证据 | 迁移后的工单状态 |
-|---|---|
-| 交付结果、验收、目标基线和适用的同步均已核验 | 写入 `merged` |
-| 已核验 PR 为工单交付且已合并，待补验收或待同步 | 迁移为 `pr-open` 并记录相应待办，归入当前列表，待证据齐全后再结单 |
-| 已核验针对当前候选的授权拒绝决定，或已核验所属 PR 关闭且未合并，并确认授权处置结论为拒绝交付 | 记录拒绝决定和适用的 PR 处置凭证，写入 `rejected` |
-| 已核验 PR 为工单交付，且 PR 仍开放 | 迁移为 `pr-open`，在当前列表继续跟踪 PR。补验收与同步待办在确认合并后判断 |
-| 有明确的接手记录，且已确认旧工单未合并 | 核验承接范围与关闭条件，写入 `superseded`，记录接手工单 ID |
-| 有明确的授权取消记录，且已确认工单未合并 | 核验执行、租约和 PR 的处置结果，写入 `cancelled` |
-| 只有旧历史标注，交付归属或处置原因不明确，或者证据不足或冲突 | 保留原有非终态并留在当前列表，等待核查 |
+### 从规格到合并队列
 
-`board-history.json` 只为核对提供线索。同一 Issue 编号、较新的提交时间和单独的 PR 编号都不足以证明交接或交付。迁移须保留原工单 ID、尝试与证据。核验时分别检查终态、历史列表和依赖，重复迁移不产生重复事件。
+| 处理环节 | 继续条件 | 条件未满足时 |
+| --- | --- | --- |
+| 规格与澄清 | [规划模块](../src/planning.mjs)保存初稿，澄清后追加技术任务。引擎验证规格结构和独立审查证据，再按配置登记 Issue | 若需确认订单按哪个时区划分日期，工单停在 `needs-clarification`。本轮问题答完后回到 `queued`，下次沿用初稿与答案重新扫描。规格结构有误时，`spec-fix` 最多修订 `maxSpecRepairs` 次（默认 2 次）。用尽次数仍未通过，或独立审查证据无效，工单转为 `held` |
+| 候选与返修 | 候选通过项目检查和适用的逐项验收命令后，交独立评审。单队列保存评审意见作为证据，评审者的结论不决定放行 | 检查未通过时，修复岗位根据失败记录改动代码，引擎对新提交重新检查。用尽修复次数仍未通过则为 `held` |
+| 合并策略 | 无须人工确认或已获批准的候选进入 `merge-queued` | 需要确认时停在 `needs-human`，等待期间不占执行名额。授权操作员拒绝后为 `rejected` |
 
-## 扩展与平台适配
+[合并策略](../src/merge-policy.mjs)默认按风险判断，命中人工复核路径或超过变更行数上限时需要确认。手动模式要求逐单确认。即使在自动模式下，行数未知或显式指定 `--require-human` 也要人工确认。示例中的 `ORD-1` 指定了后者。批准只适用于本次尝试的完整候选提交。引擎在批准和集成时核对规格、候选、策略配置和检查及评审记录的摘要，防止分支移动后沿用旧证据。
 
-平台差异集中在插件生成、项目安装和岗位执行三个环节。共享 CLI 仍负责流程编排。插件中的 `workflow.json` 用于核对已安装的流程和岗位映射。审批建议通过独立的提供商适配器接入。
+### 为什么还要复测
 
-### 平台适配面
+无依赖冲突的工单可在 `concurrency` 限额内并行开发。假设另一张工单先合入了日期转换函数，原先通过的订单筛选测试就没有覆盖这次组合。引擎按进入合并队列的时间串行集成，把候选合到最新基线的独立工作树里，重新评估风险并运行检查。发生合并冲突、出现新的人工复核理由或复测不通过时，工单转为 `held`，基线保持不变。
 
-下表按职责列出扩展入口。
+本地交付将基线快进到受测的集成提交。选择 [GitHub PR](../src/pull-request.mjs) 时，引擎分别固定候选和集成提交，工单进入 `pr-ready`。打开 PR 时若本地基线已向前推进，工单重新排队集成。成功建单或复用 PR 后进入 `pr-open`。
 
-| 模块 | 职责 |
+`ORD-1` 指定了 `--require-human`，人工批准允许工厂在集成通过后创建 PR。即使开启 `delivery.autoMerge`，工厂也不会自动合并该 PR。其他符合自动合并条件的 PR 即使已在 GitHub 上合并，工单仍为 `pr-open`。同步时须确认远端合并提交已包含在本地基线内，且文件树与受测集成树一致，才记为 `merged`。[关闭但未合并的 PR](../test/merge-engine.test.mjs) 在同步后使工单转为 `rejected`，依赖它的工单继续等待。
+
+<a id="pipelines"></a>
+
+## 4 Issue 流水线与远端交付
+
+<a id="setup"></a>
+
+### 三条线如何交接
+
+在[本仓库的配置](../.factory/config.json)下，假设需求线把 `ORD-1` 发布为 GitHub Issue。原需求工单停在 `planned`。开发线以 Issue 为依据分配任务，另建开发工单。交付线追踪 PR，合并后更新调度任务。**查需求看 Issue，查谁在做看调度任务，查哪版代码已合入看 PR 和基线。**
+
+```mermaid
+sequenceDiagram
+    participant P as Planning
+    participant H as Operator
+    participant R as GitHub / GitLab
+    participant S as Scheduler
+    participant W as Worker
+    participant D as Delivery
+    P->>R: Publish Issue
+    H->>R: Mark Issue ready
+    S->>R: Verify Issue and grant
+    S->>W: Lease Issue at base
+    W-->>S: Candidate and evidence
+    S->>R: Publish PR or MR and label
+    D->>D: Verify each criterion on the integration tree
+    D->>R: Check remaining gates and request merge
+    R-->>D: Confirm merge commit
+    D->>D: Verify local base and evidence for the merged tree
+    D->>R: Sync Issue
+    D-->>S: Mark job done
+```
+
+图中是本仓库启用逐项验收后，工厂发起合并的成功路径。顶层 `delivery.autoMerge` 控制交付扫描，本仓库设为 `true`。关闭时，开发线仍可推送分支、创建 PR 并写标签。开启后扫描可以实际提交合并请求，也会核对已关联 PR 的人工合并结果。
+
+<a id="ready"></a>
+
+### 从人工就绪到开发租约
+
+[需求池](../src/backlog.mjs)也接受手工创建的 Issue，须有明确的标题、目标、范围和验收标准。无论来源，列入 `pipelines.operators` 的操作员都要在定稿后添加 `factory:ready`。工厂核对标签事件和内容编辑时间。标题、正文和分派标签决定修订 `revision`，本次加标签的事件编号决定授权代次 `generation`。更改需求或分派条件后须重新标记就绪，旧授权不能覆盖新范围。
+
+开发工单的 `kind` 固定为 `software`，不会通过 Issue 继承原工单的交付类型、`--require-human` 或 `dependsOn`。开发授权来自 Issue 的就绪标记，合并另受交付策略约束。[调度器](../src/scheduler.mjs)从 Issue 正文或分派标签读取依赖，按同仓库 Issue 编号匹配前置任务。前置任务全为 `done` 后，调度器再按优先级、排队顺序和团队能力、容量匹配执行端。每次领取产生分配序号 `fence` 和租约令牌。执行端凭令牌续约和回传结果，租约过期的任务进入 `quarantined`。后续关联 PR、更新候选和结单还要核对分配序号，避免旧结果覆盖新分配。
+
+### 从候选到发布
+
+执行端沿用 Issue 范围，拆分技术任务，再实现、检查和评审。开发工单到达 `candidate` 后，由执行端回传单提交补丁和证据摘要。[调度端](../src/pipelines.mjs)核对授权、分配和基线，按[补丁重建候选](../src/candidate.mjs)，核对提交、文件树和受保护路径。远端执行端提交的候选还要在调度端重新检查和独立评审。
+
+调度端创建或复用 PR 并登记回执。[平台适配器](../src/adapters/backlog.mjs)确认当前账号是获授权的 PR 作者，核对仓库、源分支、目标分支、候选提交及非草稿状态。若从未标过 `factory:merge`，工厂可自动添加。已有有效授权可以复用，已撤销或来源不明时停止。随后工厂将 Issue 标为 `factory:in-review`。
+
+<a id="deliver"></a>
+
+### 交付门禁与返修
+
+[交付扫描](../src/delivery.mjs)也处理带有效合并授权的人工 PR。[平台检查](../src/adapters/delivery.mjs)涵盖 PR 声明的远端合并依赖、分支保护、持续集成（CI）和原生审批。工厂另查受保护路径和变更风险。本仓库对常规低风险改动还调用决策服务，达到阈值或服务不可用时要求人工复核。建议不能解除已有门禁。
+
+本仓库启用 `ownerSelfReview`。要在 GitHub 上使用这项自审规则，PR 作者须为获授权的操作员，且是个人仓库所有者或所属组织的在任管理员。只有该作者最近一次评审针对当前 PR 提交，状态为 `COMMENTED`，正文恰为 `factory:owner-approve <head>`（其中 `<head>` 为完整提交哈希），工厂才将这次自审计为风险复核确认。它不计入 GitHub 要求的原生审批数。
+
+CI 失败时的[自动返修](../src/repair.mjs)和操作员根据 GitHub 评审反馈发起的返修，都要求 PR 已由工厂发布并登记，且 `factory:merge` 和 `factory:repair` 授权均有效。评审反馈返修还须启用 `reviewEvidence`。合并冲突不会触发自动改码。返修后重新检查、独立评审并核对授权和远端版本，再推送新提交。
+
+<a id="acceptance"></a>
+
+### 逐项验收与依赖解除
+
+本仓库启用 `pipelines.delivery.reviewEvidence`。[结构化评审](../src/review-gate.mjs)缺项、格式不符、报告未实现或发现中高严重度问题时，引擎要求修复。工厂提交合并请求前，还需对已登记的工厂 PR [逐项验证集成树](../src/pr-acceptance.mjs)。例如，工程检查通过后，仍要验证结束当天的订单是否齐全。项目可按 Issue 和修订在 `acceptanceChecks` 中指定逐项命令。本仓库共享配置未指定，须由授权操作员实测并在本机交互终端确认。若平台要求合并队列或列车，固定基线的验收无法覆盖未来组合，须人工处理队列并核验实际合并树。
+
+远端合并后，工厂还要核对本地基线和实际合并树。调度端本地基线尚未包含合并提交时，交付扫描结果的 `sync` 字段为 `awaiting-base`。基线已包含合并提交，但验收证据无法覆盖实际合并树时，该字段为 `awaiting-acceptance`。两种情况下调度任务都仍为 `candidate`。两项通过并同步 Issue 后，[调度任务才进入 `done`](../test/pipelines.test.mjs)，依赖它的任务才可领取。
+
+<a id="data"></a>
+
+## 5 数据、证据与故障恢复
+
+### 先定位项目，再关联记录
+
+同一仓库的两个独立克隆可以各有一张 `ORD-1`。[存储模块](../src/storage.mjs)为新登记的 Git 项目分配 UUID，在 Git 公共目录的 `factory-storage.json` 保存项目标识和存储根目录。同一克隆的关联工作树共享此指针，独立克隆各自登记。默认项目目录为 `~/.factory/projects/<UUID>/`。
+
+运行 `factory storage status` 查看存储位置。已登记项目的 `dir` 是实际目录，尚未登记且没有旧队列时为 `null`。旧文件后端在 `.factory/state/` 保存队列。若返回关联工作树的旧队列清单，各目录见 `sources[].dir`。只有使用旧文件后端的项目才需要在启用 Issue 调度前[核验并迁移](../src/storage-admin.mjs)到 SQLite。
+
+| 要追踪的对象 | 记录位置与关联方式 |
 | --- | --- |
-| `src/adapters/targets.mjs` | 每个平台一个渲染器，把团队和契约渲染成该平台的原生文件，也负责安装时的文件投影 |
-| `src/adapters/native.mjs` | 生成各平台原生插件描述、`package.json`、技能与侧栏入口 |
-| `src/adapters/dsh.mjs` | 生成 DSH bundle 的 `cordis.patch.yml`，并通过 `dsh plugin --profile <profile> add link:<directory>` 把项目包注册进 DSH profile |
-| `src/adapters/panel.mjs` | 生成 Orca 静态侧栏页面，只展示岗位、流程与常用命令，不请求宿主、不联网 |
-| `src/adapters/runners.mjs` | 按 `runner` 与 `runners` 拼出各平台 CLI 调用参数 |
-| `src/build.mjs` | 原生插件构建。从 `teams/<team>.json` 渲染 `dist/orca`、`dist/codex`、`dist/dsh` 每平台一个插件包，输出确定且不覆盖非本工具生成的文件 |
-| `src/install.mjs` | 安装前预检与哈希记录。把临时构建出的插件包写入 `.factory/tools/<platform>/`，拒绝覆盖本地改过或未托管文件，并把写入纳入 `.factory/installs/<platform>.json` |
-| `src/update.mjs` | 按安装记录更新项目平台与已绑定机器人。用当前 CLI 源码重建，或在 `--latest` 时从 npmjs 临时取得新版 CLI 后交由它继续更新。沿用安装器的预检与冲突拒绝，不创建新群 |
-| `src/productivity.mjs` | 工单类型契约 `acceptance` 与 `ticketKind`、按类型验证 `--kind`。`deliveryPrompt` 为岗位拼接对应只读手册。`inspectDelivery` 对技能、MCP、README 交付做静态证据检查 |
-| `src/invoke.mjs` | 写岗位与权限提示，按 `runner` 选择独立进程或 Orca 原生群，核对回复来自本次派单 |
-| `src/orca.mjs` | 生成临时任务文件与派单标记，调度原生群岗位，等待并核验本次最终回复 |
-| `src/adapters/orca-room-post.mjs` | 核对机器人的机主 Home 和群成员会话，请 Home 为本机器人安排一次性群自动化 |
-| `src/adapters/orca-room-store.mjs` | 只读核验本机原生群的七个席位，按派单标记、自动化记录、机器人和席位匹配原始群消息中的回复 |
+| 工单与尝试 | [`state.db`](../src/adapters/sqlite.mjs) 按项目内的工单 ID 保存当前记录，按顺序追加阶段事件。`attempt` 区分执行尝试，`round` 区分同次尝试内的检查轮次 |
+| 调度任务与 PR | [`control.db`](../src/scheduler.mjs) 以平台、仓库和 Issue 编号组成的 `issue.key` 保存当前任务。候选回执关联开发工单 ID 和提交。调度端另记 PR 编号和当前提交，重新授权替换任务后仍保留 PR 关联历史 |
+| 单队列逐项验收 | 候选检查 `*-check.json` 和集成复测 `*-integration-check.json` 的 `criteria` 字段分别保存本轮实际执行的逐项命令结果 |
+| Issue 流水线中已登记工厂 PR 的独立验收 | [`acceptance/`](../src/acceptance.mjs) 下的记录绑定 Issue 内容、修订、授权代次、分配序号、PR、来源分支、候选提交、集成基线和检查策略。记录中的文件树用于比对实际合并结果 |
 
-### 扩展一个新平台
+沿用第 3 章的单队列示例。假设 `ORD-1` 首次执行时检查失败，修复一次后通过检查并完成独立评审。在项目目录的 `runs/ORD-1/1/` 下，对比 `0-check.json` 和 `1-check.json` 的提交与进程结果。`policy.json` 关联候选检查与评审摘要，人工决定另存 `human.json`。只有操作员批准、工单进入集成并完成复测后，才会生成本例的 `1-integration-check.json`。
 
-1. 在 `src/adapters/targets.mjs` 注册平台适配器，提供返回 `{ path, content, mode }` 列表的 `render`，复用现有渲染函数和 `ctx`，不要复制 `workflow.json`。原生插件描述与技能放在 `src/adapters/native.mjs`。`src/install.mjs` 将插件包安装到 `.factory/tools/<platform>`，并调用适配器的 `project` 规划平台专属文件的安装位置。清理旧受管文件时，安装器调用 `isRoleFile` 识别该平台的岗位文件。
-2. 若新平台需要自己的工作树方式，在 `src/adapters/workspace.mjs` 增加一个 `workspaceProvider` 选项，实现 `acquire` 与 `release`，不要绕开引擎自建目录。
-3. 若新平台需要独立调用方式，在 `src/adapters/runners.mjs` 增加 `runner` 分支，传入角色权限与提示。模型回复只当证据，不参与流程控制。
-4. 复用共享 `factory` CLI，不要把 `src/` 或 `bin/` 复制进 `dist/<platform>`。
-5. 用 `factory build` 生成产物，跑 `npm run check`，再在目标项目用 `--dry-run` 预览安装。
+走 Issue 流水线时，沿需求工单查 Issue，再从调度任务查开发工单和 PR。开发尝试的文件在执行端，远端候选的复验记录在调度端。若 PR 已返修，最初回传的提交可能早于当前 PR 提交，应按后者核对验收记录中每项命令的结果或人工确认。
 
-### 审批建议提供商
+<a id="recovery"></a>
 
-`src/approval.mjs` 统一管理审批建议策略，将建议回执与审批凭证分开。审批建议提供商与平台原生提供商相互独立。工厂读取密钥后将其从环境中移除，按白名单筛选并脱敏风险指标。每次 `POST` 使用 Bearer 认证，不跟随重定向，超时为 10 秒，响应大小上限为 64 KiB。`src/system-one.mjs` 保留旧接口。
+### 事务边界与故障恢复
 
-按以下步骤为审批建议接入新提供商。
+工厂用进程锁防止多个协调进程同时推进同一队列。SQLite 在同一事务中保存工单及随附的数据库事件，调度器用独立事务处理领取、续约和回传。两库、证据文件、Git 和远端平台之间没有共同事务。中断后，单条日志只能说明执行到了某一步。
 
-1. 在 `src/adapters/approval/` 新建适配器。固定接口地址 `endpoint`，使用不含用户名、密码、查询或片段的 HTTPS URL。`keyEnv` 必须是该提供商独占的环境变量名，以大写字母开头，仅含大写字母、数字或下划线，并以 `_API_KEY` 结尾。
-2. 实现 `build(model, state)` 构造请求体，用 `parse(json)` 校验该提供商的响应并返回 `{ model, probability }`。格式兼容时可复用 `noul.mjs`。
-3. 在 `src/adapters/approval/registry.mjs` 静态注册可信适配器。项目配置只能选择已注册的提供商，不能指定外部 URL 或加载脚本。
+- **本地快进后中断。** 单队列[引擎](../src/engine.mjs)重启时只核对没有 `external` 标记且状态仍为 `running` 的工单，检查准入证据、集成复测、父提交和基线历史。能证明快进已完成才补记 `merged`，否则记为 `failed`。普通工单在 `failed` 或 `held` 时可重试，下次执行另计一次尝试。
+- **远端合并回执不明。** [交付模块](../src/delivery.mjs)在提交请求前记录意图。超时可能发生在平台已经受理之后，后续扫描先核对远端合并结果或队列条目。结果不明时保留记录，避免重复提交。
+- **开发租约失效。** 人工恢复前先停调度器，核对执行端工作树和远端 PR。只有 `quarantined` 或 `candidate` 任务可按当前 `fence` 重试或取消。重试还要求记录中的授权有效且未关联 PR。取消调度任务不会撤销已发生的远端写入。
 
-### 工单生命周期的扩展边界（目标设计）
+<a id="operations"></a>
 
-增加执行平台或交付适配器时，沿用[工单状态图与归档规则](#工单状态图目标设计)。适配器返回引擎和调度端所需的执行结果或交付凭证。适配器自身的状态可供排障，工单的最终态由负责该转换的引擎或调度端核验并写入。
+## 6 部署、观测与治理边界
+
+<a id="workers"></a>
+
+### 单机和多机如何共用一个调度端
+
+Issue 流水线把任务分配、候选发布和交付核验集中在调度端。下图中的本机和远端执行端可以分别启用，也可以并存。需求线独立运行，通过远端 Issue 交接。
+
+```mermaid
+flowchart LR
+    subgraph Host["Scheduler host"]
+        S["Scheduler"] <--> C[("control.db")]
+        S <-->|Lease and candidate| L["Local worker"]
+        S --> V["Verification and delivery"]
+    end
+    W["Remote workers"] -->|Poll, renew, return| S
+    S -->|Lease| W
+    S <-->|Issues and publication| P["GitHub / GitLab"]
+    V <-->|Checks and merge| P
+```
+
+[`factory start`](../src/pipeline-cli.mjs) 默认由本机领取任务。提供 `--roster` 后，调度端开放执行端接口，同时指定 `--scheduler` 可关闭本机领取。调度端仍要能运行项目检查和评审。各端启动前核对当前基线分支、已提交的项目配置与 `origin` 的拉取和推送地址。执行端的本地基线提交必须与分配一致。
+
+[远端执行端](../src/worker.mjs)主动长轮询，回环地址以外必须使用 HTTPS。调度端按名册核对每次请求的执行端身份和专属身份令牌，并限定可用团队。续约和回传结果还须提供本次分配的租约令牌。
+
+执行端先核对获派团队的名称和 `agent` 是否与本机配置匹配，再用该团队的 `agent` 作为本次运行器，清空本次执行的岗位覆盖设置。心跳失败时，执行端请求中止正在执行的工作。网络恢复后仍须以调度端的租约和候选记录判断结果。
+
+**同一需求池只运行一个调度端。** 各独立克隆的进程锁和调度数据库相互独立，无法阻止另一台机器重复分配。增加执行端能扩大开发并发，调度端停机仍会中断派单和续约。切换主机前需停旧实例，保留调度记录并核对[未完成的操作](#recovery)。
+
+<a id="monitoring"></a>
+
+### 看板、工单记录与遥测
+
+[`factory web`](../src/web.mjs) 默认汇总本机存储根目录下的已登记项目，`--current` 限定当前项目。服务只监听 `127.0.0.1`，仅接受 GET 请求。Web 和 CLI 共用[进程内查询服务](../src/factory-service.mjs)。控制台读取工单摘要，详情页按需查询执行记录，监控页汇总阶段和群派单数据。CLI 的 `factory status` 提供更完整的本地工单字段，Web 不提供审批或重试入口。
+
+[工单视图](../src/ticket-view.mjs)可按同一项目内的 Issue 关联多张工单，把被接替的记录归入历史。匹配当前开发工单的调度任务已有 PR 且为 `done` 时，视图可标注已交付。SQLite 项目还可从 `board-history.json` 读取与状态、尝试和更新时间相符的本地标注。**历史分类不改写工单状态。** 当前实现没有统一的工单终态归档机制，历史中也可能有待补验收的记录。
+
+[`factory metrics`](../src/metrics.mjs) 比较相邻时间窗口的耗时、失败和已知用量。可选的 [OTLP 导出](../src/telemetry.mjs)按白名单发送阶段指标、追踪和日志，默认关闭。[Prometheus 查询](../src/prometheus.mjs)汇总同一后端最近 48 小时的阶段执行量，无法按项目拆分。遥测只能辅助排障，不能作为交付凭证。
+
+### 上游资料如何进入岗位任务
+
+`factory context` 展示项目配置的[产品和技术资料](../src/knowledge.mjs)及缺口。单队列按工单内容检索相关片段。Issue 流水线只载入入口索引，岗位可用 `factory knowledge read <index> <path>` 按需读取指定库中的资料。资料只供核对需求和事实，不能改变任务或授予权限。
+
+本仓库配置为 `"knowledge": []`，未配置知识库会显示为资料缺口。若项目声明了必需入口但无法读取，`factory context` 会报告缺口，`factory run` 则在领取工单前停止。流水线开发岗位在构造任务时遇到同一问题，该次调用也会失败。
+
+### 哪些改动能进入检查
+
+[引擎](../src/engine.mjs)只允许普通候选新增或修改常规文件，拒绝删除、类型变化、符号链接和子模块。内置的 `.factory`、`.gitmodules` 及项目的 `protectedPaths` 都禁止普通候选改动。`merge.humanPaths` 用于风险判断，命中时按风险策略要求人工确认。人工确认不能解除路径保护。
+
+单队列先按交付类型做[静态检查](../src/productivity.mjs)。`skill` 检查技能文件，`mcp` 检查服务实现和测试，`readme` 检查说明文件。默认的 `software` 跳过这一步。随后引擎执行适用的文档配对和治理检查。任一检查失败，本轮即记为失败并跳过项目检查命令。
+
+GitHub 上的[维护者提案](../src/adapters/maintenance.mjs)是受保护文件的有限例外。`maintenanceProposal` 绑定指定工厂 PR、Issue、原始提交和逐一列出的授权文件。返修须从已核验的检查点恢复。交付时，工厂要从[返修记录](../src/repair.mjs)核实新提交和授权，并按[自审规则](#deliver)核对指定所有者对当前提交的确认。GitHub 要求的原生审批仍须满足。
+
+### 变更范围与验证依据
+
+调整运行器时，[调用参数](../src/adapters/runners.mjs)和[平台安装文件](../src/adapters/targets.mjs)分别影响实际进程和安装产物，可对照[岗位执行测试](../test/invoke.test.mjs)与[安装测试](../test/install.test.mjs)核查。改动看板分类需核对[视图测试](../test/web.test.mjs)。若要改变依赖何时解除，还需分别核对[单队列](../test/engine.test.mjs)和[调度器](../test/scheduler.test.mjs)的条件。
+
+回到 `ORD-1`。在看板的当前和历史列表中按项目查到工单后，单队列看工单是否为 `merged`。Issue 流水线沿 Issue 编号用 `factory pipeline status` 核对调度任务。即使 PR 已合并，任务仍为 `candidate` 时也要查基线、验收和 Issue 同步进度。任务达到 `done` 才说明这次交付已完成。
