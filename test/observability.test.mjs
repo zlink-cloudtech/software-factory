@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, renameSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
@@ -45,6 +45,25 @@ test('both CLI formats omit request text, file names, child prompts and raw fail
   assert.deepEqual(x.target(), target)
 })
 
+const mode = path => statSync(path).mode & 0o777
+
+function recordFiles(directory) {
+  return readdirSync(directory).sort().map(name => {
+    const file = join(directory, name)
+    assert.equal(mode(file), 0o600, name)
+    return [name, digest(readFileSync(file))]
+  })
+}
+
+function copyRecords(source, destination) {
+  mkdirSync(destination, { mode: 0o700 })
+  for (const name of readdirSync(source)) {
+    cpSync(join(source, name), join(destination, name), { preserveTimestamps: true })
+  }
+  assert.equal(mode(destination), 0o700)
+  assert.deepEqual(recordFiles(destination), recordFiles(source))
+}
+
 test('a quiescent copy of both databases is usable at the original worktree path', async t => {
   const x = scenario(t)
   await x.start()
@@ -53,13 +72,27 @@ test('a quiescent copy of both databases is usable at the original worktree path
   const state = status()
   const path = join(x.home, '.software-factory', 'v1', state.workspaceKey)
   const backup = join(x.temp, 'private-backup')
-  cpSync(path, backup, { recursive: true, preserveTimestamps: true })
+  copyRecords(path, backup)
   renameSync(path, join(x.temp, 'prior-records'))
-  cpSync(backup, path, { recursive: true, preserveTimestamps: true })
+  copyRecords(backup, path)
   assert.deepEqual(status(), state)
   await assert.rejects(x.start(), { code: 'ACTIVE' })
   assert.equal((await x.step()).run.stage, 'check')
   assert.equal(x.store.history().at(-1).revision, state.run.revision + 2)
+})
+
+test('status reports STORAGE without changing records when only the directory is too permissive', async t => {
+  const x = scenario(t)
+  await x.start()
+  const path = join(x.home, '.software-factory', 'v1', digest(x.root))
+  assert.equal(run(x, 'status', '--json').status, 0)
+  const before = recordFiles(path)
+  chmodSync(path, 0o755)
+  const result = run(x, 'status', '--json')
+  assert.equal(result.status, 1)
+  assert.equal(JSON.parse(result.stdout).code, 'STORAGE')
+  assert.equal(mode(path), 0o755)
+  assert.deepEqual(recordFiles(path), before)
 })
 
 test('the maintenance CLI cannot advance sessions, submit outcomes or approve recovery', t => {

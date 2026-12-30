@@ -110,8 +110,10 @@ The `workspaceKey` from `factory status --json` or `factory doctor --json` ident
 
 If another program moves a database file between Factory’s initial check and opening it for writing, SQLite may leave an empty file at the original path. Factory rechecks the file identity and stops with `STORAGE` before executing any SQL against that file. Preserve the entire failed state before restoring, including the empty file and the displaced original.
 
+Recursive copies can lose directory permissions. For both backup and restore, create the private destination directory with mode `0700` before copying any files. After each copy, use `stat` to independently verify that the current user owns the destination directory and all files, with mode `0700` for the directory and `0600` for files.
+
 1. Stop related DSH instances. Confirm there are no active children, commands or database writers. Separately preserve the baseline, local changes and session information needed for recovery.
-2. Copy the entire record directory to a private backup location, including `runs.sqlite`, `lock.sqlite` and any associated files. Only the current user should have access. Keep directories at `0700` and files at `0600`. Keep these files out of Git.
+2. Copy all files from the worktree’s record directory to the backup directory, including `runs.sqlite`, `lock.sqlite` and any associated files. Keep these files out of Git.
 3. Save the failed state separately first. Restore a matching complete backup under the same user and project path. Recheck status, history and the worktree. Stop and investigate manually if revisions or files differ. Restoring Factory’s databases cannot restore a DSH session.
 
 Routine queries show limited fields. Snapshots may contain requirements, paths and review evidence. DSH retains its own session history. This version does not automatically purge history. Monitor free space and manage backups under project data policies. Checksums help detect damage but cannot prove that the same OS user has never altered the data.
