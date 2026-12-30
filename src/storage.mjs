@@ -5,6 +5,7 @@ import {homedir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {sqlite} from './adapters/sqlite.mjs'
+import {acquireProcessLock} from './process-lock.mjs'
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 const stat = file => fs.lstatSync(file,{throwIfNoEntry:false})
@@ -129,34 +130,11 @@ function registered(base,id) {
 // A single shared maintenance lease covers every linked worktree, even on first use.
 export function maintenance(base,fn) {
   if (!base.common) throw Error('Storage administration requires a Git repository')
-  const lock = join(base.common,'factory-admin.lock')
-  const key = process.pid+'-'+randomUUID()
-  try { fs.symlinkSync(key,lock) } catch (e) {
-    if (e.code !== 'EEXIST') throw e
-    const busy = Object.assign(Error('Storage maintenance in progress'),{code:'ESTORAGEBUSY'})
-    let owner
-    try { owner = fs.readlinkSync(lock) } catch (err) {
-      if (err.code === 'ENOENT') throw busy
-      throw err
-    }
-    let recovered = false
-    if (/^\d+-/.test(owner)) {
-      try { process.kill(Number(owner.split('-')[0]),0) } catch (err) {
-        if (err.code === 'ESRCH') {
-          const reclaim = lock+'.'+basename(owner)
-          fs.symlinkSync(key,reclaim)
-          try {
-            if (fs.readlinkSync(lock) !== owner) throw Error('Concurrent storage operation')
-            fs.unlinkSync(lock)
-            fs.symlinkSync(key,lock)
-            recovered = true
-          } finally { fs.unlinkSync(reclaim) }
-        }
-      }
-    }
-    if (!recovered) throw busy
-  }
-  try { return fn() } finally { fs.unlinkSync(lock) }
+  const busy = Object.assign(Error('Storage maintenance in progress'),{code:'ESTORAGEBUSY'})
+  const release = acquireProcessLock(join(base.common,'factory-admin.lock'),{
+    mutexDir:base.common,busy,reclaimSuffix:'.'
+  })
+  try { return fn() } finally { release() }
 }
 
 export function register(base,prepare) {

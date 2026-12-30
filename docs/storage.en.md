@@ -41,6 +41,8 @@ After registration, omitting the path reuses the original location. A conflictin
 
 Conflicting ticket or evidence IDs, active locks, links, damaged events, or source changes during migration stop the operation. Retain originals and backups and investigate the source. Storage is local and there is no automatic restore command.
 
+During backup or migration, the factory clears a legacy recovery marker if the corresponding coordinator lock is already gone and the recovery process has exited. Active locks and locks whose ownership cannot be verified still block the operation.
+
 <a id="board"></a>
 
 ## Find other projects and historical group activity

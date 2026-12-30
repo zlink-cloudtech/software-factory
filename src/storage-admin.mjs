@@ -5,6 +5,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {sqlite} from './adapters/sqlite.mjs'
 import {storage,readTickets,maintenance,register,withWriter} from './storage.mjs'
 import {importActivity,roomActivity} from './activity.mjs'
+import {clearOrphanedReclaim} from './process-lock.mjs'
 
 const dbFiles = new Set(['state.db','state.db-wal','state.db-shm','state.db-journal'])
 function digest(path) {
@@ -25,7 +26,10 @@ function inventory(dir,prefix='',result=new Map()) {
     const key = join(prefix,name)
     const file = join(dir,key)
     const info = fs.lstatSync(file)
-    if (!prefix && name.includes('.lock')) throw Error('Stop active coordinators before storage maintenance')
+    if (!prefix && name.includes('.lock')) {
+      if (info.isSymbolicLink() && clearOrphanedReclaim(file)) continue
+      throw Error('Stop active coordinators before storage maintenance')
+    }
     if (info.isDirectory()) inventory(dir,key,result)
     else if (info.isFile() && info.nlink === 1) result.set(key,digest(file))
     else throw Error('Unsafe storage entry')
