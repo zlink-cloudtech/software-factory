@@ -4,58 +4,56 @@
 
 [Overview](#context) · [System architecture](#components) · [Key workflows](#flows) · [Data model](#data) · [Interface design](#interfaces) · [Risks and mitigations](#risks)
 
+**Diagram index** · [Editable draw.io source](architecture.drawio)
+
+| Page | Diagram | Section |
+| --- | --- | --- |
+| 01 | [System boundary](images/01-System-boundary.png) | [Overview](#context) |
+| 02 | [Module dependencies](images/02-Module-dependencies.png) | [System architecture](#components) |
+| 03 | [Scheduler and workers](images/03-Scheduler-and-workers.png) | [Workers](#workers) |
+| 04 | [Single queue](images/04-Single-queue.png) | [Single queue](#queue) |
+| 05 | [Issue sequence](images/05-Issue-sequence.png) | [Issue pipelines](#pipelines) |
+| 06 | [Domain model](images/06-Domain-model.png) | [Data model](#data) |
+
 <a id="context"></a>
 
 ## Overview
 
-Software Factory coordinates planning, development, independent review, and delivery in Git projects. Its design goals are to keep responsibilities consistent across runners, make each decision to proceed verifiable, and let maintainers trace merged code back to the original requirement. For example, ticket `ORD-1` in the [README](../README.en.md) requires the order filter to include the end date. A maintainer needs to know which commit passed the regression test and whether that change reached the base branch.
+Software Factory coordinates planning, development, independent review and delivery in a Git repository. Suppose the end-date filter in [the README](../README.en.md) has been fixed. To establish whether `ORD-1` shipped, follow the request to the tested Git tree and check what reached the base branch. A passing review alone cannot establish delivery.
 
-```mermaid
-flowchart LR
-    U["User"] -->|Request| F["Software Factory"]
-    O["Operator"] -->|Decisions| F
-    F -->|Role tasks| R["Codex / Orca / DSH"]
-    R -->|Changes and reports| F
-    F <-->|Worktrees and commits| G["Git"]
-    F <-->|Issues and PRs or MRs| P["GitHub / GitLab"]
-    O -->|Issue readiness| P
-```
+**Scope.** This repository-level (L2) description covers the code and configuration at `software-factory@273ad02a8d37ea7845eaf02ffaa9dfda83ae487d` ([package version](../package.json) `0.9.0`). Actual worker counts and deployment topology depend on the installation.
+
+**01 · System boundary.** Green marks the factory, grey marks supporting tools and white marks people and external services. Solid arrows trace work and results. Dashed arrows show authorization and dependencies.
+
+![System boundary](images/01-System-boundary.png)
 
 Users specify requirements and acceptance criteria. Authorized operators mark Issues ready for development or make human decisions required by policy. The factory uses a shared [Node.js CLI](../bin/factory.mjs) to assign work, run project checks, and store evidence. Runners execute role assignments and reviewers provide evidence for the factory to verify. Git manages worktrees, commits, and the base branch. When using GitHub or GitLab, the factory also checks authorization events or merge results on the platform. Project checks can execute candidate code before human approval, so use trusted environments and code.
 
-Both paths can create Issues. They differ in who takes over after specification checks pass.
+### Tickets, Issues and jobs
+
+A **ticket** records work in one clone, including each execution **attempt**. An **Issue** carries the requirement on the hosting platform. In pipeline mode the scheduler keeps a **job** for the Issue. A **lease** temporarily assigns the job to a worker. Both paths can create Issues, but ownership after planning differs.
 
 | Delivery path | Use case and constraints | Evidence of completion |
 | --- | --- | --- |
 | [Single queue](#queue) | New projects omit `pipelines` by default and keep work on one ticket. The [Issue provider](../src/issues.mjs) defaults to `gh`. Setting it to `none` skips remote registration | By default, the local base fast-forwards after integration checks pass. For GitHub pull request (PR) delivery, the local base must contain the remote merge commit, and the merged tree must match the tested integration tree. The ticket reaches `merged` on success |
 | [Issue pipelines](#pipelines) | With `pipelines` enabled, the planning ticket stops at `planned` after publishing the Issue. An operator marks the Issue ready for development. Delivery uses the same platform via a GitHub PR or GitLab merge request (MR) | The scheduler verifies the remote merge, local base, and applicable acceptance evidence, then syncs the Issue. The job reaches `done` |
 
-[This repository](../.factory/config.json) uses GitHub Issue pipelines and merges changes into `main` through PRs from separate branches. This reference covers the implementation at commit `273ad02` on `main` ([package version](../package.json) `0.9.0`). See [Quality and testing](quality-and-testing.en.md) for quality requirements and test coverage.
+[This repository](../.factory/config.json) uses GitHub Issue pipelines and merges PRs from separate branches into `main`. See [Quality and testing](quality-and-testing.en.md) for test design and coverage.
 
 <a id="components"></a>
 
 ## System architecture
 
-The factory separates workflow control from role execution. The ticket engine manages work within a ticket. The pipeline controller on the scheduler host coordinates Issue development, publication, and delivery. Both use shared facilities for invoking roles, running checks, and storing records. The diagram groups modules by responsibility. Arrows show the main calls and data access paths. Most modules run in the Node.js process that handles the command.
+**02 · Module dependencies.** The ticket engine advances one ticket. The pipeline controller coordinates work across Issues and invokes the engine for development. The green nodes are factory modules. Grey nodes provide shared support. Green arrows follow control flow and dotted arrows show build, query and storage dependencies. Most modules run inside the Node.js process that handles the command.
 
-```mermaid
-flowchart TD
-    C["CLI and config"] --> B["Build and install"]
-    C --> E["Ticket engine"]
-    C --> P["Issue pipelines"]
-    C --> Q["Queries and monitoring"]
-    P -->|Development| E
-    P --> D["Delivery and acceptance"]
-    E --> S["Specification and planning"]
-    E --> A["Roles and worktrees"]
-    S -->|Role tasks| A
-    A --> K["Knowledge"]
-    D -->|Checks and repairs| A
-    E --> T[("Project storage")]
-    P --> T
-    D --> T
-    Q -->|Read| T
-```
+| Runtime boundary | Entry point | Responsibility and state |
+| --- | --- | --- |
+| Project CLI | `factory run` | Advances the queue for the configured mode. The engine records ticket state and events |
+| Pipeline controller | `factory start` | Scans Issues, dispatches work and publishes candidates. It runs the delivery loop only when `delivery.autoMerge` is enabled |
+| Remote worker | `factory worker connect` | Pulls assignments, runs the engine in its own clone and returns a candidate. The scheduler owns lease state |
+| Query service | [`factory web`](../src/web.mjs) | Reads local project data on demand. It cannot dispatch work or approve a merge |
+
+![Module dependencies](images/02-Module-dependencies.png)
 
 ### CLI and project configuration
 
@@ -94,21 +92,13 @@ The [Orca dispatcher](../src/orca.mjs) reuses a fixed group session for each rol
 
 ### Issue scheduling and workers
 
-The [pipeline controller](../src/pipelines.mjs) reads ready Issues from the [backlog](../src/backlog.mjs). The [scheduler](../src/scheduler.mjs) maintains jobs and leases and assigns work by dependency, priority, and team availability. The diagram shows deployment boundaries. A local worker claims jobs within the scheduler process. [Remote workers](../src/worker.mjs) run as separate processes that initiate connections to the scheduler. Both can operate together, with one scheduler per backlog.
+The [pipeline controller](../src/pipelines.mjs) reads ready Issues from the [backlog](../src/backlog.mjs). The [scheduler](../src/scheduler.mjs) owns jobs and leases. It matches work to available team capacity and capabilities, subject to dependencies and priority.
 
-```mermaid
-flowchart LR
-    subgraph Host["Scheduler host"]
-        S["Pipeline controller"] --> J["Scheduler"]
-        J <--> C[("control.db")]
-        J <-->|Lease and candidate| L["Local worker"]
-        S --> V["Verification and delivery"]
-    end
-    W["Remote workers"] -->|Poll, renew, return| J
-    J -->|Lease| W
-    S <-->|Issues and publication| P["GitHub / GitLab"]
-    V <-->|Checks and merge| P
-```
+**03 · Scheduler and workers.** The dashed frame encloses the scheduler process. Green arrows show who initiates each call. Dotted arrows show storage access. By default the scheduler runs local work in process. With `--roster`, it also accepts requests from [remote workers](../src/worker.mjs). Adding `--scheduler` disables local claims. Remote workers initiate all requests and receive leases in poll responses.
+
+![Scheduler and workers](images/03-Scheduler-and-workers.png)
+
+Run one scheduler per backlog. The `pipeline-scheduler` lock protects one project storage directory. It cannot coordinate independent clones. Scale by adding worker capacity under the same scheduler.
 
 Both Issue development and verification of remote candidates on the scheduler host use the assigned team's `agent` as the runner and clear per-role overrides for that invocation. Even a scheduler host that claims no local jobs must be able to run project checks and independent reviews.
 
@@ -116,7 +106,11 @@ Both Issue development and verification of remote candidates on the scheduler ho
 
 When the single queue uses PR delivery, the engine calls the [GitHub PR adapter](../src/pull-request.mjs) and, where applicable, the [automatic merge module](../src/auto-merge.mjs). This path skips the Issue pipeline delivery scan.
 
-In Issue pipelines, the [delivery module](../src/delivery.mjs) uses [remote adapters](../src/adapters/delivery.mjs) to verify platform authorization, checks, and approvals. It combines these results with project risk policy to decide whether to request a merge. When per-criterion acceptance is enabled, the [acceptance module](../src/pr-acceptance.mjs) reconstructs the integration tree for each PR linked to a job and records project checks, per-criterion command results, and manual verification. The pipeline controller verifies the remote merge result, local base, and applicable acceptance evidence, then syncs the Issue before marking the corresponding job complete.
+In Issue pipelines, the [delivery module](../src/delivery.mjs) uses [remote adapters](../src/adapters/delivery.mjs) to verify platform authorization, checks, and approvals. It combines these results with project risk policy to decide whether to request a merge.
+
+When continuous integration fails, the [pipeline controller](../src/pipelines.mjs) checks the delivery scan result for repair authorization, verifies that the PR matches a candidate published by the factory, then calls the [repair module](../src/repair.mjs), which invokes the repair role.
+
+When per-criterion acceptance is enabled, the [acceptance module](../src/pr-acceptance.mjs) reconstructs the integration tree for each PR linked to a job and records project checks, per-criterion command results, and manual verification. The pipeline controller verifies the remote merge result, local base, and applicable acceptance evidence, then syncs the Issue before marking the corresponding job complete.
 
 ### Storage and queries
 
@@ -140,20 +134,9 @@ Both paths start by drafting a specification and clarifying requirements for the
 
 The single queue uses `state` for the ticket's lifecycle status and `stage` for its most recent stage event. While `ORD-1` is `running`, its stage might be implementation (`build`), candidate checks (`check`), or integration testing (`integration-check`). To see which tickets are waiting for it, look at their `dependsOn` lists. The [engine](../src/engine.mjs) schedules a dependent ticket only when every listed prerequisite has reached `merged`.
 
-The diagram shows selected transitions on the way to delivery. A ticket enters `running` during both development and integration.
+**04 · Single queue.** The upper `running` node represents development and the lower `running` node represents serial integration. Check the stage to distinguish them. The diagram focuses on approval, integration checks and delivery.
 
-```mermaid
-flowchart TD
-    Q["queued"] --> D["running"]
-    D -->|Approval required| H["needs-human"]
-    H -->|Approved| M["merge-queued"]
-    D -->|No approval required| M
-    M -->|Integration| I["running"]
-    I -->|Local| F["merged"]
-    I -->|GitHub PR| P["pr-ready"]
-    P --> O["pr-open"]
-    O -->|Verified sync| F
-```
+![Single queue](images/04-Single-queue.png)
 
 #### From specification to merge queue
 
@@ -183,29 +166,11 @@ Suppose the project is configured for PR delivery. The example ticket `ORD-1` sp
 
 Suppose planning publishes `ORD-1` as a GitHub Issue under [this repository's configuration](../.factory/config.json). The planning ticket stops at `planned`. Development assigns a job based on the Issue and creates a separate development ticket. Delivery tracks the PR and updates the scheduler job after the merge. **Check the Issue for requirements, the scheduler job for the assignment, and the PR and base branch for the code that landed.**
 
-```mermaid
-sequenceDiagram
-    participant P as Planning
-    participant H as Operator
-    participant R as GitHub / GitLab
-    participant S as Scheduler host
-    participant W as Worker
-    participant D as Delivery
-    P->>R: Publish Issue
-    H->>R: Mark Issue ready
-    S->>R: Verify Issue and grant
-    S->>W: Lease Issue at base
-    W-->>S: Candidate and evidence
-    S->>R: Publish PR or MR and label
-    D->>D: Verify each criterion on the integration tree
-    D->>R: Check remaining gates and request merge
-    R-->>D: Confirm merge commit
-    D->>D: Verify local base and evidence for the merged tree
-    D->>R: Sync Issue
-    D-->>S: Mark job done
-```
+![Issue sequence](images/05-Issue-sequence.png)
 
-The diagram shows a successful factory-initiated merge with this repository's per-criterion acceptance checks enabled. The top-level `delivery.autoMerge` setting controls delivery scans. This repository sets it to `true`. With scans disabled, development can still push branches, create PRs, and apply labels. When enabled, scans can submit merges and reconcile manual merges of tracked PRs.
+**05 · Issue sequence.** This example uses a remote worker, manual verification of each criterion and a factory-initiated merge. Solid arrows are calls and dashed arrows are returns. A candidate receipt acknowledges submission only. If verification fails, the controller quarantines the job and stops. After a remote merge it still checks the local base and acceptance evidence before closing the job.
+
+The top-level `delivery.autoMerge` setting controls automatic delivery scans. This repository sets it to `true`. With scans disabled, development can still push branches, create PRs, and apply labels. When enabled, scans can submit merges and reconcile manual merges of tracked PRs.
 
 <a id="ready"></a>
 
@@ -251,6 +216,10 @@ Run `factory storage status` to locate the records. For a registered project, `d
 
 ### Tickets, events, and scheduler jobs
 
+**06 · Domain model.** Solid lines associate records by the labelled field. For example, a ticket has zero or more events and each event belongs to one ticket. The dashed arrow traces a verified result to a development ticket, which can reside in a different clone.
+
+![Domain model](images/06-Domain-model.png)
+
 The [ticket database](../src/adapters/sqlite.mjs) (`state.db`) stores the current ticket and its history. The [scheduler database](../src/scheduler.mjs) (`control.db`) stores Issue assignments and candidate receipts. The table distinguishes SQL columns from fields inside JSON records. SQLite enforces the foreign key from events to tickets. Triggers keep `events` and `pr_history` append-only. The application checks links between scheduler records and across databases, files, and hosts.
 
 | Entity | Identifier and location | Relationship |
@@ -262,6 +231,12 @@ The [ticket database](../src/adapters/sqlite.mjs) (`state.db`) stores the curren
 | Candidate and PR | In the job's `result` JSON, `id` and `head` identify the development ticket and original commit. The current PR commit is `pr.head` | Attaching a PR or recording a repaired head appends to `pr_history`. The primary key is `(number, prefix, head)`, where `prefix` identifies the provider and repository. Each row retains the Issue key and assignment number |
 
 In an Issue pipeline, planning ticket `ORD-1` can remain at `planned` and the development ticket at `candidate` even after the scheduler job’s `jobs.state` reaches `done`. The development ticket’s `external.key` matches `jobs.key`. For a verified candidate, `result.id` identifies the development ticket on the worker.
+
+### Identifying the right candidate
+
+A single Issue can span several assignments. Its key locates the job. The grant generation identifies the readiness event, the revision identifies what was authorized, and the assignment number distinguishes successive claims. The [pipeline controller](../src/pipelines.mjs) derives the development ticket ID from the Issue number and a hash of `key`, `generation`, `revision` and `fence`. A new assignment can therefore produce a different development ticket for the same Issue.
+
+To trace a repair, match the history entry to the job by both key and assignment number, then compare the PR head. A match on the Issue key alone can lead to a PR from an earlier assignment. If authorization changes while work is leased or a candidate is pending, the [scheduler](../src/scheduler.mjs) quarantines the job and advances the fence. [Scheduler tests](../test/scheduler.test.mjs) cover invalidating the old lease.
 
 ### Evidence for the tested commit
 
@@ -278,6 +253,13 @@ The [ticket view](../src/ticket-view.mjs) groups tickets for the same Issue with
 <a id="interfaces"></a>
 
 ## Interface design
+
+| Caller | Boundary | What success establishes |
+| --- | --- | --- |
+| Operator | CLI process | The command returned its result. For delivery, inspect the ticket or job state |
+| Browser | Local read-only HTTP service | Project queries return a snapshot of local records at query time. `/api/telemetry` returns a total across projects from the shared Prometheus backend. The server caches this total for 30 seconds by default |
+| Remote worker | Scheduler HTTP service | The scheduler accepted the operation on the lease. Publication and merge have separate checks |
+| Ticket engine | Internal role invocation | A reply is available for validation. The engine decides whether to advance the ticket |
 
 ### Operators and the project CLI
 
@@ -324,6 +306,15 @@ Providing `--roster` to [`factory start`](../src/pipeline-cli.mjs) enables the [
 
 Authentication failures return 401. After authentication, unknown methods or paths return 404. A missing or non-string lease token where required returns 400, as does a candidate result containing the current authentication or lease token. Body parsing errors, other candidate validation exceptions, and stale leases return 409.
 
+#### Lease timing and candidate handoff
+
+By default, an idle poll waits up to 20 seconds for work. A [scheduler lease](../src/scheduler.mjs) lasts 120 seconds. During execution the remote worker normally sends a heartbeat every 15 seconds. The scheduler checks expiry at the start of its next transaction and quarantines expired leases. The worker requests cancellation if its heartbeat fails.
+
+Two checks separate submission from publication.
+
+1. **Record the result.** The scheduler checks the worker identity, the active lease and the shape and size of the result. A successful `/complete` consumes the lease token and writes `candidate`. Retrying with the same token fails. If the response is lost, check [job recovery](#recovery) before retrying work.
+2. **Verify before publishing.** The [pipeline controller](../src/pipelines.mjs) matches `id` to the assignment and checks the format of the `check` and `review` digests. Before the first PR attachment, the [candidate adapter](../src/candidate.mjs) decodes the Base64 `commit` and `patch`, reconstructs the commit against `base` and verifies `head` and `tree`. The controller reruns checks and independent review for remote candidates before publication.
+
 ### Code hosting platforms and observability endpoints
 
 The [GitHub](../src/pull-request.mjs) and [GitLab](../src/adapters/gitlab-pr.mjs) adapters take the candidate commit and base information, push a branch, and create or reuse a request. Both return `number` and `url`. The [delivery adapter](../src/adapters/delivery.mjs) queries the platform through `gh` or `glab` to verify identity, authorization, and check results. Incomplete evidence blocks merging. Uncertain remote writes require [reconciliation](#recovery).
@@ -351,6 +342,15 @@ The single queue first runs [static checks](../src/productivity.mjs) by delivery
 
 On GitHub, a [maintenance proposal](../src/adapters/maintenance.mjs) allows a limited exception for protected files. The `maintenanceProposal` setting binds a specific factory PR, Issue, original commit, and individually authorized files. Repair must resume from a verified checkpoint. At delivery, the factory checks the new commit and grants against the [repair journal](../src/repair.mjs) and verifies the designated owner's confirmation of the current head under the [self-review rules](#deliver). GitHub's native approval requirements still apply.
 
+### Configuration and version compatibility
+
+| Risk | Enforced by the current code | Operational guidance |
+| --- | --- | --- |
+| A role runs on an unexpected platform | The [invoker](../src/invoke.mjs) normally prefers a per-role override. During Issue development and remote verification, the [controller](../src/pipelines.mjs) clears those overrides and uses the assigned team's runner | Check the team binding and the worktree provider separately. Changing a role's runner alone does not select a different worktree provider |
+| Installing a plugin overwrites local changes | The [installer](../src/install.mjs) checks the recorded hashes of managed files and rejects conflicting edits. When selecting a native Orca instance, it rejects an explicit `orcaBots` mapping alongside `orcaTeam` | Keep local changes separate from generated files. Check which team and bot bindings will be active before updating |
+| The scheduler and worker use different protocol versions | The [worker protocol](../src/worker.mjs) validates identity, lease and payload, with no version negotiation. A successful claim alone does not establish that the returned patch will be accepted | Upgrade both ends together where possible. Before mixing versions, test a complete claim, renewal, submission and verification cycle in isolation |
+| Old and new queues diverge | After registration, the [storage writer](../src/storage.mjs) rejects writes through a stale file backend handle. The [ticket store](../src/adapters/sqlite.mjs) requires schema version 1 for an existing database. The [scheduler](../src/scheduler.mjs) upgrades version 1 of its own database to version 2 in a transaction | Back up the queues and account for linked worktrees before migrating. Verify the ticket count and event history after switching. Do not assume an older CLI can read the upgraded scheduler database |
+
 <a id="recovery"></a>
 
 ### Transaction boundaries and recovery
@@ -368,6 +368,10 @@ A scheduler outage interrupts new assignments and renewals. After a heartbeat fa
 <a id="orca-recovery"></a>
 
 The [Orca dispatcher](../src/orca.mjs) stops waiting if receipt identifiers conflict or the seat changes. To investigate scheduling problems, start with native automation records and group messages, then use the dispatch marker to match them to factory receipts. For ordinary tickets, the factory writes `room.jsonl` in the current attempt directory. When verifying a remote candidate, the scheduler host writes the file under `remote-checks/<id>/<UUID>/` in the state directory. [PR repair](../src/repair.mjs) does not pass `recordDispatch`, so it produces no such receipt file. Confirm that the previous schedule has stopped before dispatching again.
+
+### Limitations and pending review
+
+The code baseline establishes what the factory can check. To verify a run, first check the CLI version and configuration actually used. If a controller and workers were deployed, check their respective versions as well. To verify delivery, review the ticket evidence and the local base. For local delivery, confirm that the base contains the tested integration commit. For remote delivery, confirm that the base contains the remote merge commit and check the platform records and applicable acceptance records. This repository has no configured [knowledge sources](../.factory/config.json) or linked parent L1 architecture document. Cross-repository deployment responsibilities remain outside this description.
 
 To trace `ORD-1`, select the project and search the board's current and history lists. For a single queue, check whether the ticket reached `merged`. For Issue pipelines, use the Issue number to find the job in `factory pipeline status`. Even after the PR merges, a job still at `candidate` calls for checking the base, acceptance evidence, and Issue synchronization. Delivery is complete when the job reaches `done`.
 

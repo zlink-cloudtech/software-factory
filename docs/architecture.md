@@ -4,58 +4,56 @@
 
 [概述](#context) · [总体架构](#components) · [关键流程](#flows) · [数据模型](#data) · [接口设计](#interfaces) · [风险与措施](#risks)
 
+**图表索引** · [可编辑的 draw.io 图源](architecture.drawio)
+
+| 页码 | 图名 | 所在章节 |
+| --- | --- | --- |
+| 01 | [系统边界](images/01-System-boundary.png) | [概述](#context) |
+| 02 | [模块依赖](images/02-Module-dependencies.png) | [总体架构](#components) |
+| 03 | [调度端与执行端](images/03-Scheduler-and-workers.png) | [调度与执行端](#workers) |
+| 04 | [单队列状态转换](images/04-Single-queue.png) | [单队列](#queue) |
+| 05 | [Issue 交付时序](images/05-Issue-sequence.png) | [Issue 流水线](#pipelines) |
+| 06 | [数据对象关系](images/06-Domain-model.png) | [数据模型](#data) |
+
 <a id="context"></a>
 
 ## 概述
 
-软件工厂在 Git 项目中协调需求规划、代码开发、独立评审和交付。设计目标是让不同运行器执行同一套岗位分工，让每次放行都有可核验的依据，并让维护者能从最终合入的代码追溯到原始需求。例如，[README](../README.md) 中的 `ORD-1` 要求订单筛选包含结束当天，维护者需要查清哪次提交通过了回归测试，以及这版改动是否已进入基线。
+软件工厂在 Git 仓库中协调需求规划、开发、独立评审和交付。以 [README](../README.md) 里的订单筛选为例，怎样确认 `ORD-1` 的修复已经交付？要从需求追到通过检查的 Git 文件树，再核对最终进入基线的内容。单凭评审通过还无法回答这个问题。
 
-```mermaid
-flowchart LR
-    U["User"] -->|Request| F["Software Factory"]
-    O["Operator"] -->|Decisions| F
-    F -->|Role tasks| R["Codex / Orca / DSH"]
-    R -->|Changes and reports| F
-    F <-->|Worktrees and commits| G["Git"]
-    F <-->|Issues and PRs or MRs| P["GitHub / GitLab"]
-    O -->|Issue readiness| P
-```
+**适用范围**　本篇是仓库级（L2）架构说明，依据 `software-factory@273ad02a8d37ea7845eaf02ffaa9dfda83ae487d` 的代码和配置编写（[包版本](../package.json) `0.9.0`）。实际执行端数量和部署拓扑取决于具体环境。
+
+**图 01 · 系统边界**　绿色代表工厂，灰色代表支撑工具，白色代表人员和外部服务。实线表示任务与结果的传递，虚线表示授权或依赖关系。
+
+![系统边界](images/01-System-boundary.png)
 
 用户提出需求和验收条件，授权操作员确认开发就绪或作出策略要求的人工决定。工厂通过共享的 [Node.js 命令行程序](../bin/factory.mjs)分配工作、执行项目检查并保存证据。运行器负责执行岗位任务，评审意见供工厂核验。Git 管理工作树、提交和基线分支。使用 GitHub 或 GitLab 时，工厂还要核对平台上的授权事件或合并结果。项目检查可能在人工确认前就执行候选代码，因此只应在可信环境中处理可信代码。
 
-两条路径都可以创建 Issue，区别在于规格通过后由谁接手。
+### 工单、Issue 与调度任务
+
+**工单**记录一次克隆中的工作及历次执行**尝试**。**Issue** 是托管平台上的需求记录。启用流水线后，调度器为 Issue 维护一条**调度任务**，通过**租约**把任务限时分配给执行端。两种交付路径都能创建 Issue，区别在于规格通过后由谁接手。
 
 | 交付路径 | 适用场景与约束 | 完成依据 |
 | --- | --- | --- |
 | [单队列](#queue) | 新项目默认不配置 `pipelines`，由同一张工单连续推进。[Issue 提供商](../src/issues.mjs)默认用 `gh`，可设为 `none` 省略远端登记 | 默认集成复测通过后快进本地基线。选择 GitHub 拉取请求（PR）交付时，须确认本地基线已包含远端合并提交，且合并文件树与受测集成树一致。成功后工单为 `merged` |
 | [Issue 流水线](#pipelines) | 启用 `pipelines` 时，需求工单发布 Issue 后停在 `planned`。操作员在 Issue 上标记开发就绪。开发和交付沿用同一平台，走 GitHub PR 或 GitLab 合并请求（MR） | 核验远端合并、本地基线及适用的验收证据并同步 Issue 后，调度任务达到 `done` |
 
-[本仓库](../.factory/config.json)采用 GitHub Issue 流水线，改动经独立分支的 PR 合入 `main`。本文描述 `main` 提交 `273ad02` 的实现（[包版本](../package.json) `0.9.0`）。质量要求和测试依据见[质量与测试](quality-and-testing.md)。
+[本仓库](../.factory/config.json)采用 GitHub Issue 流水线，改动经独立分支的 PR 合入 `main`。测试设计与覆盖情况见[质量与测试](quality-and-testing.md)。
 
 <a id="components"></a>
 
 ## 总体架构
 
-工厂把控制流程和岗位执行分开。工单引擎处理单张工单，调度端的流水线控制模块协调 Issue 开发、发布和交付。两者共用岗位调用、检查和存储能力。下图按职责划分模块，箭头表示主要调用和读写关系。多数模块在发起命令的 Node.js 进程内运行。
+**图 02 · 模块依赖**　工单引擎推进单张工单，流水线控制模块协调多条 Issue，开发时调用工单引擎。绿色节点是工厂的业务模块，灰色节点提供共享能力。绿色实线表示控制流程，虚线表示构建、查询和存储依赖。多数模块在处理命令的 Node.js 进程内运行。
 
-```mermaid
-flowchart TD
-    C["CLI and config"] --> B["Build and install"]
-    C --> E["Ticket engine"]
-    C --> P["Issue pipelines"]
-    C --> Q["Queries and monitoring"]
-    P -->|Development| E
-    P --> D["Delivery and acceptance"]
-    E --> S["Specification and planning"]
-    E --> A["Roles and worktrees"]
-    S -->|Role tasks| A
-    A --> K["Knowledge"]
-    D -->|Checks and repairs| A
-    E --> T[("Project storage")]
-    P --> T
-    D --> T
-    Q -->|Read| T
-```
+| 运行边界 | 启动入口 | 职责与状态归属 |
+| --- | --- | --- |
+| 项目 CLI | `factory run` | 按当前模式推进工单队列。引擎记录工单状态和事件 |
+| 流水线控制模块 | `factory start` | 扫描 Issue、派发任务并发布候选。仅当启用 `delivery.autoMerge` 时运行交付循环 |
+| 远端执行端 | `factory worker connect` | 主动领取任务，在自己的克隆中运行引擎并回传候选。租约由调度端维护 |
+| 查询服务 | [`factory web`](../src/web.mjs) | 按需读取本地项目数据，无权派单或批准合并 |
+
+![模块依赖](images/02-Module-dependencies.png)
 
 ### CLI 与项目配置
 
@@ -63,7 +61,7 @@ flowchart TD
 
 ### 团队构建与安装
 
-[团队定义](../teams/standard.json)规定各岗位做什么，[流程契约](../src/contract.mjs)规定阶段、岗位权限和交接要求。[构建器](../src/build.mjs)据此生成平台插件、技能和 `workflow.json`。CLI 安装命令在临时目录发起构建，[安装器](../src/install.mjs)预检后按[平台适配器](../src/adapters/targets.mjs)的方案写入项目，安装包保存在 `.factory/tools/<platform>/`。运行时插件调用共享 CLI，CLI 从自身的 `teams/` 加载团队定义。安装包里的流程文件可用于核对安装时的岗位映射。
+[团队定义](../teams/standard.json)规定各岗位做什么， [流程契约](../src/contract.mjs)规定阶段、岗位权限和交接要求。 [构建器](../src/build.mjs)据此生成平台插件、技能和 `workflow.json`。CLI 安装命令在临时目录发起构建， [安装器](../src/install.mjs)预检后按 [平台适配器](../src/adapters/targets.mjs)的方案写入项目，安装包保存在 `.factory/tools/<platform>/`。运行时插件调用共享 CLI，CLI 从自身的 `teams/` 加载团队定义。安装包里的流程文件可用于核对安装时的岗位映射。
 
 ### 规格与知识
 
@@ -87,28 +85,20 @@ flowchart TD
 
 #### Orca 原生群与自动化记录
 
-[Orca 派单模块](../src/orca.mjs)复用各岗位独立机器人的固定群会话。[发送端](../src/adapters/orca-room-post.mjs)通过原生自动化派单，[接收端](../src/adapters/orca-room-store.mjs)按派单标记、自动化记录和群席位核对回复。工厂只接收本次派单对应成员会话的最终结果。排程异常时，见[如何核对 Orca 回执](#orca-recovery)。
+[Orca 派单模块](../src/orca.mjs)复用各岗位独立机器人的固定群会话。 [发送端](../src/adapters/orca-room-post.mjs)通过原生自动化派单， [接收端](../src/adapters/orca-room-store.mjs)按派单标记、自动化记录和群席位核对回复。工厂只接收本次派单对应成员会话的最终结果。排程异常时，见[如何核对 Orca 回执](#orca-recovery)。
 
 <a id="operations"></a>
 <a id="workers"></a>
 
 ### Issue 调度与执行端
 
-[流水线控制模块](../src/pipelines.mjs)从[需求池](../src/backlog.mjs)读取就绪 Issue，交给[调度器](../src/scheduler.mjs)维护任务与租约，按依赖、优先级和可用团队分配任务。下图展示部署边界。本机执行端在调度进程内领取任务，[远端执行端](../src/worker.mjs)是主动连接调度端的独立进程。两者可并存，同一需求池只运行一个调度端。
+[流水线控制模块](../src/pipelines.mjs)从[需求池](../src/backlog.mjs)读取就绪 Issue。 [调度器](../src/scheduler.mjs)维护任务与租约，按依赖和优先级为任务匹配有空余容量且能力符合要求的团队。
 
-```mermaid
-flowchart LR
-    subgraph Host["Scheduler host"]
-        S["Pipeline controller"] --> J["Scheduler"]
-        J <--> C[("control.db")]
-        J <-->|Lease and candidate| L["Local worker"]
-        S --> V["Verification and delivery"]
-    end
-    W["Remote workers"] -->|Poll, renew, return| J
-    J -->|Lease| W
-    S <-->|Issues and publication| P["GitHub / GitLab"]
-    V <-->|Checks and merge| P
-```
+**图 03 · 调度端与执行端**　虚线框表示调度进程，绿色实线从调用方指向被调用方，虚线箭头表示存储访问。调度端默认在进程内执行本机任务。指定 `--roster` 后也接受[远端执行端](../src/worker.mjs)的请求，再加 `--scheduler` 则停止本机领单。远端执行端主动发起所有请求，租约随轮询响应返回。
+
+![调度端与执行端](images/03-Scheduler-and-workers.png)
+
+同一需求池只应运行一个调度端。引擎的 `pipeline-scheduler` 锁只保护同一项目存储目录，无法协调独立克隆。扩容时应在同一调度端下增加执行端容量。
 
 Issue 开发和调度端复验远端候选时，均以获派团队的 `agent` 作为本次运行器，清空岗位覆盖设置。即使调度端不领取本机任务，也需要能执行项目检查和独立评审。
 
@@ -116,7 +106,11 @@ Issue 开发和调度端复验远端候选时，均以获派团队的 `agent` �
 
 单队列选择 PR 交付时，引擎调用 [GitHub PR 适配器](../src/pull-request.mjs)和适用的[自动合并模块](../src/auto-merge.mjs)，不经过 Issue 流水线的交付扫描。
 
-Issue 流水线的[交付模块](../src/delivery.mjs)通过[远端适配器](../src/adapters/delivery.mjs)核对平台授权、检查与审批，结合项目风险策略决定是否提交合并请求。启用逐项验收时，[验收模块](../src/pr-acceptance.mjs)为已关联调度任务的 PR 重建集成树，记录工程检查、逐项命令结果与人工实测。流水线控制模块核验远端合并结果、本地基线和适用的验收证据，同步 Issue 后才将对应任务标为完成。
+Issue 流水线的[交付模块](../src/delivery.mjs)通过[远端适配器](../src/adapters/delivery.mjs)核对平台授权、检查与审批，结合项目风险策略决定是否提交合并请求。
+
+持续集成失败时，[流水线控制模块](../src/pipelines.mjs)从交付扫描结果中确认返修授权，核实 PR 属于工厂已发布的候选后，才调用[返修模块](../src/repair.mjs)，由它启动修复岗位。
+
+启用逐项验收时，[验收模块](../src/pr-acceptance.mjs)为已关联调度任务的 PR 重建集成树，记录工程检查、逐项命令结果与人工实测。流水线控制模块核验远端合并结果、本地基线和适用的验收证据，同步 Issue 后才将对应任务标为完成。
 
 ### 存储与查询
 
@@ -140,20 +134,9 @@ Issue 流水线的[交付模块](../src/delivery.mjs)通过[远端适配器](../
 
 单队列用 `state` 表示工单所处的状态，用 `stage` 记录最近一次阶段事件。例如 `ORD-1` 的状态为 `running` 时，阶段可能是实现 `build`、候选检查 `check` 或集成复测 `integration-check`。要判断还有谁在等待它，需看其他工单的 `dependsOn`。只有列出的前置工单全部达到 `merged`，[引擎](../src/engine.mjs)才会调度后续工单。
 
-下图只画出通往交付的部分状态转换。工单在开发和集成时都会进入 `running`。
+**图 04 · 单队列状态转换**　上方的 `running` 表示开发，下方的 `running` 表示串行集成。两处使用同一状态值，要结合阶段区分。图中只展开审批、集成复测和交付分支。
 
-```mermaid
-flowchart TD
-    Q["queued"] --> D["running"]
-    D -->|Approval required| H["needs-human"]
-    H -->|Approved| M["merge-queued"]
-    D -->|No approval required| M
-    M -->|Integration| I["running"]
-    I -->|Local| F["merged"]
-    I -->|GitHub PR| P["pr-ready"]
-    P --> O["pr-open"]
-    O -->|Verified sync| F
-```
+![单队列状态转换](images/04-Single-queue.png)
 
 #### 从规格到合并队列
 
@@ -183,29 +166,11 @@ flowchart TD
 
 在[本仓库的配置](../.factory/config.json)下，假设需求线把 `ORD-1` 发布为 GitHub Issue。原需求工单停在 `planned`。开发线以 Issue 为依据分配任务，另建开发工单。交付线追踪 PR，合并后更新调度任务。**查需求看 Issue，查谁在做看调度任务，查哪版代码已合入看 PR 和基线。**
 
-```mermaid
-sequenceDiagram
-    participant P as Planning
-    participant H as Operator
-    participant R as GitHub / GitLab
-    participant S as Scheduler host
-    participant W as Worker
-    participant D as Delivery
-    P->>R: Publish Issue
-    H->>R: Mark Issue ready
-    S->>R: Verify Issue and grant
-    S->>W: Lease Issue at base
-    W-->>S: Candidate and evidence
-    S->>R: Publish PR or MR and label
-    D->>D: Verify each criterion on the integration tree
-    D->>R: Check remaining gates and request merge
-    R-->>D: Confirm merge commit
-    D->>D: Verify local base and evidence for the merged tree
-    D->>R: Sync Issue
-    D-->>S: Mark job done
-```
+![Issue 交付时序](images/05-Issue-sequence.png)
 
-图中是本仓库启用逐项验收后，工厂发起合并的成功路径。顶层 `delivery.autoMerge` 控制交付扫描，本仓库设为 `true`。关闭时，开发线仍可推送分支、创建 PR 并写标签。开启后扫描可以实际提交合并请求，也会核对已关联 PR 的人工合并结果。
+**图 05 · Issue 交付时序**　以远端执行、人工逐项验收和工厂发起合并为例。实线表示调用，虚线箭头表示返回。执行端收到候选回执，只能证明调度端已接收结果。远端候选复验失败时，流程在隔离任务后终止。即使远端合并成功，调度端仍要核对基线和验收证据才能结单。
+
+顶层 `delivery.autoMerge` 控制自动交付扫描，本仓库设为 `true`。关闭时，开发线仍可推送分支、创建 PR 并写标签。开启后扫描可以实际提交合并请求，也会核对已关联 PR 的人工合并结果。
 
 <a id="ready"></a>
 
@@ -251,6 +216,10 @@ CI 失败时的[自动返修](../src/repair.mjs)和操作员根据 GitHub 评审
 
 ### 工单、事件与调度任务
 
+**图 06 · 数据对象关系**　实线表示按标注字段关联。例如，一张工单可以有零到多条事件，每条事件只属于一张工单。虚线箭头表示从已核验的候选结果追溯开发工单，该工单可能位于另一份克隆中。
+
+![数据对象关系](images/06-Domain-model.png)
+
 [工单库](../src/adapters/sqlite.mjs) `state.db` 保存工单现状与历史事件，[调度库](../src/scheduler.mjs) `control.db` 保存 Issue 的分配和候选回执。下表区分数据库列与 JSON 记录内的字段。SQLite 通过外键约束事件与工单的关系，并用触发器限制 `events` 和 `pr_history` 只能追加记录。调度记录之间以及跨库、跨文件、跨主机的关联由应用代码核对。
 
 | 实体 | 标识与存放位置 | 关联关系 |
@@ -262,6 +231,12 @@ CI 失败时的[自动返修](../src/repair.mjs)和操作员根据 GitHub 评审
 | 候选与 PR | 任务的 `result` JSON 中，`id` 和 `head` 指向开发工单及原始提交，`pr.head` 表示当前 PR 提交 | 关联 PR 或登记返修提交时向 `pr_history` 追加记录。主键为 `(number, prefix, head)`，其中 `prefix` 标识平台及仓库。每行还保留 Issue 键和分配序号 |
 
 以 Issue 流水线为例，需求工单 `ORD-1` 可以停在 `planned`，开发工单停在 `candidate`，而调度任务的 `jobs.state` 已是 `done`。开发工单的 `external.key` 对应 `jobs.key`，已核验候选的 `result.id` 对应执行端的开发工单 ID。
+
+### 如何定位同一需求的不同候选
+
+同一条 Issue 可能被分配多次。Issue 键定位任务，授权代次标识哪次就绪事件生效，修订标识获准处理的内容，分配序号区分历次领取。[流水线控制模块](../src/pipelines.mjs)用 Issue 编号以及 `key`、`generation`、`revision`、`fence` 四项的组合摘要生成开发工单 ID。因此，同一条 Issue 重新分配后可以对应不同的开发工单。
+
+追溯返修时，先用 Issue 键和分配序号把 PR 历史关联到本次任务，再核对 PR 提交。只按 Issue 键查找，可能读到上一次分配的 PR。若授权在租约生效期间或候选待处理时发生变化，[调度器](../src/scheduler.mjs)会隔离任务并推进分配序号。[调度测试](../test/scheduler.test.mjs)覆盖了旧租约失效的情形。
 
 ### 受测提交与验收证据
 
@@ -278,6 +253,13 @@ CI 失败时的[自动返修](../src/repair.mjs)和操作员根据 GitHub 评审
 <a id="interfaces"></a>
 
 ## 接口设计
+
+| 调用方 | 接口边界 | 成功返回能确认什么 |
+| --- | --- | --- |
+| 操作员 | CLI 进程 | 命令已返回结果。交付进度要看工单或调度任务的状态 |
+| 浏览器 | 本机只读 HTTP 服务 | 项目查询返回查询时的本地记录快照。`/api/telemetry` 返回共享 Prometheus 后端的跨项目汇总值，服务端默认缓存 30 秒 |
+| 远端执行端 | 调度端 HTTP 服务 | 调度端接受了本次租约操作。发布和合并另有检查 |
+| 工单引擎 | 岗位调用 | 已取得可供校验的回复，工单由引擎推进 |
 
 ### 操作员与项目 CLI
 
@@ -324,6 +306,15 @@ CI 失败时的[自动返修](../src/repair.mjs)和操作员根据 GitHub 评审
 
 身份校验失败返回 401，认证后方法或路径不匹配返回 404。需要租约时未提供字符串令牌，或候选结果包含本次身份令牌或租约令牌时，返回 400。请求体解析失败、其他候选校验异常或租约失效时返回 409。
 
+#### 租约时限与候选交接
+
+默认情况下，没有任务时一次长轮询最多等待 20 秒。[调度器](../src/scheduler.mjs)发放的租约默认有效 120 秒。远端执行端在执行期间通常每 15 秒发送一次心跳。调度器在下一次事务开始时检查过期时间，隔离租约已过期的任务。心跳失败时，执行端请求中止本次工作。
+
+从提交结果到发布候选，需要经过两次不同的核验。
+
+1. **登记结果。** 调度端检查执行端身份、有效租约和结果的结构与大小。`/complete` 成功后消耗租约令牌，将任务状态写为 `candidate`。用相同令牌重发会失败。若响应丢失，先按[恢复规则](#recovery)核对任务。
+2. **发布前复验。** [流水线控制模块](../src/pipelines.mjs)核对 `id` 与分配记录是否相符，并检查 `check`、`review` 两个摘要的格式。首次关联 PR 前，[候选适配器](../src/candidate.mjs)解码 Base64 格式的 `commit` 和 `patch`，基于 `base` 重建提交并核对 `head` 和 `tree`。对远端候选，控制模块还会重新执行检查和独立评审。
+
 ### 代码托管平台与观测出口
 
 [GitHub](../src/pull-request.mjs) 和 [GitLab](../src/adapters/gitlab-pr.mjs) 适配器接收候选提交和基线信息，推送分支并创建或复用请求，统一返回 `number` 和 `url`。[交付适配器](../src/adapters/delivery.mjs)通过 `gh` 或 `glab` 查询平台，核验身份、授权和检查结果。证据不完整时阻止合并，远端写入结果不明时按[恢复规则](#recovery)核对。
@@ -351,6 +342,15 @@ CI 失败时的[自动返修](../src/repair.mjs)和操作员根据 GitHub 评审
 
 GitHub 上的[维护者提案](../src/adapters/maintenance.mjs)是受保护文件的有限例外。`maintenanceProposal` 绑定指定工厂 PR、Issue、原始提交和逐一列出的授权文件。返修须从已核验的检查点恢复。交付时，工厂要从[返修记录](../src/repair.mjs)核实新提交和授权，并按[自审规则](#deliver)核对指定所有者对当前提交的确认。GitHub 要求的原生审批仍须满足。
 
+### 配置与版本兼容性
+
+| 风险 | 现有代码约束 | 维护建议 |
+| --- | --- | --- |
+| 岗位在非预期平台执行 | [调用模块](../src/invoke.mjs)通常优先采用岗位覆盖配置。Issue 开发和远端复验时，[控制模块](../src/pipelines.mjs)清空岗位覆盖，改用获派团队的运行器 | 分别核对团队绑定和工作树提供商。单独改变某一岗位的运行器不会切换工作树提供商 |
+| 安装插件覆盖本地改动 | [安装器](../src/install.mjs)比对受管文件的记录摘要，发现本地修改时拒绝覆盖。绑定 Orca 原生团队实例时，不能再同时指定 `orcaBots` 和 `orcaTeam` | 将本地定制与生成文件分开保存。更新前核对将要生效的团队和机器人绑定 |
+| 调度端与执行端协议版本不一致 | [执行端协议](../src/worker.mjs)校验身份、租约与载荷，没有版本协商。领单成功仍可能在回传或复验补丁时失败 | 建议两端同步升级。混用版本前，在隔离环境验证一次领取、续约、回传和复验全过程 |
+| 新旧队列各自写入 | 注册完成后，[存储模块](../src/storage.mjs)拒绝通过旧文件后端句柄写入。[工单库](../src/adapters/sqlite.mjs)要求已有数据库的结构版本为 1。 [调度器](../src/scheduler.mjs)在事务中将调度库从版本 1 升到 2 | 迁移前备份队列并核对关联工作树，切换后比对工单数和事件历史。回退 CLI 前需单独验证旧版本能否读取升级后的调度库 |
+
 <a id="recovery"></a>
 
 ### 事务边界与故障恢复
@@ -368,6 +368,10 @@ GitHub 上的[维护者提案](../src/adapters/maintenance.mjs)是受保护文�
 <a id="orca-recovery"></a>
 
 [Orca 派单模块](../src/orca.mjs)在回执标识冲突或席位改变时停止等待。排程异常时，先查原生自动化记录和群消息，再按派单标记核对工厂回执。一般工单的 `room.jsonl` 位于本次尝试目录，调度端复验远端候选时则写入状态目录下的 `remote-checks/<id>/<UUID>/`。[PR 返修](../src/repair.mjs)未传入 `recordDispatch`，不会生成这份回执文件。再次派单前需确认旧排程已停止。
+
+### 限制与待核实事项
+
+代码基线能说明工厂具备哪些检查能力。复核一次运行时，先核对实际使用的 CLI 版本和生效配置。若部署了调度端和执行端，还要分别核对两端的版本。核实交付时，查验工单证据和本地基线。本地交付要确认基线已包含受测集成提交。远端交付要确认基线已包含远端合并提交，并核对平台记录和适用的验收记录。本仓库未配置[知识源](../.factory/config.json)，也未关联上级 L1 架构文档。跨仓库的部署职责不在本篇范围内。
 
 回到 `ORD-1`。在看板的当前和历史列表中按项目查到工单后，单队列看工单是否为 `merged`。Issue 流水线沿 Issue 编号用 `factory pipeline status` 核对调度任务。即使 PR 已合并，任务仍为 `candidate` 时也要查基线、验收和 Issue 同步进度。任务达到 `done` 才说明这次交付已完成。
 

@@ -25,6 +25,8 @@
     "src/web/factory.svg",
     "teams/standard.json",
     "docs/**/*.md",
+    "docs/architecture.drawio",
+    "docs/images/*.png",
     "README.en.md",
     "skills/factory-*/**",
     "THIRD_PARTY.md"
