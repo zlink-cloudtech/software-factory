@@ -6,7 +6,8 @@
 
 | 文件 | 类型 | 负责内容 |
 |---|---|---|
-| [architecture.md](architecture.md) | 参考 | 组件职责、[流水线交接与验收](architecture.md#pipelines)、数据模型和平台适配 |
+| [architecture.md](architecture.md) | 参考 | 总体架构、关键流程、数据模型、接口设计、风险与措施 |
+| [quality-and-testing.md](quality-and-testing.md) | 参考 | 质量目标、测试设计、现有验证依据与覆盖缺口 |
 | [operations.md](operations.md) | 参考 | 运行手册（占位） |
 | [guide/README.md](guide/README.md) | 教程 | 用户手册入口（占位） |
 

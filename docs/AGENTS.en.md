@@ -6,7 +6,8 @@ Use `docs/` for verified, current facts that will remain useful. See [factory-do
 
 | File | Type | Scope |
 |---|---|---|
-| [architecture.en.md](architecture.en.md) | Reference | Component responsibilities, [pipeline handoffs and acceptance](architecture.en.md#pipelines), data model, and platform adapters |
+| [architecture.en.md](architecture.en.md) | Reference | System architecture, key workflows, data model, interface design, risks and mitigations |
+| [quality-and-testing.en.md](quality-and-testing.en.md) | Reference | Quality goals, test design, existing evidence and coverage gaps |
 | [operations.en.md](operations.en.md) | Reference | Operations guide (placeholder) |
 | [guide/README.en.md](guide/README.en.md) | Tutorial | User guide (placeholder) |
 
