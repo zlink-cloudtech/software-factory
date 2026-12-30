@@ -83,6 +83,8 @@ The first version needs DSH Web with a tool registry and local `spawn`, Git, Nod
 
 ## Key flows
 
+<a id="pipelines"></a>
+
 ### From request to local changes
 
 The main session continues with the run ID and revision returned by Factory. One call starts at most one role or one check. The stored state determines the next step. The user does not supply roles, scripts or commands. If the model stops between stages, the user can say “continue” in the original session to pick up from the record.
@@ -184,7 +186,9 @@ Children cannot call main-session controls, use a general shell, request escalat
 
 ### Project checks
 
-In order of preference, select a tracked baseline `scripts/check` (run as `sh scripts/check`), `npm run check` or `npm test` from a tracked `package.json`. Reject a start with no check entry. Pin the selected command and protect entry files. DSH’s `ctx.shell.resolve` and `ctx.shell.execute` run the check in the foreground at the local project root, using the session’s workspace-write policy without extra writable roots. Accept an exit only with full sandbox enforcement, no denial, no timeout, no abort and no terminating signal. Both child sessions and checks have deadlines.
+If the baseline tracks `scripts/check`, run it with `sh scripts/check`. If the file is empty or contains only whitespace and full-line comments, return `CHECK_MISSING` and refuse to start. Only when the baseline does not track that file does Factory select `npm run check` or `npm test`, in that order, from a tracked `package.json`. Refuse to start if neither is available. Pin the selected command and protect entry files. Maintainers must verify that the script actually checks project behavior.
+
+DSH’s `ctx.shell.resolve` and `ctx.shell.execute` run the check in the foreground at the local project root, using the session’s workspace-write policy without extra writable roots. Accept an exit only with full sandbox enforcement, no denial, no timeout, no abort and no terminating signal. Both child sessions and checks have deadlines.
 
 ### Maintenance commands
 
