@@ -44,7 +44,7 @@ Tests with a scripted model in an isolated Web profile verified preset loading, 
 
 ## Overall architecture
 
-One installation links the npm package to DSH’s `web` profile. When the developer selects Factory, DSH composes tools and instructions in its process and creates child sessions on demand. Each step handles the current stage and returns to the main session. Factory has no polling worker between calls or separate process that keeps developing after DSH exits.
+The CLI links the `src/dsh/` directory inside the npm package to DSH’s `web` profile. When the developer selects Factory, DSH composes tools and instructions in its process and creates child sessions on demand. Each step handles the current stage and returns to the main session. Factory has no polling worker between calls or separate process that keeps developing after DSH exits.
 
 ![Module dependencies](images/02-Module-dependencies.png)
 
@@ -52,10 +52,12 @@ One installation links the npm package to DSH’s `web` profile. When the develo
 
 ### Installation and host bindings
 
+DSH looks for bundles in its own installation first. An older package with the same name can shadow the profile link. The manifest in `src/dsh/package.json` therefore gives the bundled plugin a distinct name, `@zlink-cloudtech/software-factory-dsh`. The CLI checks the composed preset before installation and verifies the link target afterwards. Users install a single npm package.
+
 | Unit | Responsibility and boundary |
 | --- | --- |
 | Factory CLI (`bin/factory.mjs`, `src/cli/`) | Uses DSH’s plugin manager for installation and removal. Checks for conflicts in a temporary profile before installation and verifies registration and link ownership. Diagnostics read configuration. Run queries use Run store |
-| Factory plugin (`cordis.patch.yml`, `src/dsh/plugin.mjs`) | Declares one `@deepseek-ai/dsh-agent-preset` combining project instructions, file tools, questions and Factory tools. Registration stays in the preset scope and preserves the default preset, model and permissions |
+| Factory plugin (`src/dsh/cordis.patch.yml`, `src/dsh/plugin.mjs`) | Declares one `@deepseek-ai/dsh-agent-preset` combining project instructions, file tools, questions and Factory tools. Registration stays in the preset scope and preserves the default preset, model and permissions |
 | DSH bindings (`src/dsh/`) | Adapts the current session, directory, cancellable children and sandboxed checks. Returns the next step and evidence summary to the main session. Binds role instructions and permissions |
 
 The DSH registry loads the plugin tree eagerly. Multiple sessions share a preset generation. The plugin distinguishes callers by host-assigned or host-confirmed session identity. A single plugin-wide role variable would mix those sessions. The main session sees only workflow and question tools. Planning, implementation, review and repair each use a fresh native `spawn` child that inherits the parent’s preset generation. Children share project files and have separate contexts. Only implementation and repair have native `write` and `edit`.
