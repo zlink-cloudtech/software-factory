@@ -12,7 +12,7 @@ code_baseline:
 
 # <Subsystem> Subsystem Architecture (L1)
 
-<Optional: **Status: Draft** on its own line; delete this line when confirmed.>
+<Use **Status: Draft** on its own line for a provisional document.>
 
 <One sentence: subsystem position, selected base, deployment cardinality. State that this describes the target architecture and its review state. Link the technology selection document.>
 
@@ -146,9 +146,9 @@ code_baseline:
 
 ### Confirmations Needed
 
-<Optional. Draft mode: every deferred gate question. Normal mode: only "sync with L0" when no parent L0 exists.>
+<Include in draft mode and when no parent L0 exists. List deferred decisions or "sync with L0", as applicable. In a draft with neither, state that no decisions are pending.>
 
-- <Step N gate question for the maintainer.>
+- <Deferred decision or sync with L0.>
 
 ## Refactoring Analysis
 

@@ -11,7 +11,7 @@ code_baseline:
 
 # <System> System Architecture (L0)
 
-<Optional: **Status: Draft** on its own line; delete this line when confirmed.>
+<Use **Status: Draft** on its own line for a provisional document.>
 
 <One paragraph: what the system carries, its peers, and that this document derives the technical architecture from the business architecture. Link to the overview and to subsystem L1 documents.>
 
@@ -93,9 +93,9 @@ Split notes:
 
 ### Confirmations Needed
 
-<Optional. Draft mode only: every deferred gate question.>
+<Include in draft mode. List decisions still needed, or state that none are pending.>
 
-- <Step N gate question for the maintainer.>
+- <Deferred decision and the design it affects.>
 
 ## Refactoring Analysis
 

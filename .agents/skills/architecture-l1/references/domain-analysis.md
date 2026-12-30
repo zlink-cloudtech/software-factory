@@ -16,7 +16,7 @@ Start from the L0 capability cells of this layer and break them into value strea
 
 - Reuse the L0 value streams and their order on the horizontal axis; do not rename them. With no parent L0, use the assumed parent L0 axis recorded in the L1 (see the architecture-l1 rules).
 - Keep columns for stages this layer does not own; annotate the owning layer under the column header (for example "Pricing (done by the order layer)") and leave the cells empty. Never write "done by layer X" inside a cell; it reads like an activity of this layer.
-- If a capability executes at a different stage than its L0 cell (for example a provider-specific limit check that needs the provider chosen first), place it at the execution stage, explain why in text, and raise it to the maintainer as a possible L0 cell correction (loop back if confirmed).
+- If a capability executes at a different stage than its L0 cell (for example a provider-specific limit check that needs the provider chosen first), place it at the execution stage and record the evidence. If the finding changes the L0 conclusion, reopen the affected L0 chapter and review the revised placement with its dependents.
 
 ## Subdomains
 

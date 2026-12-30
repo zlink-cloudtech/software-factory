@@ -16,15 +16,14 @@
 | Proposed decision | Mark the status explicitly (proposed, pending review) |
 
 - When code differs from an approved decision, record the difference and raise a review. Do not silently pick one.
-- Do not stack evidence labels in every paragraph. Collect anything not yet verified in a "Limitations and pending review" subsection at the end of "Risks and measures" (before the optional refactoring analysis), as the level templates do. Add "Confirmations needed" right after it when needed: "Confirmations needed" holds (a) in draft mode, every deferred gate question, and (b) in normal mode, only the "sync with L0" item when no parent L0 exists. Normal mode has no open gates. If the document has pending items, keep the "Risks and measures" section even where it is otherwise optional.
+- Do not stack evidence labels in every paragraph. Collect anything not yet verified in a "Limitations and pending review" subsection at the end of "Risks and measures" (before the optional refactoring analysis), as the level templates do. In draft mode add "Confirmations needed" right after it and list deferred decisions or state that none are pending. In normal mode use it for "sync with L0" when no parent L0 exists. If the document has pending items, keep the "Risks and measures" section even where it is otherwise optional.
 
-## Maintainer Confirmation
+## Owner Decisions
 
-- If an architectural meaning, rule, or design intent cannot be confirmed from code, existing decisions, diagram legends, or the user's stated view, ask the maintainer before writing it as authoritative.
-- For capability status (existing, needs refactoring, target), the maintainer's view overrides inference from code.
-- Questions about status, whether to adopt optional items, and naming preference belong to the maintainer, not to an agent.
+- Use code, existing decisions, diagram legends, and the user's stated view to establish facts and design intent. Mark unverified items as pending. Consult the maintainer when authoritative intent is needed and the available evidence leaves it open.
+- For capability status (existing, needs refactoring, target), apply recorded maintainer decisions and verify against the code baseline. Raise unresolved status, optional adoption, or naming decisions only when they affect the design.
 
 ## Scope Before Writing
 
-- Confirm deployment cardinality (per cluster, per environment, global) and which level owns cross-instance responsibilities before drafting; sync the L0 if this changes it.
-- If the technology selection is not settled, write only the selection document (normal mode). In draft mode, technical architecture and later steps are drafted only when the user explicitly asks for a full draft, marked "pending selection confirmation", with logical components, and the selection gate listed under "Confirmations needed".
+- Establish deployment cardinality (per cluster, per environment, global) and which level owns cross-instance responsibilities from the requirements and prior decisions. If the scope changes, revisit the affected L0 chapters.
+- When technology selection still requires an owner decision, resolve it before relying on that selection in the normal L1 workflow. For a full provisional draft requested by the user, use logical components, mark the dependent design as pending selection, and record the decision under "Confirmations needed".

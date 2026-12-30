@@ -19,24 +19,18 @@ metadata:
 
 Entry point for a layered architecture knowledge base. It defines the levels, shared front matter, analysis order, evidence rules, review loop, and generic completion check. Level-specific structure and diagram style live in sibling skills.
 
-## Core Principle: Step by Step, Loop Until Clean
+## Chapter Workflow
 
-Refine architecture progressively; never generate it in one shot. For every step at every level:
+Refine architecture one chapter or design step at a time at every level.
 
-1. Draft the step output.
-2. A fresh, independent reviewer agent returns an issue list only, no edits.
-3. A separate analyst/fixer agent accepts or rejects each issue with a reason, commissions fact research when needed, then edits.
-4. A new fresh reviewer reviews again; repeat until no issue requires change.
-5. Report to the maintainer and get confirmation. Only then start the next step.
+1. The main agent designs the chapter using the evidence and the conclusions it depends on.
+2. A new independent review subagent checks the current output and returns a pass or findings requiring change. The reviewer works read-only.
+3. If changes are required, a new independent repair subagent addresses the findings. Launch another new review subagent on the repaired output. Keep cycling until review passes.
+4. Record the pass and continue to the next chapter. Consult the maintainer for unresolved owner decisions or genuine blockers.
 
-- Owner-level questions (status, scope, naming, optional items) go to the maintainer; agents do not decide them.
-- Fresh agents every round; reviewer and fixer are always different agents.
-- Stop rule: escalate to the maintainer after three consecutive rounds where issues requiring change remain and do not decrease, or as soon as any issue reopens. A rejected issue is resolved only if the next fresh reviewer does not raise it again.
-- Loop back: when a later step reveals a problem in an earlier conclusion, update that step (and the parent level, for example L0 when L1 changes deployment scope), re-review, re-confirm, then continue.
-- Without sub-agents: run a recorded "fallback review" pass per step against its gate and checks; it is a weaker self-review, never presented as independent, and the report says independent review is outstanding.
-- Draft mode (user explicitly asks for a skeleton or batch draft without live confirmation): still go step by step with the loop, mark the document with `**Status: Draft**` on its own line under the title, never claim confirmations, list gate questions under "Confirmations needed", keep unverified facts (including fictional or unpinned `code_baseline`) in "Limitations and pending review", leave gates open.
+Later evidence can invalidate an earlier pass. Return to the earliest affected chapter, revise the design, and repeat the loop. Recheck dependent chapters and levels, revise affected conclusions and diagrams, and independently review the changes before resuming.
 
-Full loop, roles, fallback, draft mode, and rationalization counters: [references/review-loop.md](references/review-loop.md).
+Read the [chapter loop](references/review-loop.md) for agent handoffs, blocked rounds, and draft mode.
 
 ## Routing
 
@@ -47,7 +41,7 @@ Read this skill first; the sibling skills assume its rules.
 | Overview document | This skill; Overview section in [references/levels.md](references/levels.md#overview) |
 | L0 system document, business architecture grid | architecture-l0 skill |
 | L1 subsystem document | architecture-l1 skill |
-| L1 requested, no L0 exists | architecture-l1 skill; do not write the L0. Record an "assumed parent L0" in the L1 for the maintainer to confirm as a working assumption; list only (normal mode) "sync with L0" under Confirmations needed; recommend writing the L0 |
+| L1 requested, no L0 exists | architecture-l1 skill; do not write the L0. Record an "assumed parent L0" as a working assumption in the L1 and list "sync with L0" under Confirmations needed |
 | Any diagram at any level, including L2 | architecture-diagram-style skill |
 | L2 repository document | Scope in [references/levels.md](references/levels.md); diagrams via architecture-diagram-style |
 
@@ -115,7 +109,7 @@ After the target architecture is complete, run the refactoring analysis against 
 
 ## Evidence
 
-Evidence and evolution rules (fixed baseline, fact vs approved target vs proposed, maintainer confirmation, pending items, scope before writing): [references/evidence-and-evolution.md](references/evidence-and-evolution.md). The maintainer's view overrides agent inference.
+Evidence and evolution rules (fixed baseline, fact vs approved target vs proposed, owner decisions, pending items, scope before writing): [references/evidence-and-evolution.md](references/evidence-and-evolution.md). The maintainer's view overrides agent inference.
 
 ## Scripts
 
@@ -138,12 +132,10 @@ Run this generic check, then the level checklist in architecture-l0 or architect
 | Rationalization | Rule |
 | --- | --- |
 | "The draft looks complete; skip review." | Every step runs at least one fresh review round. |
-| "I can review my own edit." | Reviewer and fixer are different, fresh agents. |
-| "The maintainer is busy; I will decide." | Owner-level questions wait for the maintainer. |
-| "Do all steps at once to save time." | One step per loop; the next starts after confirmation. |
-| "It's only a draft; generate it in one shot." | Draft mode still runs every step in order; gates stay open and are listed. |
-
-Full table: [references/review-loop.md](references/review-loop.md#common-rationalizations).
+| "I can review my own edit." | Use a new independent subagent for each review and a different new subagent for each repair. |
+| "Do all steps at once to save time." | Complete each chapter loop, then start the next chapter. |
+| "The earlier chapter already passed." | Reopen the chapter when new evidence changes its conclusions. |
+| "It's only a draft; generate it in one shot." | Run the chapter loops in order and record deferred decisions. |
 
 ## Common Mistakes
 

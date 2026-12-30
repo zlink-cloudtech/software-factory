@@ -19,30 +19,30 @@ metadata:
 
 L1 describes one subsystem so it can be read on its own: its domain, components, objects, and key flows. This skill gives the step order, each step's inputs, outputs, and gate, the rules distilled from past corrections, and the template.
 
-**Prerequisites.** Load the architecture-design skill (levels, front matter, analysis order, evidence, step loop). Load the architecture-diagram-style skill before drawing.
+**Prerequisites.** Load the architecture-design skill (levels, front matter, analysis order, evidence, chapter loop). Load the architecture-diagram-style skill before drawing.
 
 ## Steps
 
-Every step runs the step loop from architecture-design: draft, fresh reviewer issue list, separate fixer, repeat until no issue requires change, report, maintainer confirmation. The gate below is the loop exit condition plus that confirmation. The maintainer's view overrides agent inference. Update risks in every step; loop back when a later step contradicts an earlier one.
+Run the architecture-design chapter loop for every step. The main agent designs the output, a new independent review subagent checks it against the criteria below, and a separate new repair subagent handles findings. Repeat with fresh subagents until review passes, then continue. Update risks and reopen earlier chapters when later evidence changes their conclusions.
 
-| Step | Input | Output | Gate |
+| Step | Input | Output | Review criteria |
 | --- | --- | --- | --- |
-| 0. Scope | L0 subsystem split, maintainer view | Responsibility boundary, deployment cardinality, owner of cross-instance responsibilities, first-phase scope, Terms, Design Constraints (those that depend on the technical design are refined in step 4) | Maintainer confirms; L0 updated to match. With no L0, the maintainer confirms the assumed parent L0 as a working assumption, which passes the gate; only "sync with L0" stays under Confirmations needed |
-| 1. Selection | Requirements, current implementation, candidates | Technology selection document next to the L1 ([assets/selection-template.md](assets/selection-template.md)) | Maintainer confirms the selection |
-| 2. Research | Selected component plus at least two peer reference projects | Per project: stages, entities, components, contracts, peculiarities, with version and source (never from memory) | Evidence traceable to a fixed version or commit. Unverifiable items go in Limitations and pending review. Normal mode: the gate passes only when they are resolved or the maintainer explicitly accepts them. Draft mode: also list them under Confirmations needed |
-| 3. Domain analysis | L0 capability cells for this layer, research | Domain architecture diagram, subdomain table, domain model diagram, aggregate table | Value streams match L0 (or the confirmed assumed parent L0); subdomains cover every role, including the configuration publisher (admin); no deployment units in the model |
+| 0. Scope | L0 subsystem split, maintainer view | Responsibility boundary, deployment cardinality, owner of cross-instance responsibilities, first-phase scope, Terms, Design Constraints (those that depend on the technical design are refined in step 4) | Scope and cross-instance responsibilities match L0 or the documented working assumptions. Reopen L0 when its scope changes. With no L0, record "sync with L0" under Confirmations needed |
+| 1. Selection | Requirements, current implementation, candidates | Technology selection document next to the L1 ([assets/selection-template.md](assets/selection-template.md)) | Comparison is backed by source evidence, the decision and rationale are recorded, and any unresolved owner decision is identified |
+| 2. Research | Selected component plus at least two peer reference projects | Per project: stages, entities, components, contracts, peculiarities, with version and source (never from memory) | Evidence is traceable to a fixed version or commit. Unverifiable items go in Limitations and pending review. Keep findings open where the evidence is material to a conclusion. |
+| 3. Domain analysis | L0 capability cells for this layer, research | Domain architecture diagram, subdomain table, domain model diagram, aggregate table | Value streams match L0 (or the documented assumed parent L0); subdomains cover every role, including the configuration publisher (admin); no deployment units in the model |
 | 4. Technical architecture | Activities, aggregates, deployment cardinality | Overall architecture diagram, domain-object-to-implementation mapping, internal collaboration diagram of the mature component, refined Design Constraints | Every aggregate has a carrier component; every component traces to a domain activity |
-| 5. Component responsibilities | Technical architecture, aggregates | Table: responsibility, data, contract, delivery boundary | Gap between off-the-shelf and target boundary stated (not applicable when no off-the-shelf component is selected, built in-house; pending only in draft mode before selection is confirmed) |
-| 6. Key flows | Scenario list | One sequence diagram per scenario with preconditions, failure semantics, runtime constraints | Covers publish and drain, main path and failure, and key scenarios of the selected component (not applicable when no off-the-shelf component is selected, built in-house; pending only in draft mode before selection is confirmed) |
+| 5. Component responsibilities | Technical architecture, aggregates | Table: responsibility, data, contract, delivery boundary | Gap between off-the-shelf and target boundary stated (not applicable when no off-the-shelf component is selected, built in-house; pending in a draft while the selection decision is open) |
+| 6. Key flows | Scenario list | One sequence diagram per scenario with preconditions, failure semantics, runtime constraints | Covers publish and drain, main path and failure, and key scenarios of the selected component (not applicable when no off-the-shelf component is selected, built in-house; pending in a draft while the selection decision is open) |
 | 7. Risks and refactoring | Prior conclusions, fixed code baseline | Risks and measures, refactoring analysis | Compatibility risks covered; every existing implementation has a target owner |
 | 8. Wrap-up | All artefacts | Diagram sources, PNGs, text, diagram index | Completion check passes |
 
 ## Rules
 
-- Normal mode: until the selection is confirmed, write only the selection document; no technical architecture. Draft mode: draft technical architecture and later steps only when the user explicitly asks for a full draft; mark them "pending selection confirmation", use logical components (no product picked), and list the selection gate under Confirmations needed.
+- Reuse a settled technology selection. When an owner decision is still needed, keep the dependent technical design pending. For a full provisional draft requested by the user, use logical components, mark the dependent design as pending selection, and record the decision under Confirmations needed.
 - Never fill selection comparisons or reference tables from memory; verify against source, and mark anything unverified as unverified.
-- Confirm deployment cardinality (per cluster, per environment, global) and the owning level of cross-instance responsibilities in step 0, and sync L0.
-- No parent L0 and the user scoped the work to L1 only: do not write an L0. Record the assumed system responsibilities, layers, and value-stream axis in the L1 opening and Design Constraints as "assumed parent L0", and recommend writing the L0. The maintainer confirms it as a working assumption, which satisfies the L0-alignment condition of the step 0 and step 3 gates; each step still runs its own loop and confirmation; only "sync with L0" stays under Confirmations needed until an L0 exists. In draft mode those gates stay open.
+- Establish deployment cardinality (per cluster, per environment, global) and the owning level of cross-instance responsibilities in step 0. Reopen affected L0 chapters when the scope changes.
+- No parent L0 and the user scoped the work to L1 only: do not write an L0. Record the assumed system responsibilities, layers, and value-stream axis in the L1 opening and Design Constraints as "assumed parent L0", and recommend writing the L0. Use the documented assumptions as inputs to steps 0 and 3, and keep "sync with L0" under Confirmations needed until an L0 exists.
 - No selected component: use logical components, omit the internal collaboration section, and list only existing implementations in `code_baseline` (or mark it pending).
 - Test each candidate object with "does the system create, read, or update it?". Deployables, processes, and clusters are not domain objects; they belong in technical architecture.
 - Domain analysis takes the L0 capability cells for this layer as input and outputs activities, entities, and aggregates; never just a list of objects.
@@ -77,8 +77,8 @@ Run the generic check in architecture-design first. The L1 script checks the out
 - [ ] Domain architecture, domain model, and overall architecture each have an image reference, as does Internal Collaboration when present (script).
 - [ ] The reference-projects, subdomain, aggregate, mapping, component-responsibilities, scenario, and error-semantics tables use the template headers and have at least one named data row each (script).
 
-- [ ] Deployment cardinality and cross-instance responsibilities match L0 and L0 is updated, or, with no L0, the assumed parent L0 is confirmed as a working assumption and "sync with L0" is listed under Confirmations needed.
-- [ ] Domain architecture horizontal axis matches the L0 (or confirmed assumed parent L0) value streams; stages not owned by this layer are annotated under the header.
+- [ ] Deployment cardinality and cross-instance responsibilities match L0 and L0 is updated, or, with no L0, the assumed parent L0 is documented as a working assumption and "sync with L0" is listed under Confirmations needed.
+- [ ] Domain architecture horizontal axis matches the L0 (or documented assumed parent L0) value streams; stages not owned by this layer are annotated under the header.
 - [ ] Subdomains cover every role in the subsystem, including the configuration publisher (admin), not only the selected component.
 - [ ] From the entry, solid lines reach every terminal state; branches carry conditions.
 - [ ] Entities are square-cornered rectangles at the bottom, with all operation labels.
@@ -94,11 +94,11 @@ Run the generic check in architecture-design first. The L1 script checks the out
 
 | Rationalization | Rule |
 | --- | --- |
-| "Selection is nearly settled; start the architecture." | Normal mode: no technical architecture before confirmation. Draft mode only on explicit request, marked pending selection confirmation with logical components. |
+| "Selection is nearly settled; start the architecture." | Keep design that depends on an unresolved selection pending. A requested full draft uses logical components. |
 | "I know these projects; fill the table from memory." | Verify against source; mark unverified entries as unverified. |
 | "One reference project is enough." | Three implementations, each at a fixed version. |
 | "The component's model is the domain model." | Domain first for the whole subsystem, then map components. |
-| "Steps 3 to 5 are linked; do them together." | One step per loop, each with its own gate and confirmation. |
-| "Deployment scope changed, but L0 can wait." | Loop back: update L0 and re-confirm before continuing. |
+| "Steps 3 to 5 are linked; do them together." | Each step runs its own chapter loop. |
+| "Deployment scope changed, but L0 can wait." | Reopen the affected L0 chapter, then review and update its dependents. |
 
-General counters (self-review, skipping reports, no sub-agents): the review-loop reference of the architecture-design skill.
+See the architecture-design review loop for agent handoffs and blocked reviews.

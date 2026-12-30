@@ -83,19 +83,17 @@ Numbering, branches, plugin notation, and storage nodes: [references/system-rela
 
 ## Scripts
 
-Run `archcheck drawio <file.drawio>... [--doc <md>] [--images <dir>] [--spec <json>]` from the architecture-design skill after export. The diagram-style skill uses architecture-design for its checker only. With `--doc`, pass all the sources for the document. PNG references in the export directories must match a supplied page. Pages from different sources in the same export directory need distinct PNG names. The checker checks reference order and unreferenced trailing pages separately for each source. For draft documents, run it with `--draft`: references to diagrams not drawn yet become warnings. Copy `assets/specs/drawio.json in architecture-design` to configure style warnings and naming. Inspect the exported PNGs to judge layout, readability, and meaning. See the supported Markdown subset in the architecture-design skill.
+Run `archcheck drawio <file.drawio>... [--doc <md>] [--images <dir>] [--spec <json>]` from the architecture-design skill after export. With `--doc`, pass all the sources for the document. PNG references in the export directories must match a supplied page. Pages from different sources in the same export directory need distinct PNG names. The checker checks reference order and unreferenced trailing pages separately for each source. For draft documents, run it with `--draft`: references to diagrams not drawn yet become warnings. Copy `assets/specs/drawio.json in architecture-design` to configure style warnings and naming. Inspect the exported PNGs to judge layout, readability, and meaning. See the supported Markdown subset in the architecture-design skill.
 
 ## Layout Loop
 
 Every diagram runs a layout loop until it passes. Before each round and at wrap-up, run the diagram checker. Resolve every ERROR before starting the round and give the reviewer the findings.
 
-1. A fresh, independent reviewer inspects the exported PNG and returns an issue list only, no edits: alignment, sizes, spacing, overlaps, wrapping, legend, colours and status drawing, line types, arrow directions, condition labels, legibility.
-2. A fresh fixer, a different agent from the reviewer, accepts or rejects each issue with a reason, corrects the source, and re-exports.
-3. Each round uses a new reviewer and a new fixer. Repeat until a review finds no issue requiring change.
+1. The main agent designs the diagram and exports the PNG.
+2. A new independent review subagent inspects the exported PNG and returns a pass or findings on alignment, legibility, spacing, overlaps, wrapping, legend, colours, statuses, line types, arrows, and conditions. The reviewer works read-only.
+3. If changes are required, a separate new repair subagent handles the findings, corrects the source, and re-exports. Repeat with a new review subagent until the latest export passes.
 
-Stop rule: escalate to the maintainer when three consecutive rounds still contain issues requiring change and their count does not decrease, or when any issue reopens. A rejected issue counts as resolved only if the next fresh reviewer does not raise it again; if it is raised again, the maintainer decides.
-
-Without sub-agents, run a recorded "fallback review": re-read the exported PNG from scratch against the checklist and write the issue list before editing. Tell the maintainer it is a weaker self-review and that independent review is still outstanding.
+Use the [architecture-design chapter loop](../architecture-design/references/review-loop.md) for blocked rounds and for changes that reopen the diagram's content or its source chapter.
 
 ## Diagram Checklist
 
@@ -110,7 +108,7 @@ Without sub-agents, run a recorded "fallback review": re-read the exported PNG f
 | Rationalization | Rule |
 | --- | --- |
 | "The preview looks fine; skip opening the PNG." | Inspect every exported PNG. |
-| "I drew it; I can check the layout myself." | A fresh reviewer checks; a separate fixer edits. |
-| "No sub-agents; skip the layout review." | Run the separate fallback pass; never skip. |
+| "I drew it; I can check the layout myself." | A new review subagent checks each export. When fixes are needed, a separate new repair subagent edits. |
+| "No sub-agents; skip the layout review." | Keep layout review pending until a new independent subagent can review the export. |
 | "Adding the port to the node saves a table." | Names only on nodes; details in text or L2. |
 | "Old page numbers keep links stable." | Renumber consecutively and update every reference. |

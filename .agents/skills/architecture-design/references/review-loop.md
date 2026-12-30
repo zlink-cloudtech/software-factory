@@ -1,109 +1,57 @@
-# Step Loop and Review Loop
+# Chapter Design, Review, and Repair
 
 ## Contents
 
-- [Core Principle](#core-principle)
 - [Roles](#roles)
-- [Step Loop](#step-loop)
-- [Stop Rule](#stop-rule)
+- [Chapter Loop](#chapter-loop)
+- [Blocked Reviews](#blocked-reviews)
 - [Loop Back](#loop-back)
-- [Fallback Without Sub-agents](#fallback-without-sub-agents)
 - [Draft Mode](#draft-mode)
 - [Content and Layout Loops](#content-and-layout-loops)
-- [Common Rationalizations](#common-rationalizations)
-
-## Core Principle
-
-Architecture is refined step by step, never generated in one shot. Every step of every level runs the step loop below and ends with maintainer confirmation before the next step starts.
 
 ## Roles
 
-| Role | Does | Never |
-| --- | --- | --- |
-| Author | Drafts the step output | Reviews it |
-| Reviewer | Outputs an issue list only, each issue with location, problem, and the rule or evidence it violates | Edits files |
-| Analyst / fixer | Decides accept or reject per issue with a reason, optionally commissions research, then edits | Reviews its own result |
-| Researcher (optional) | Gathers facts from code, configuration, or reference projects (verified against source) | Decides adoption |
-| Maintainer | Decides owner-level questions; confirms each step | — |
+| Role | Responsibility |
+| --- | --- |
+| Main agent | Researches or delegates fact gathering, designs the chapter, and runs the loop. Tracks the evidence and dependencies behind each conclusion. |
+| Review subagent | Reads the current output and evidence, checks the chapter criteria, and returns a pass or findings requiring change with locations and reasons. Works read-only. |
+| Repair subagent | Addresses findings in the document and related artefacts. Records each fix or the evidence for disputing a finding, and flags anything that needs a design decision. |
+| Maintainer | Resolves decisions reserved for the owner when the existing requirements and decisions leave them open. |
 
-- Start a fresh, independent reviewer and a fresh fixer every round (for example new subagents or agent-team members), so no context or conclusion carries over.
-- Reviewer and fixer are always different agents.
-- Owner-level questions go to the maintainer, never decided by an agent: capability status, scope, naming preference, adoption of optional items, deployment cardinality, technology selection.
+Launch a new independent subagent for every review and for every repair. Start each in a fresh context. A review and its repair use different subagents, all separate from the main agent. Give each the current artefact paths, evidence, and relevant criteria. Give the repair subagent the review findings and give the next reviewer the resulting changes and findings to verify.
 
-## Step Loop
+## Chapter Loop
 
-For each step:
+1. **Design.** The main agent drafts one chapter or discrete design step using the latest evidence and reviewed conclusions it depends on.
+2. **Review.** Run the applicable document, level, and diagram checks before each round. Resolve script errors and give the checker output to a new review subagent. Use `--partial` for L0 and L1 chapter reviews and run the full checks at wrap-up. The review subagent checks the chapter criteria, evidence, and consistency with upstream and downstream conclusions.
+3. **Repair.** If changes are required, launch a new repair subagent. It fixes the findings and reports any impact on other chapters. If a finding requires a design change, the main agent decides the revised design and briefs the repair subagent. Once repair is complete, return to review with a new subagent. A disputed finding stays open until a new reviewer accepts the evidence for closing it.
+4. **Advance.** When a fresh reviewer passes the latest output, record the result and continue immediately to the next chapter. A passing first review needs no repair round. Progress reports are informational.
 
-1. **Draft** the step output from the previous step's confirmed conclusions.
-2. **Review.** Before each round (including fallback) and at wrap-up, run the applicable document, level and diagram scripts. Start review when they report zero ERRORs and give the reviewer their output. A fresh reviewer checks the draft against the step's gate and checklist and returns an issue list. No edits. Use `--partial` with the L0 and L1 checkers during step reviews. At wrap-up, run them without it.
-3. **Analyse and fix.** A separate fixer records accept or reject with a reason for every issue, commissions research when facts are missing, routes owner-level questions to the maintainer, then edits.
-4. **Re-review** with a new fresh reviewer. Repeat steps 2-4 until a review returns no issues that require change.
-5. **Report** to the maintainer: the output, accepted and rejected issues with reasons, open questions.
-6. **Confirm.** Start the next step only after the maintainer confirms. The step gate is the loop exit condition plus this confirmation.
+Update "Risks and measures" as evidence changes. At wrap-up, run the applicable completion checks and return any findings to the chapter that owns the affected conclusion.
 
-Update "Risks and measures" in every step.
+## Blocked Reviews
 
-## Stop Rule
-
-- Escalate to the maintainer, with the disputed issues and both positions, when either happens:
-  - three consecutive rounds still contain issues requiring change and their count does not decrease; or
-  - any issue reopens after it was fixed.
-- A fixer-rejected issue counts as resolved only if the next fresh reviewer does not raise it again. If it is raised again, escalate it to the maintainer instead of rejecting it a second time.
-- If an issue depends on an owner-level decision, pause that issue until the maintainer answers; continue only with unrelated issues within the current step; the step gate stays closed until the maintainer answers.
-- Projects may set a different round limit.
+- If rounds stall or a finding returns, diagnose the underlying evidence or design gap, then run the loop on the revised output. Escalate when progress needs a maintainer decision or input that the agents cannot obtain. Continue independent work where possible and keep the affected chapter pending.
+- Reuse decisions already recorded or communicated. Ask only about unresolved decisions reserved for the maintainer, such as adoption of an optional capability or selection of a base technology. Keep work that depends on the answer provisional or pending.
+- If a fresh review or repair subagent is unavailable, record the missing step and keep the affected chapter pending. Local checks can still surface issues while independent review is outstanding.
 
 ## Loop Back
 
-When a later step shows that an earlier conclusion is wrong or incomplete:
+A pass applies to the chapter as reviewed with the evidence available at that time. Later research, review findings, baseline changes, or maintainer feedback can invalidate earlier conclusions.
 
-1. Stop the current step.
-2. Update the earlier step's output, and the parent level when affected (for example update L0 when an L1 changes deployment scope or a subsystem boundary).
-3. Run the step loop on the updated earlier output and get maintainer confirmation.
-4. Re-check every step between it and the current one, then continue.
-
-## Fallback Without Sub-agents
-
-If fresh independent agents are unavailable, review becomes a weaker self-review. Say so honestly; never present it as independent review.
-
-- Per step, after drafting, run a checklist-driven pass against that step's gate and the relevant completion checks: re-read the artefact from the top, write the issue list before changing anything, then fix. Never fold review into drafting.
-- Record each pass as "fallback review" with its issue list and accept/reject reasons.
-- The stop rule counts passes the same way it counts rounds.
-- In the step report, tell the maintainer that independent review is still outstanding and recommend a fresh independent review when one becomes possible.
+1. Identify the earliest affected chapter and the conclusions that depend on it. Include affected parent or child levels, diagrams, and decisions. For example, an L1 discovery that changes a subsystem boundary can require a correction in L0.
+2. The main agent revisits the earlier design using the new evidence. Run the chapter loop again on the revised output with a fresh review subagent and fresh repair subagents for any findings.
+3. Recheck dependent chapters against the revised conclusion. Update and independently review any affected text, diagrams, or decisions, including chapters that previously passed. Work in dependency order and resume the interrupted chapter from the corrected conclusions.
 
 ## Draft Mode
 
-Use when the user explicitly asks for a skeleton or a batch draft without live confirmation. This does not lift "never generate in one shot": the steps still run in order, each with its step loop; only the maintainer confirmation is deferred.
+Use when the user explicitly asks for a skeleton or provisional draft. Run the same chapter loop in order and record open decisions and supporting artefacts when they are deferred.
 
 - Mark the document with the line `**Status: Draft**` on its own line directly under the title. The checker also accepts these line-start forms before the first `##` heading: `Status: Draft`, `**Status:** Draft`, `Status: **Draft**`, `**Draft**`, `Draft.` and `> Draft:`, with `**`, `__`, `*` or `_` emphasis and an optional trailing qualifier such as `(not confirmed)` or `— gates open`. A bare `Draft:` line counts only inside a blockquote, so a glossary line such as "Draft: an order not yet submitted." is ignored. It ignores prose such as "Draft orders are created by...".
-- Never claim a confirmation that did not happen.
-- Record each deferred gate question in the "Confirmations needed" subsection, placed right after "Limitations and pending review" inside "Risks and measures"; in draft mode those gates stay open. Definition: "Confirmations needed" holds (a) in draft mode, every deferred gate question, and (b) in normal mode, only the "sync with L0" item when no parent L0 exists. Normal mode has no open gates.
-- Keep image links for diagrams not yet drawn and list them under "Confirmations needed". Run the document checker and the diagram checker with `--draft` and pass their warnings to the reviewer. Missing exports keep diagram review and completion pending.
+- Include "Confirmations needed" directly after "Limitations and pending review" inside "Risks and measures". List deferred decisions or state that none are pending. In normal mode, use it for "sync with L0" when no parent L0 exists.
+- Keep image links for diagrams not yet drawn and list them under "Confirmations needed". Run the document and diagram checkers with `--draft` and pass their warnings to the reviewer. Missing exports keep diagram review and completion pending.
 - Keep unverified facts, including fictional or unpinned `code_baseline` entries and unverifiable research, in "Limitations and pending review".
 
 ## Content and Layout Loops
 
-Some artefacts run two loops in sequence:
-
-1. **Research.** An independent agent gathers business knowledge (system responsibilities, the code baseline, reference projects verified against source) and produces the first draft.
-2. **Content loop.** The step loop on content: coverage, placement, naming, status. Adapt the checklist to the artefact.
-3. **Layout loop.** The step loop on the exported diagram: alignment, sizes, spacing, overlaps, wrapping, legend, colours and status drawing. The fixer corrects and re-exports; the reviewer inspects the exported PNG, never the editor preview.
-4. **Report** to the maintainer: final content, changes in this version, items awaiting confirmation; then wait for confirmation before the next step.
-
-## Common Rationalizations
-
-| Rationalization | Rule |
-| --- | --- |
-| "The draft looks complete; skip review." | Every step runs at least one review round. Looking complete is not evidence. |
-| "I can review my own edit." | Reviewer and fixer are different, fresh agents every round. |
-| "The reviewer already knows the context; reuse it." | Carried-over context hides the same blind spots. Start a new reviewer. |
-| "The maintainer is busy; I will decide." | Owner-level questions wait for the maintainer. Park them and continue unrelated work within the current step; the step gate stays closed until the maintainer answers. |
-| "Do all steps at once to save time." | One step per loop; the next step starts after confirmation. |
-| "This issue is minor; fix it without recording." | Record accept or reject with a reason for every issue. |
-| "The earlier step is confirmed; don't reopen it." | If later evidence contradicts it, loop back and re-confirm. |
-| "The preview looks right; skip the PNG." | Layout review inspects the exported PNG only. |
-| "Three rounds and still issues; just ship it." | Escalate to the maintainer per the stop rule. |
-| "I rejected it last round; reject it again." | A rejected issue raised again by a fresh reviewer goes to the maintainer. |
-| "This step is small; skip the maintainer report." | Every step reports and waits for confirmation. |
-| "No sub-agents available; skip review." | Run the fallback review pass; never skip review. |
-| "The user wants a draft; generate everything at once." | Draft mode still runs each step and its loop in order; gates stay open and are listed. |
-| "My fallback pass found nothing; call it reviewed." | Record it as fallback review and report that independent review is outstanding. |
+When an artefact needs both content and layout review, the main agent drafts it from verified research. Run the chapter loop on content first, checking coverage, placement, naming, and status. Then run the layout loop from the diagram-style skill on the exported PNG. If layout work changes the meaning, reopen content review as well. Continue after both reviews pass.

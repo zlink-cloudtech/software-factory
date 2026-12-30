@@ -16,7 +16,7 @@ The business architecture sits in the L0 domain analysis. It is a grid of horizo
 
 ## Design Rules
 
-- **Several request types**: build the axis from the primary request type. Other request types reuse the same value streams when their order matches; otherwise they get their own grid. The maintainer decides.
+- **Several request types**: build the axis from the primary request type. Other request types reuse the same value streams when their order matches. Give them their own grid when the order differs.
 - **Value-stream names** never reuse a layer name.
 - **Value streams** follow the processing order of one business request (for example intake, identity and admission, validation, pricing, dispatch, response handling, metering). Give each value stream its concern in a table. A value stream is the full order a request may pass through, not one every request completes; explain early termination (for example cart rejected, stock unavailable) in text.
 - **Domain layers** reuse the layering in System Responsibilities. Add a "shared foundation" row only for protocol-independent capabilities used by every layer. Capabilities each layer defines by its own rules or protocol (for example each layer's admission limits, timeouts, and retries) stay in their layer rather than the shared foundation.
@@ -28,7 +28,7 @@ The business architecture sits in the L0 domain analysis. It is a grid of horizo
 
 ## Status Marking
 
-Confirm each capability's status against the code baseline and the maintainer; the maintainer's view overrides inference from code.
+Check each capability's status against the code baseline and apply recorded maintainer decisions.
 
 | Status | Meaning |
 | --- | --- |
@@ -38,7 +38,7 @@ Confirm each capability's status against the code baseline and the maintainer; t
 
 How each status is drawn: the architecture-diagram-style skill (business grid).
 
-Guidance for merged capability items: consider marking the item needs refactoring when any existing part is misplaced or duplicated, and keeping it existing when the existing part is in the right layer and only target extensions are missing. The maintainer confirms the status.
+Guidance for merged capability items: consider marking the item needs refactoring when any existing part is misplaced or duplicated, and keeping it existing when the existing part is in the right layer and only target extensions are missing. Raise unresolved status decisions that affect the design.
 
 ## Accompanying Text
 
@@ -56,14 +56,12 @@ Layout, sizes, status drawing, and legend: the architecture-diagram-style skill 
 
 ## Workflow
 
-Iterate; finish each step before the next. Roles and round rules are in the architecture-design review loop.
+Follow the architecture-design chapter loop and its roles.
 
-1. **Research.** An independent agent researches system responsibilities, the code baseline, and reference projects (verified against source; never filled from memory; unverified entries marked unverified). Fix the first-draft layers and value streams and draw the first grid.
-2. **Content loop** until review passes. A fresh reviewer checks domain coverage, layer placement, cell placement, naming, and status marking, output issues only. A fresh fixer accepts or rejects each issue with reasons, optionally delegates research, then edits the grid and text. Status, adoption of optional items, and naming preference go to the maintainer.
-3. **Layout loop** until layout review passes. A fresh reviewer checks alignment, sizes, spacing, overlap, wrapping, legend, colours, and status drawing; a fresh fixer corrects and re-exports. The reviewer inspects the exported PNG, never the editor preview.
-4. **Report** to the maintainer: value streams and layers, capabilities and status per layer, version changes, items awaiting confirmation; then wait for confirmation.
-
-After the maintainer confirms the business architecture, continue with technical architecture and subsystem split per the analysis order.
+1. **Design.** The main agent drafts layers, value streams, and the grid using system responsibilities, the fixed code baseline, and reference projects verified against source. An independent researcher can supply evidence.
+2. **Content loop.** A fresh read-only review subagent checks coverage, layer and cell placement, naming, and status. When required, a separate fresh repair subagent revises the grid and text. Repeat until content review passes.
+3. **Layout loop.** Apply the diagram-style layout loop to the exported PNG. Reopen content review if layout fixes change the meaning.
+4. **Advance.** Record the results after both reviews pass. Continue with technical architecture and then subsystem split.
 
 ## Example
 
