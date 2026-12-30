@@ -173,7 +173,9 @@ Evidence for each attempt is written to `<state>/runs/<id>/<attempt>/` as execut
 
 - `events.jsonl` records stages. The file `workspaces.jsonl` records worktrees. Check `error.json` on exceptions.
 - `<round>-<role>.json` saves the role's raw output and commit. `<round>-check.json` and `<round>-integration-check.json` save check commands, commits, results and truncated output.
-- `policy.json` binds policy results to the ticket, attempt, base, candidate branch and commit, and records digests of configuration and check/review files. Human decisions are saved separately in `human.json`. The engine verifies evidence consistency. People judge content. Review conclusions or votes in old records are for historical traceability only and do not constitute current authorization.
+- `policy.json` binds policy results to the ticket, attempt, base, candidate branch, commit, and current specification and technical tasks. It records digests of configuration and check and review files. Before proceeding, the engine verifies the phase, binding, and process result of candidate and integration checks. Human decisions are saved separately in `human.json`.
+
+The Issue pipeline stores [criterion-level acceptance](pipelines.en.md#acceptance) in `<state>/acceptance/`. The index binds the PR, source branch, candidate commit, integration base, Issue revision, readiness generation, assignment fence, and check policy. The record contains the computed integration tree, process results, and applicable manual verification for each criterion. Final synchronization checks the actual merged tree. Model reviews and repairs still use their own records.
 
 Orca records each group dispatch's role, round, marker and available scheduling/receipt identifiers in `room.jsonl` in the same directory. Full prompts are stored in local temporary files. Group messages carry only the task summary, file reference and dispatch marker. Receipts must come from the member session of that dispatch. Association conflicts stop the flow.
 

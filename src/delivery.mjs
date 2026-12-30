@@ -86,11 +86,15 @@ async function beforeWrite(options) {
   check(await options.beforeWrite?.()!==false,'policy-changed')
   options.signal?.throwIfAborted()
 }
-async function verify(adapter,options,ref,item) {
+async function verify(adapter,options,ref,item,{merging=false}={}) {
   check(await options.beforeSubmit?.({...ref,sourceBranch:item.sourceBranch})!==false,'authorization')
   check(digest(await adapter.inspect(ref.number))===digest(item),'stale')
   // The Issue may have lost its grant or fence during the platform reads.
   check(await options.beforeSubmit?.({...ref,sourceBranch:item.sourceBranch})!==false,'authorization')
+  if (merging) {
+    const acceptance = await options.acceptance?.({...ref,queue:item.queue,sourceBranch:item.sourceBranch})
+    check(!acceptance || acceptance.status==='verified',acceptance?.reason)
+  }
   await beforeWrite(options)
 }
 
@@ -147,8 +151,12 @@ async function reconcile(adapter,file,entry,options,policy,tracked) {
       entry.id=id
       save(file,entry)
     }
-    if (!entry.cancel && authorized && await options.beforeSubmit?.({...ref,sourceBranch:remote.sourceBranch,queued:true})!==false)
-      return {...ref,status:'queued'}
+    if (!entry.cancel && authorized && await options.beforeSubmit?.({...ref,sourceBranch:remote.sourceBranch,queued:true})!==false) {
+      try {
+        const acceptance = await options.acceptance?.({...ref,sourceBranch:remote.sourceBranch,queued:true})
+        if (!acceptance || acceptance.status==='verified') return {...ref,status:'queued'}
+      } catch { /* A previously queued request requires current evidence as well. */ }
+    }
     if (!entry.cancel) {
       await beforeWrite(options)
       entry.cancel=true
@@ -271,18 +279,31 @@ export async function deliveryScan(root,store,config,options={}) {
         continue
       }
       check(queue || !serial,'serial-busy')
+      // Authorization can reconcile a legitimate new head. Acceptance is a
+      // separate requirement, with no dependency from repair or CI retry.
+      if (options.acceptance) {
+        check(await options.beforeSubmit?.({...ref,sourceBranch:item.sourceBranch})!==false,'authorization')
+        const acceptance = await options.acceptance({...ref,queue,sourceBranch:item.sourceBranch},{collect:true})
+        if (acceptance && acceptance.status!=='verified') {
+          rows.push({...ref,...acceptance})
+          continue
+        }
+      }
       const risk = await review(dir,config,item,options)
       if (risk.requiresHuman && !item.approved) {
         rows.push({...ref,status:'needs-human',reason:risk.reason})
         continue
       }
-      await verify(adapter,options,ref,item)
       const file = join(dir,'submit-'+number+'.json')
       const entry = {...ref,queue,grant:item.grant,source:digest(item.sourceBranch),snapshot:digest([policy,item.body,item.sourceBranch])}
-      save(file,entry)
-      if (!queue) serial=true
-      try { entry.id=await adapter.submit(item) } catch { /* reconcile even on transport failure */ }
-      if (entry.id) save(file,entry)
+      const unlock = options.lockAcceptance?.(number)
+      try {
+        await verify(adapter,options,ref,item,{merging:true})
+        save(file,entry)
+        if (!queue) serial=true
+        try { entry.id=await adapter.submit(item) } catch { /* reconcile even on transport failure */ }
+        if (entry.id) save(file,entry)
+      } finally { unlock?.() }
       rows.push(await reconcile(adapter,file,entry,options,policy,tracked.get(number)))
     } catch (error) { rows.push({...ref,...failure(error)}) }
   }

@@ -23,6 +23,8 @@
     "src/delivery.mjs",
     "src/repair.mjs",
     "src/review-gate.mjs",
+    "src/acceptance.mjs",
+    "src/pr-acceptance.mjs",
     "src/worker.mjs",
     "src/candidate.mjs",
     "src/scheduler.mjs",

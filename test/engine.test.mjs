@@ -200,10 +200,14 @@ test('watch accepts late jobs, rejects competing coordinator, then releases lock
 test('dead coordinator recovery reconciles the fast-forward checkpoint without replay',async t => {
   const root = repo(t,{legacy:true})
   const state = join(root,'.factory/state')
-  for (const id of ['interrupted','landed']) {
+  enqueue(root,ticket('landed'))
+  const [landed]=await run(root,config,good)
+  assert.equal(landed.state,'merged')
+  writeFileSync(join(state,'queue','landed.json'),JSON.stringify({...landed,state:'running',stage:'fast-forward'}))
+  for (const id of ['interrupted','unverified']) {
     const item = enqueue(root,ticket(id))
     Object.assign(item,{state:'running',attempt:1})
-    if (id === 'landed') item.target = git(root,'rev-parse','HEAD')
+    if (id==='unverified') item.target=landed.target
     writeFileSync(join(state,'queue',id+'.json'),JSON.stringify(item))
   }
   symlinkSync('2147483647-dead',join(state,'coordinator.lock'))
@@ -212,6 +216,7 @@ test('dead coordinator recovery reconciles the fast-forward checkpoint without r
   assert.equal(count,0)
   assert.equal(result.find(t=>t.id==='landed').state,'merged')
   assert.equal(result.find(t=>t.id==='interrupted').state,'failed')
+  assert.equal(result.find(t=>t.id==='unverified').state,'failed')
   assert.match(result.find(t=>t.id==='interrupted').error,/interrupted/)
   assert.throws(()=>retry(root,'landed'))
 })

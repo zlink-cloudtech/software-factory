@@ -144,5 +144,10 @@ export function gitlab({api,page,repository,baseBranch,allowed}) {
     const result = await api('/jobs/'+job+'/retry','POST')
     return positive(result.id) && result.id!==job
   }
-  return {list,read,events,operator,inspect,submit,queued,unchanged,cancel,retry,repairSource}
+  async function baseTip() {
+    const branch = await api('/repository/branches/'+target)
+    check(branch.name===baseBranch && branch.protected===true && sha(branch.commit?.id),'stale')
+    return branch.commit.id
+  }
+  return {list,read,events,operator,inspect,submit,queued,unchanged,cancel,retry,repairSource,baseTip}
 }
