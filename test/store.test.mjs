@@ -292,35 +292,57 @@ test('concurrent first use publishes a complete pair once and competing writers 
 test('short ledger contention is tolerated and concurrent reads see a consistent event count', async t => {
   const x = scenario(t)
   await x.start()
+  const batches = 10
+  const writes = 10
   const worker = peer(t, x, `
     import { DatabaseSync } from 'node:sqlite'
     import { setTimeout as delay } from 'node:timers/promises'
     const db = new DatabaseSync(${JSON.stringify(ledger(x))})
-    db.exec('BEGIN; SELECT * FROM runs')
-    process.send('reading')
-    await delay(100)
-    db.exec('COMMIT')
-    await receive()
-    db.exec('BEGIN EXCLUSIVE')
-    process.send('writing')
-    await delay(100)
-    db.exec('COMMIT')
+    async function hold(sql, state) {
+      db.exec(sql)
+      process.send(state)
+      await receive()
+      await delay(100)
+      db.exec('COMMIT')
+      await receive()
+    }
+    await hold('BEGIN; SELECT * FROM runs', 'reading')
+    await hold('BEGIN EXCLUSIVE', 'writing')
     db.close()
-    await store.exclusive(tx => {
+    await store.exclusive(async tx => {
       let run = tx.latest()
-      for (let i = 0; i < 100; i++) run = tx.commit(run, { kind: 'resumed', stage: 'plan' })
+      for (let batch = 0; batch < ${batches}; batch++) {
+        for (let i = 0; i < ${writes}; i++) run = tx.commit(run, { kind: 'resumed', stage: 'plan' })
+        process.send(run.revision)
+        await receive()
+      }
     })
   `)
   assert.equal(await worker.ready, 'ready')
+  // Start each short hold when the parent is ready to contend. Advance only
+  // after its operation succeeds, so the burst cannot extend the short lock.
   assert.equal(await worker.next(), 'reading')
+  worker.send()
   await x.store.exclusive(tx => tx.commit(tx.latest(), { kind: 'resumed', stage: 'plan' }))
   assert.equal(await worker.next(), 'writing')
-  let revision = 2
-  for (let i = 0; i < 150; i++) {
-    const run = x.store.latest()
-    assert.ok(run.revision >= revision)
-    revision = run.revision
+  worker.send()
+  let revision = x.store.latest().revision
+  assert.equal(revision, 2)
+
+  for (let batch = 1; batch <= batches; batch++) {
+    const expected = 2 + batch * writes
+    const committed = worker.next()
+    for (let i = 0; i < 15; i++) {
+      const run = x.store.latest()
+      assert.ok(run.revision >= revision && run.revision <= expected)
+      revision = run.revision
+    }
+    assert.equal(await committed, expected)
+    revision = x.store.latest().revision
+    assert.equal(revision, expected)
+    assert.equal(x.store.history(null, 200).length, expected)
   }
+  worker.send()
   assert.equal(await worker.exit, 0)
   assert.equal(x.store.latest().revision, 102)
   assert.equal(x.store.history(null, 200).length, 102)
