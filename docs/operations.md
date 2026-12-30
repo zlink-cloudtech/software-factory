@@ -9,9 +9,33 @@
 | 工单不再前进 | [查状态和恢复](#持续运行与恢复) · [回答规格问题](specification.md#clarify) · [查开发任务](pipelines.md#recovery) |
 | 决定是否合并 | [人工确认](#合并门禁与人工批准) · [审批建议](#审批建议) · [单队列 PR](#交付方式) · [生产线交付](pipelines.md#deliver) |
 | 安装或升级岗位 | [平台安装](#构建与安装) · [更新已有安装](#更新本项目) · [Orca 群](#orca-run) |
+| 发布软件工厂版本 | [创建发布 PR 并发布到 npm](#package-release) |
 | 调整项目设置 | [检查与权限](#配置与权限) · [运行器](#运行器选择) · [知识库](#产品与架构知识库示例) · [文档语言](#文档语言) |
 | 监控工厂和工单 | [控制台、监控看板与只读接口](#web) |
 | 查历史记录 | [存储位置与备份](storage.md) · [复盘与交付物验收](evolution.md) |
+
+<a id="package-release"></a>
+
+## 发布软件工厂版本
+
+在软件工厂源码仓库中运行以下命令。需要本机安装 pnpm，并通过 GitHub CLI 登录有权推送分支和创建 PR 的账号。将 `patch` 换成 `minor` 或 `major` 可递增对应的版本号。
+
+```sh
+pnpm release patch
+```
+
+命令从最新的 `origin/main` 读取版本，在临时工作树里更新 `package.json`，推送 `release/v<version>` 分支并输出发布 PR 的链接。当前工作树可以继续使用。如果分支已推送但创建 PR 失败，在远端 `main` 的版本号仍相同时重跑同一命令即可继续。已有对应的开放 PR 时，命令会返回原链接。
+
+等发布 PR 通过必需检查并合入 `main` 后，给该 PR 的合并结果打上与 `package.json` 一致的标签。下方以 PR #123 和版本 1.2.3 为例。
+
+```sh
+git fetch origin main
+release_sha=$(gh pr view 123 --json mergeCommit --jq '.mergeCommit.oid')
+git tag -a v1.2.3 "$release_sha" -m "Release v1.2.3"
+git push origin refs/tags/v1.2.3
+```
+
+[Release 工作流](../.github/workflows/release.yml)会校验提交和版本号，运行检查，再发布到 npm。
 
 ## 持续运行与恢复
 
