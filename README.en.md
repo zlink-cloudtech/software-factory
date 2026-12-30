@@ -1,90 +1,98 @@
 <p align="center">
-  <img src="src/web/factory.svg" width="360" alt="A robotic arm, conveyor belt, and inspection station in Software Factory">
+  <img src="docs/images/factory.svg" width="320" alt="A robot arm moving a part to an inspection station">
 </p>
 
 # Software Factory
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
-[![npm](https://img.shields.io/npm/v/%40zlink-cloudtech%2Fsoftware-factory)](https://www.npmjs.com/package/@zlink-cloudtech/software-factory)
-![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.13-43853d)
+[![DSH Web](https://img.shields.io/badge/DSH_Web-0.3.0--rc.3-18665d)](docs/architecture.en.md#components)
 [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
 
-**Give Codex, Orca, or DSH a request and track it from acceptance criteria through testing, review, and merge.**
+**Select Factory in DSH Web, describe the change and get a local diff backed by a project check and an independent review.**
 
-Software Factory runs on your machine as a command-line tool. Describe the problem and the outcome you expect. The factory assigns planning, implementation, review, and repair to separate roles. Before merging, you can inspect the candidate commit and its check results to see what changed, which tests passed, and what still needs manual verification.
+Factory adds one preset to DeepSeek Harness (DSH). The main session clarifies the request with you and uses native child sessions for planning, implementation, review and repair. You can check progress, stop the work and decide whether to commit.
 
-[Quick start](#quick-start) · [Your first ticket](#your-first-ticket) · [Track progress](#track-progress) · [Architecture](docs/architecture.en.md)
+[Get started](#start) · [Try a change](#example) · [Check the result](#result) · [User guide](docs/guide/README.en.md)
 
-## Quick start
+<a id="start"></a>
 
-You need Node.js 22.13 or later, npm, Git, and a signed-in runner. This example uses Codex. Work at the root of a trusted Git project on the base branch that will receive changes. Make sure it has at least one commit and a clean working tree.
+## Get started
 
-### 1. Preview the installation
+Iteration 0 targets a single machine and a trusted local Git project. Have Git, npm, pnpm, Node.js `^24.22.3 || >=26.13.1` and the npm installation of `@deepseek-ai/dsh@0.3.0-rc.3` available. Configure a model that supports tool calls in DSH. This version uses DSH’s `workspace-write` mode and requires full local sandbox enforcement for project checks.
+
+Run these commands from this repository’s root. Building from the current source avoids installing an older release. This copy of `factory` takes precedence in the current terminal.
 
 ```sh
-npm install -g @zlink-cloudtech/software-factory
+dsh --version
+pnpm --version
+prefix="$HOME/.local/share/software-factory/mvp"
+mkdir -p "$prefix"
+archive="$(npm pack --silent --ignore-scripts --pack-destination "$prefix")"
+npm install --offline --prefix "$prefix" --ignore-scripts --no-audit --no-fund "$prefix/$archive"
+export PATH="$prefix/node_modules/.bin:$PATH"
 factory --version
-git status --short --branch
-factory install codex --dry-run
+factory install dsh --dry-run
 ```
 
-Look for `dryRun` set to `true` and the list of proposed file changes under `changed`. Your project files are still untouched. For other runners, preview the installation with `factory install orca --dry-run` or `factory install dsh --dry-run`.
-
-### 2. Install the roles and initialize the project
-
-Choose the row for your runner and run the commands from left to right. First-time Orca setup requires the owner to confirm the group and bots. DSH registers the plugin with the `web` profile by default and may restart that service.
-
-| Runner | Install roles | Initialize project |
-| --- | --- | --- |
-| Codex | `factory install codex` | `factory init --runner codex` |
-| Orca | `factory install orca --team-name MyTeam --setup` | `factory init --runner orca` |
-| DSH | `factory install dsh` | `factory init --runner dsh` |
-
-Initialization records your current branch as `baseBranch` and preserves any existing `.factory/config.json`. Run `factory workflow` to see the roles and handoff conditions for each stage.
-
-### 3. Check the project configuration
-
-Check these two settings in `.factory/config.json`, then review and commit the project files created during installation and initialization.
-
-- Set **`check`** to a command that can run in a fresh worktree. The default value `["npm", "test"]` runs `npm test`.
-- New projects set **`issues.provider`** to `gh` by default, which creates GitHub Issues on `origin`. Set it to `none` for a local trial.
-
-## Your first ticket
-
-Suppose an order filter drops orders placed on the last day of a date range. Replace the title and acceptance criteria below with a real problem in your project. This example uses the default single queue for new projects.
+Check both versions and the preview before installing. If you see `PROFILE_CONFLICT`, inspect existing plugins using the [operations guide](docs/operations.en.md#profile).
 
 ```sh
-factory add ORD-1 "Include the end date in order filters" \
-  "Selecting one day returns no orders. Include all orders on that day, exclude the next day, and add a regression test." \
-  --type bug --require-human
-factory status
+factory install dsh
 ```
 
-When `ORD-1` appears as `queued`, the ticket is in the queue. Development has yet to start.
+Restart any open DSH Web instance. Keep the installation directory in place so the preset can load its plugin. In a new terminal, set `PATH` again or use `node_modules/.bin/factory` under that directory.
 
-> [!IMPORTANT]
-> `factory run` processes all eligible tickets in the queue. It invokes runners and may create Issues and execute candidate code before human approval. The `--require-human` flag requires an operator to approve this ticket before it enters the merge queue.
+<a id="example"></a>
+
+## Try a change
+
+Use a temporary repository to try the whole process. The addition function uses a minus sign, so the test should initially fail. If you have a trusted project with a clean worktree, you can go to its root and skip to `factory doctor`.
 
 ```sh
-factory run
+demo="$(mktemp -d)"
+cd "$demo"
+git init -q
+printf '%s\n' '{"name":"demo","scripts":{"test":"node --test"}}' > package.json
+printf '%s\n' 'module.exports = (a, b) => a - b' > sum.js
+printf '%s\n' 'require("node:assert/strict").equal(require("./sum")(2, 1), 3)' > sum.test.js
+git add package.json sum.js sum.test.js
+git -c user.name=Demo -c user.email=demo@example.invalid -c commit.gpgSign=false commit -qm "Add failing example"
 ```
 
-If the specification is complete and the candidate passes its checks, this ticket pauses at `needs-human`. An operator examines the candidate commit, tests, and review findings before deciding whether to approve it. After approval, run `factory run` again. The factory retests against the latest base and, by default, fast-forwards the local base if the checks pass.
+```sh
+factory doctor
+dsh web
+```
 
-## Track progress
+The diagnostic should confirm the DSH installation, show `npm test` as the project check and report that local records are available. Open the project, select **Factory** and describe the change.
 
-Run `factory web --current` and open the address printed in your terminal. The read-only console uses local port `4317` by default. Select a ticket to inspect its current stage and execution history. Press `Ctrl+C` to stop the service.
+> Fix addition. Two plus one gives one and should give three. Keep the existing test and add a case with a negative operand. Run the check and get an independent review.
 
-| Ticket state | Next step |
-| --- | --- |
-| `needs-clarification` | Run `factory spec show ORD-1` to see open questions. Answer them in order with `factory spec answer ORD-1 <questionId> "<answer>"`, then run `factory run` again |
-| `needs-human` | An authorized operator reviews the current candidate. While approval is pending, `factory run` exits with a nonzero code |
-| `held` or `failed` | Use `factory status` to identify the blocker or failed stage. Resolve the problem before retrying |
-| `merged` | Inspect the merged commit and its check results |
+<a id="result"></a>
 
-This repository uses [Issue pipelines](docs/architecture.en.md#pipelines). In this mode, a planning ticket reaches `planned` when its Issue has been published. The scheduler can assign development work once an operator marks the Issue ready. Track the job with `factory pipeline status`.
+## Check the result
+
+When the run reaches `ready`, ask the main session for the changed files, check result and evidence for each acceptance criterion. Verify the work from the same project root.
+
+```sh
+git status --short
+git diff
+npm test
+factory status --json
+```
+
+The tests should pass, `run.stage` should be `ready` and `matches` should be `true`. Use `git status` to identify new files and inspect untracked contents separately. You decide whether to commit and merge.
+
+Answer clarification questions in the original session. If the run is `blocked`, preserve the files and check [stop reasons and recovery](docs/operations.en.md#recovery).
+
+## Learn more
+
+- The [user guide](docs/guide/README.en.md) covers acceptance criteria, progress and handoff.
+- The [operations guide](docs/operations.en.md) covers installation, removal, metrics, troubleshooting and recovery.
+- The [architecture and diagrams](docs/architecture.en.md) describe the host boundary, state and evidence.
+- [Quality and testing](docs/quality-and-testing.en.md) lists repeatable checks and remaining validation gaps.
 
 ## License
 
-Software Factory is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY.md) for the sources and licenses of bundled skills.
+Available under the [MIT license](LICENSE).

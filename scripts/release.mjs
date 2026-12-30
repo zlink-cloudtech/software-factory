@@ -20,7 +20,8 @@ function run(command, args, cwd) {
 
 const git = (...args) => run('git', args)
 const gh = (...args) => run('gh', args)
-const manifestAt = commit => JSON.parse(git('show', `${commit}:package.json`))
+const manifests = ['package.json', 'src/dsh/package.json']
+const manifestAt = (commit, path = manifests[0]) => JSON.parse(git('show', `${commit}:${path}`))
 
 function githubRepository(url) {
   const match = /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([a-z0-9-]+)\/([a-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(url)
@@ -49,8 +50,11 @@ function createCommit(baseCommit, manifest) {
   }
   const worktreeGit = (...args) => run('git', args, directory)
   try {
-    writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
-    worktreeGit('add', '--', 'package.json')
+    for (const path of manifests) {
+      const pkg = { ...manifestAt(baseCommit, path), version: manifest.version }
+      writeFileSync(join(directory, path), JSON.stringify(pkg, null, 2) + '\n')
+    }
+    worktreeGit('add', '--', ...manifests)
     worktreeGit('commit', '-m', `chore: release ${manifest.version}`)
     return worktreeGit('rev-parse', 'HEAD')
   } finally {
@@ -62,19 +66,21 @@ function verifyReleaseBranch(head, baseCommit, previousVersion, version) {
   const parents = git('show', '-s', '--format=%P', head).split(' ')
   const [parent] = parents
   if (parents.length !== 1 || !parent || git('merge-base', parent, baseCommit) !== parent ||
-      git('diff', '--name-only', parent, head) !== 'package.json') {
+      git('diff', '--name-only', parent, head) !== manifests.join('\n')) {
     throw Error('The existing release branch is not a version-only change based on main.')
   }
-  const before = manifestAt(parent)
-  const after = manifestAt(head)
-  if (before.version !== previousVersion || JSON.stringify({ ...before, version }) !== JSON.stringify(after)) {
-    throw Error('The existing release branch does not contain the requested version bump.')
+  for (const path of manifests) {
+    const before = manifestAt(parent, path)
+    const after = manifestAt(head, path)
+    if (before.version !== previousVersion || JSON.stringify({ ...before, version }) !== JSON.stringify(after)) {
+      throw Error('The existing release branch does not contain the requested version bump.')
+    }
   }
 }
 
 function release(args) {
   const part = versionParts.indexOf(args[0])
-  if (args.length !== 1 || part < 0) throw Error('Usage: pnpm release <major|minor|patch>')
+  if (args.length !== 1 || part < 0) throw Error('Usage: npm run release -- <major|minor|patch>')
 
   const repository = githubRepository(git('remote', 'get-url', '--all', 'origin'))
   const pushRepository = githubRepository(git('remote', 'get-url', '--push', '--all', 'origin'))

@@ -8,9 +8,9 @@
 
 ## 决策
 
-沿用工单和独立审查。协调员先确认复盘建议值得实施，再用显式类型选择交付物。生产力工单在普通源码路径开发，先用离线样例验证。通过集成只代表源码已合入，启用、联网、授予凭证与发布各有独立的授权范围。
+本仓库在源码中维护技能，先用离线样例验证改动，再交给独立评审者核对。合入源码不授予启用、联网、使用凭证或发布的权限。文档维护者共用 [factory-docs](../../../../skills/factory-docs/SKILL.md)，避免在多处维护同一事实。文档归属、决策记录和译文方向见[文档学习决策](2026-12-27-docs-learning.md)。
 
-所有岗位共享一个文档技能，避免项目规则、技能和各平台生成物分别维护同一事实。文档归属、决策记录和译文方向的取舍见[文档学习决策](2026-12-27-docs-learning.md)。
+重构前的基线中，协调员筛选复盘建议并指定交付物类型，工厂按类型执行[专项验收](https://github.com/zlink-cloudtech/software-factory/blob/223a44ba2d5940697844ca72edc350cfc70d3e0b/src/productivity.mjs)。当前 npm 包提供一个 [DSH Web 预设](../../../../docs/architecture.md#components)，不分发仓库维护技能。
 
 ## 备选方案
 
@@ -18,4 +18,4 @@
 
 ## 影响与验证
 
-交付物检查见[验收实现](../../../../src/productivity.mjs)。运行 `node --test test/productivity.test.mjs test/shared-skills.test.mjs test/update.test.mjs` 核对交付物、分发与更新保护。结构检查无法证明服务语义或技能触发率，仍需项目测试与独立评审。
+运行 `npm run build`，由[打包检查](../../../../scripts/verify-package.mjs)核对发布清单和预设。运行 `node --test test/gates.test.mjs` 核对修复后必须重新检查并独立复审。结构检查无法证明服务语义或技能触发率，仍需项目测试与独立评审。

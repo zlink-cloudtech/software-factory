@@ -44,9 +44,6 @@ jobs:
             throw Error('Expected a stable tag matching package.json')
           }
           JS
-      - run: npm run lint
-      - name: Ensure SQLite is available for adapter tests
-        run: command -v sqlite3 || (sudo apt-get update -qq && sudo apt-get install -y sqlite3)
       - run: npm run check
       - run: npm pack --ignore-scripts
       - uses: actions/upload-artifact@v4

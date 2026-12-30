@@ -1,6 +1,7 @@
 {
   "name": "@zlink-cloudtech/software-factory",
-  "version": "0.9.0",
+  "version": "0.10.0",
+  "description": "One DSH Web preset for planning, building and independently reviewing local Git changes",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -9,27 +10,26 @@
     "factory": "./bin/factory.mjs"
   },
   "scripts": {
-    "build": "node bin/factory.mjs build",
-    "test": "node --import ./test/isolated-home.mjs --test test/*.test.mjs",
-    "check": "npm run build && npm test",
+    "build": "node scripts/verify-package.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:dsh": "node --test test/dsh.integration.mjs",
+    "docs:check": "node bin/factory.mjs docs check && node scripts/check-repo-docs.mjs",
+    "test:coverage": "node --experimental-test-coverage --test test/*.test.mjs",
+    "check": "npm run build && npm run docs:check && npm run lint && npm test",
     "lint": "node scripts/lint.mjs",
     "release": "node scripts/release.mjs"
   },
-  "description": "A local, evidence-driven software delivery workflow for Orca, Codex and DSH",
   "files": [
     "bin/factory.mjs",
+    "src/dsh/cordis.patch.yml",
+    "src/dsh/package.json",
     "src/**/*.mjs",
-    "src/web.html",
-    "src/web/*.html",
-    "src/web/*.css",
-    "src/web/factory.svg",
-    "teams/standard.json",
+    "teams/factory.json",
     "docs/**/*.md",
+    "!docs/AGENTS*.md",
     "docs/architecture.drawio",
-    "docs/images/*.png",
-    "README.en.md",
-    "skills/factory-*/**",
-    "THIRD_PARTY.md"
+    "docs/images/*",
+    "README.en.md"
   ],
   "license": "MIT",
   "repository": {

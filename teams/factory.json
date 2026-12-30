@@ -1,0 +1,40 @@
+{
+  "plan": {
+    "tools": [
+      "factory_files",
+      "read",
+      "structured_output"
+    ],
+    "task": "Inspect the project and break the requested change into concrete implementation and regression-test tasks. Assign a unique stable ID to each observable acceptance criterion. Return question as an empty string when ready. If a business decision is missing, ask one specific question and leave tasks and criteria empty."
+  },
+  "build": {
+    "tools": [
+      "factory_files",
+      "read",
+      "write",
+      "edit",
+      "structured_output"
+    ],
+    "task": "Implement the approved task list and regression coverage in this worktree. Read existing files before changing them. Make a real, focused change. Summarize your work. The host runs the project check after you finish."
+  },
+  "review": {
+    "tools": [
+      "factory_files",
+      "factory_diff",
+      "read",
+      "structured_output"
+    ],
+    "task": "Independently review the actual candidate against the request. Use factory_diff for every changed path, including every page. Inspect tests and relevant source. Return evidence for every criterion ID exactly once, with a precise path and reasoning. Mark anything unproven unsatisfied. Report all actionable findings. Do not change files."
+  },
+  "repair": {
+    "tools": [
+      "factory_files",
+      "factory_diff",
+      "read",
+      "write",
+      "edit",
+      "structured_output"
+    ],
+    "task": "Inspect the candidate and the failing check or review evidence. Read relevant source and tests. Fix the cause, retain previous requirements and add regression coverage. Do not weaken tests to obtain a pass. Summarize changes. The host repeats the check and independent review."
+  }
+}

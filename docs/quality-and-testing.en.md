@@ -2,72 +2,61 @@
 
 <a href="quality-and-testing.md">简体中文</a> · <a href="quality-and-testing.en.md">English</a>
 
-This reference helps Software Factory maintainers design regression tests and assess the impact of changes. The subject is [the factory itself](architecture.en.md#context). For example, an order application's tests check whether the filter includes orders from the end date. Factory tests check whether delivery stops when an acceptance command fails, manual verification is missing, or the candidate commit changes.
+Iteration 0 helps a developer on one machine determine whether a change is reliable, why it stopped and whether work can safely continue. Acceptance applies to the [local candidate defined in the architecture](architecture.en.md#data). Verify workflow rules, storage, host bindings and the installed package separately for every release candidate.
 
-[Quality goals and verification criteria](#goals) · [Test design and coverage gaps](#coverage)
+## Delivery criteria
 
-<a id="goals"></a>
-
-## Quality goals and verification criteria
-
-Each criterion needs an observable outcome or a durable record. Start with a scenario that can proceed, change one key condition, and check both the reported state and the writes that actually occurred. The links below point to test cases. A build verdict requires results from a run against that commit.
-
-### Functional correctness and traceability
-
-| Goal | Normal scenario | Counterexample and expected result |
+| Quality goal | Pass condition | How to challenge it |
 | --- | --- | --- |
-| Preserve requirements | The [planning tests](../test/planning.test.mjs) have the technical planner add tasks to a clarified specification and check the original goal and acceptance criteria | Have the repair role rewrite an answered field or the technical planner replace the acceptance criteria. Planning must reject that output |
-| Merge only the tested combination | The [single-queue tests](../test/engine.test.mjs) develop two independent changes concurrently and check that a dependent ticket sees both results | Pass the candidate check and fail the integration test. The ticket should be `held`, and the change must stay out of the base |
-| Restrict approval to the current candidate | The [approval tests](../test/merge-engine.test.mjs) record a human decision and check the candidate commit and integration result after restart | Move the candidate branch, change policy, or remove the human receipt after approval. The engine must prevent the old approval from advancing the base |
+| Correct delivery | The project check exits normally with `0`. A fresh review session reads the full diff and provides passing evidence for each criterion on the same fingerprint | Change a file after the check, switch branches, omit a criterion ID or submit a verdict in the response requesting the diff. None may yield `ready` |
+| Worktree control | A worktree reserves at most one unfinished run. The program does not commit, push or clean user files | Start four writers together. Only one may acquire the lock. A stale request cannot repeat a committed stage |
+| Recoverability | Record the start before execution. Confirm completion only after a successful final commit to storage. Recovery requires matching files, the original session and authorization | Kill the process during planning or writing. Inspect the pending record and original files. Automatic replay is prohibited. Failure to persist the final state must prevent a pass |
+| Role boundaries | Permissions follow host sessions and observed writes match the actual files | Reject writes by reviewers, step requests by children, calls after permission release and incomplete check receipts |
+| Diagnosis | Use the run ID and revision to reconstruct transitions, failure categories, timing and repairs | Earlier failures must remain visible after a successful repair. `checkFailures` counts only recorded nonzero exit codes. Make the check change the candidate and exit with `1`. Expect `DRIFT` and no increase in the count. A zero count cannot prove that no check ever failed. Routine queries must omit requests, file names, raw output and model text |
 
-[Per-criterion acceptance](architecture.en.md#acceptance) also requires testing reviewer claims separately from observed results. The [pipeline tests](../test/pipelines.test.mjs) use two acceptance criteria. Even if the reviewer marks both as verified, an exit code of 1 from the command for `AC1` must produce `acceptance-failed`. Manual confirmation cannot replace this command. After the command passes, `AC2` must remain on the missing list until a confirmation is recorded. The test uses a simulated operator identity and supplies the confirmation programmatically, then checks that the gate returns `verified`. Moving the base should invalidate the earlier evidence. The test exercises neither an interactive terminal nor the customer environment.
+## Local verification order
 
-### Isolation and permissions
-
-- **Role permissions.** The [invocation tests](../test/invoke.test.mjs) use stand-in processes to capture Codex and DSH arguments. Implementation and code repair should receive `workspace-write`. A separate test uses the `command` runner to read `FACTORY_PERMISSION` and verify that the `repair` role receives `read-only` for `spec-fix`. Both tests verify the permissions requested by the factory. Host enforcement needs separate verification.
-- **Installation scope.** The [installation tests](../test/install.test.mjs) compare the preview with the files actually written. A preview should leave the directory unchanged. Reinstalling with the same inputs should produce no changes. If a managed file has local edits, the installer must stop before overwriting it.
-- **Query privacy.** The [Web tests](../test/web.test.mjs) read tickets through the [read-only interface](architecture.en.md#interfaces) and check that responses include summaries and exclude private evidence and paths. A disallowed host header should produce 403. A write request to an allowed local address should produce 405.
-
-### Consistency under concurrency and recovery
-
-The [scheduler tests](../test/scheduler.test.mjs) have multiple processes compete for the same job and check that only one lease is valid at a time. Expiring a lease should move the job to `quarantined`. After reassignment, the old token must fail to submit a candidate, and the old assignment number must be invalid for manual recovery. Check the current owner and result in the scheduler record.
-
-The [delivery tests](../test/delivery.test.mjs) simulate a timeout after GitHub receives a request to merge an existing PR. Repeated scans should report `reconciling` until the platform confirms the merge, then return the matching merge commit. The simulated platform's write log must contain exactly one `PUT /pulls/7/merge` across the scenario. This catches duplicate writes even when the state after [recovery](architecture.en.md#recovery) looks correct.
-
-<a id="coverage"></a>
-
-## Test design and coverage gaps
-
-### Selecting regression tests for a change
-
-Start with the inputs and outputs of the changed module. Follow the [module relationships](architecture.en.md#components) to select a scenario that consumes its output. For a merge policy change, first check which diffs require human confirmation, then verify that the engine prevents an unapproved candidate from entering integration when confirmation is required.
-
-| Layer and change | Scenario and isolation | What to check |
-| --- | --- | --- |
-| Rules and data validation | The [merge policy tests](../test/merge-policy.test.mjs) supply settings, paths, and line counts directly, covering defaults, boundary values, and invalid input | Compare the human confirmation flag and reasons. Invalid configuration should be rejected |
-| Files and storage | The [worktree tests](../test/workspace.test.mjs) use temporary Git repositories and a stand-in Orca command. The [migration tests](../test/storage.test.mjs) prepare a legacy queue and multiple attempts in an isolated directory | Preserve worktrees with uncommitted changes. After migration and backup, compare tickets, event order, and evidence files |
-| Local services and distributed execution | The [Web tests](../test/web.test.mjs) send HTTP requests to a local service. The [distributed tests](../test/distributed.test.mjs) exchange candidates over loopback between two independent clones with simulated roles and hosting services | Check response fields and access restrictions. Commit objects must match across clones. Only the scheduler host publishes, and failed verification there must prevent publication |
-| End-to-end CLI | The [end-to-end test](../test/e2e.test.mjs) runs the real CLI in a temporary Git repository with the legacy file backend, simulated roles, and remote Issue registration disabled. The first check fails and triggers a repair | Check exit codes, ticket state, implementation and repair commits, stage evidence, merged file content, and worktree cleanliness |
-
-From the repository root, the following command targets merge policy and engine regressions.
+Run from the Software Factory source root. Offline checks use Git, npm and Node.js 22.13 or later. They require no model service, external database or user DSH configuration.
 
 ```sh
-node --import ./test/isolated-home.mjs --test test/merge-policy.test.mjs test/merge-engine.test.mjs
+npm run check
+npm run test:coverage
 ```
 
-The [preload script](../test/isolated-home.mjs) points `FACTORY_HOME` at a temporary directory and removes it on process exit to keep test projects out of the developer's project catalog. This setting isolates factory storage only.
+`npm run check` verifies package contents and modules, bilingual manuals and architecture diagrams, source syntax and offline tests in that order. `npm run test:coverage` also reports line, branch and function coverage. Use uncovered branches to choose the next fault case. Neither test counts nor coverage prove that business requirements are met.
 
-Review skipped cases separately in the full suite. For example, the distributed tests skip some operator scenarios if `FACTORY_ROLE` or `FACTORY_WORKER` is present. This condition does not apply to the two targeted tests above. The [native Codex activation test](../test/activate.test.mjs) and [DSH plugin discovery test](../test/dsh.test.mjs) require explicit opt-in through `FACTORY_TEST_CODEX=1` and `FACTORY_TEST_DSH=1`, respectively.
+| Area | Repository tests | Dependencies and test doubles |
+| --- | --- | --- |
+| Rules, clarification, repair and review | `test/run.test.mjs`, `test/gates.test.mjs` | Deterministic role results and check receipts drive the actual run service, Git and SQLite |
+| Check selection, file boundaries and diff pagination | `test/check-entry.test.mjs`, `test/workspace.test.mjs` | Temporary Git projects cover command precedence, empty scripts, tracked and new files, executable bits, links, filters, raw bytes and Unicode |
+| Exclusion, failures and recovery | `test/store.test.mjs`, `test/recovery.test.mjs` | Separate processes, real SQLite files and controlled faults. Terminate test children with `SIGKILL` to simulate interrupted writes |
+| Tool and sandbox enforcement | `test/dsh.test.mjs` | Host doubles control permissions, cancellation, teardown, pagination and receipt ordering, including multiple calls in a single response |
+| Installation and operations | `test/profile.test.mjs`, `test/cli-root.test.mjs`, `test/observability.test.mjs` | Temporary profiles and command doubles cover conflicts. The actual CLI checks directory identity, metrics, limited output and restoration from a quiescent copy |
+| Manuals and maintenance records | `test/docs.test.mjs`, `test/doc-upstream.test.mjs` | Temporary pages and Git history exercise broken links, translation structure, note status, historical baselines and frozen archives |
 
-### Local checks and continuous integration
+## Exercise the real host
 
-The [project scripts](../package.json) use `npm test` to preload the same isolation script and run `test/*.test.mjs`. The `npm run check` command builds the platform bundles first, then runs that suite. The [separate static checks](../scripts/lint.mjs) run through `npm run lint` and check JavaScript syntax, trailing whitespace, and final newlines.
+Prepare DSH and pnpm as described in the [installation prerequisites](../README.en.md#start). The current host validation baseline is macOS, Node.js 24.22.3, DSH 0.3.0-rc.3 and pnpm 12.23.0. Run from the Factory source root.
 
-The [CI workflow](../.github/workflows/ci.yml) runs for PRs, merge group checks, and pushes to `main` across combinations of Ubuntu and macOS with Node.js 22 and 24. Each job checks document governance first, passing `--base` when a valid base is available. It then prepares `sqlite3`, runs `npm run check`, previews the package, and creates an npm tarball. The [Lint workflow](../.github/workflows/lint.yml) runs separately on Ubuntu with Node.js 22. Review results by job and step. If an earlier step fails, subsequent steps that did not run provide no verification.
+```sh
+npm run test:dsh
+```
 
-**Current blockers in documentation checks.** The `factory docs check` command reports two empty operations guides and broken links to their anchors on line 15 of both language versions of the rejected decision note `2026-12-27-model-votes`. The [documentation tests](../test/docs.test.mjs) require pairing checks to return no issues. The [reference tests](../test/doc-references.test.mjs) also read the currently missing `docs/.factory-pages.json` directly. The [general reference checker](../src/doc-references.mjs) skips manifest validation if the file is absent.
+`test/dsh.integration.mjs` packs, installs offline and links the plugin in a separate temporary directory. It checks conflicts, repeated installation and removal. It starts a real DSH Web instance listening on loopback only. `test/host-probe.mjs` substitutes a scripted model for the external model service. Preset composition, native children, file tools, sandbox and project checks use the actual host implementations. The test makes no requests to a real model.
 
-### Missing evidence
+The exercise uses DSH’s `never` approval policy in the temporary session. When the model requests closure, it must receive `AUTH_REQUIRED`. A subsequent query must confirm that the original session still owns the run and that its ID, revision and stage are unchanged.
 
-- **Metrics awaiting design.** [Stage statistics](../src/metrics.mjs) calculate duration percentiles and usage sample coverage. The workflows above set no gates for throughput, end-to-end latency, or code coverage. Using these measures for acceptance would require representative workloads, measurement environments, and thresholds.
-- **Live verification still needed.** The stand-in and loopback tests above cannot establish sandbox enforcement by actual runners, correct dispatch in native Orca groups, or recovery of a cross-host TLS deployment after a network outage. Branch protection, queue behavior, and account permissions also require verification on the target hosting platform. Simulated receipts establish only how the factory handles the supplied inputs.
+The exercise intentionally implements the wrong operation first and adds a negative operand test. The first check must fail, followed by repair, a fresh check and independent review. The reviewer’s write attempt and premature verdict must both be refused. The original commit and index stay intact, both edits remain in the project, and `ready` and `matches` must agree with the expected outcome. The run ID remains visible after removal.
+
+GitHub’s `Check and pack` runs Node.js 22 and 24 on Ubuntu and macOS, checking the installed manual and CLI. The macOS Node.js 24 job also exercises the real host. `lint` reports separately. Installation of the real host requires npm access. The exercise uses isolated local data.
+
+## Manual checks before release and remaining gaps
+
+Choose a trusted project that you can restore. Exercise the boundary case in the [user guide](guide/README.en.md) in DSH Web with a real tool-capable model. Keep original code and user data local.
+
+1. Prepare a request requiring clarification and a known boundary defect. Write down the expected outcome first. Check that the model asks for missing information, incorporates the answer into the plan and provides an executable regression test.
+2. **Interrupt before the first write.** In a separate run, interrupt a stage after it starts but before it writes any files. Follow the [recovery procedure](operations.en.md#recovery) to confirm that no processes remain and the worktree still matches the start of the stage. Request a resume in the original session and deny authorization. Expect `AUTH_REQUIRED` and an unchanged revision. Request a resume again, grant fresh one-time authorization and confirm the stage is ready to execute.
+3. **Handle a partial write or a lost session.** Interrupt another run after a partial write. Check the preserved files and confirm that no processes remain. Request a resume in the original session. Expect `DRIFT` before any authorization prompt appears. If the original session is lost, skip the resume request. In either case, request closure in a Factory main session in the same worktree. Grant one-time authorization and verify that the run is `closed` and the files remain in place.
+4. Verify the successful run’s final diff against each criterion and look for weakened tests. Record anonymized outcomes, durations and error categories. Keep raw conversations, paths and authorization content out of the report.
+
+The scripted model cannot measure real-model comprehension, persistence or defect detection. Evaluate a real model, the manual approval UI, sandbox availability across operating systems, long-term disk growth and actual power-loss recovery in the deployment environment. There are no service-level commitments for these measures yet.

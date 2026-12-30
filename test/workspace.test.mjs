@@ -1,130 +1,312 @@
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
-import { workspaceProvider } from '../src/adapters/workspace.mjs'
+import { limits } from '../src/contract.mjs'
+import { digest } from '../src/identity.mjs'
+import { workspaceAt } from '../src/local/workspace.mjs'
+import { project } from './fixture.mjs'
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding:'utf8', stdio:['ignore','pipe','pipe'] }).trim()
-function fixture(t) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'factory-workspace ')))
-  const root = join(dir, 'project & repo')
-  const out = join(dir, 'runs')
-  for (const path of [root, out]) mkdirSync(path)
-  t.after(() => rmSync(dir, { recursive:true, force:true }))
-  git(root, 'init', '-b', 'main')
-  git(root, 'config', 'user.name', 'Workspace test')
-  git(root, 'config', 'user.email', 'test@example.invalid')
-  git(root, 'config', 'core.hooksPath', '/dev/null')
-  git(root, 'config', 'commit.gpgsign', 'false')
-  git(root, 'commit', '--allow-empty', '-m', 'seed')
-  const request = { id:'T1', attempt:1, purpose:'work', ref: git(root, 'rev-parse', 'HEAD'), out }
-  return { root, request, dir }
+const signal = new AbortController().signal
+const unsafe = { code: 'UNSAFE_PATH' }
+const mismatch = { code: 'WRITE_MISMATCH' }
+
+async function patchFor(view, path) {
+  let offset = 0
+  let text = ''
+  do {
+    const page = await view.diff({ path, offset }, signal)
+    assert.equal(page.path, path)
+    assert.equal(page.offset, offset)
+    assert.ok(page.text.length > 0)
+    assert.ok(page.text.isWellFormed())
+    if (page.next !== null) assert.equal(page.next, offset + limits.diffPage)
+    text += page.text
+    offset = page.next
+  } while (offset !== null)
+  return text
 }
 
-test('headless runners use native Git worktrees and never delete branches', async t => {
-  const { root, request } = fixture(t)
-  const gitProvider = workspaceProvider(root, { runner:'dsh' })
-  const work = await gitProvider.acquire(request)
-  assert.equal(work.branch, 'factory/T1/1')
-  assert.equal(work.provider, 'git')
-  assert.equal(git(work.cwd, 'branch', '--show-current'), work.branch)
-  await assert.rejects(gitProvider.release({ ...work }), /active workspace/)
-  await assert.rejects(workspaceProvider(root).release(work), /active workspace/)
-  await gitProvider.release(work)
-  assert.equal(existsSync(work.cwd), false)
-  assert.equal(git(root, 'rev-parse', work.branch), request.ref)
-  await assert.rejects(gitProvider.release(work), /active workspace/)
-  for (const purpose of ['inspection-0', 'integration']) {
-    const provider = workspaceProvider(root, { runner:'codex' })
-    const lease = await provider.acquire({ ...request, purpose })
-    assert.equal(lease.branch, '')
-    assert.equal(git(lease.cwd, 'branch', '--show-current'), '')
-    await provider.release(lease)
+test('text patches span all pages even for paths marked binary, including new files', async t => {
+  const { root, write, commit } = project(t)
+  write('.gitattributes', '*.js -diff\n')
+  commit()
+  const addition = 'module.exports = (a, b) => a + b\n' + '// 数据\n'.repeat(5000) + '// complete\n'
+  write('sum.js', addition)
+  write('new file.js', addition)
+  write('empty.js', '')
+  const workspace = workspaceAt(root)
+  const snapshot = await workspace.snapshot(signal)
+  assert.equal(snapshot.fingerprint, digest(JSON.stringify([snapshot.baseline, snapshot.files])))
+  const view = workspace.view(snapshot)
+  for (const path of ['sum.js', 'new file.js']) {
+    const patch = await patchFor(view, path)
+    assert.ok(patch.length > 2 * limits.diffPage)
+    assert.doesNotMatch(patch, /Binary files/)
+    assert.match(patch, /^@@ /m)
+    if (path === 'sum.js') assert.match(patch, /^-module.exports = \(a, b\) => a - b$/m)
+    else assert.match(patch, /^--- \/dev\/null$/m)
+    assert.equal(patch.split('\n').filter(line => /^\+[^+]/.test(line)).map(line => line.slice(1) + '\n').join(''), addition)
+  }
+  assert.match(await patchFor(view, 'empty.js'), /new file mode/)
+  await assert.rejects(view.diff({ path: 'sum.js', offset: 1 }, signal), { code: 'INVALID_INPUT' })
+  await assert.rejects(view.diff({ path: 'sum.test.js' }, signal), unsafe)
+  write('sum.js', 'drift\n')
+  await assert.rejects(view.diff({ path: 'sum.js' }, signal), { code: 'DRIFT' })
+})
+
+test('review sees raw UTF-8, CRLF and ident text even with built-in Git conversion rules', async t => {
+  const { root, write, commit } = project(t)
+  write('.gitattributes', '*.js working-tree-encoding=ISO-8859-1 ident text\n')
+  commit()
+  const data = '中文\r\n$Id: literal $\r\n' + '🧩'.repeat(limits.diffPage) + '\r\n'
+  write('sum.js', data)
+  write('new.js', data)
+  const workspace = workspaceAt(root)
+  const view = workspace.view(await workspace.snapshot(signal))
+  for (const path of ['sum.js', 'new.js']) {
+    const patch = await patchFor(view, path)
+    assert.ok(patch.endsWith('+' + data.slice(0, -1).replaceAll('\n', '\n+') + '\n'))
   }
 })
 
-test('Git refuses existing paths, dirty changes, switched branches, and unmerged commits', async t => {
-  const { root, request } = fixture(t)
-  const p = workspaceProvider(root, { workspaceProvider:'git', runner:'orca' })
-  mkdirSync(join(request.out, 'work'))
-  await assert.rejects(p.acquire(request), /already existed/)
-  for (const [index, change] of [
-    cwd => writeFileSync(join(cwd, 'untracked'), 'preserve'),
-    cwd => git(cwd, 'checkout', '-b', 'other'),
-    cwd => git(cwd, 'commit', '--allow-empty', '-m', 'unmerged')
-  ].entries()) {
-    const lease = await p.acquire({ ...request, purpose:'inspection-' + index })
-    change(lease.cwd)
-    await assert.rejects(p.release(lease))
-    assert.ok(existsSync(lease.cwd))
+test('neither status nor diff invokes configured external drivers or filters', async t => {
+  const { root, write, commit, git } = project(t)
+  write('.gitattributes', '*.js diff=probe filter=probe\n')
+  commit()
+  for (const key of ['diff.external', 'diff.probe.command', 'diff.probe.textconv', 'filter.probe.clean', 'filter.probe.process']) {
+    git('config', key, 'touch driver-ran && exit 1')
   }
-  assert.throws(() => workspaceProvider(root, { workspaceProvider:'unknown' }), /workspaceProvider/)
-  await assert.rejects(p.acquire({ ...request, purpose:'../escape' }), /Invalid/)
+  git('config', 'filter.probe.required', 'true')
+  write('sum.js', 'actual change\n')
+  write('new.js', 'actual change\n')
+  const workspace = workspaceAt(root)
+  const view = workspace.view(await workspace.snapshot(signal))
+  for (const path of ['sum.js', 'new.js']) assert.match(await patchFor(view, path), /^\+actual change$/m)
+  assert.ok(!existsSync(join(root, 'driver-ran')))
 })
 
-// The fake Orca executable delegates to Git to issue real worktree receipts.
-// PATH contains only this fixture and the local git binary.
-function mockOrca(t) {
-  const f = fixture(t)
-  const original = process.env.PATH
-  const bin = join(f.dir, 'bin')
-  mkdirSync(bin)
-  symlinkSync(original.split(':').map(path => join(path,'git')).find(existsSync), join(bin, 'git'))
-  writeFileSync(join(bin, 'orca'), '#!' + process.execPath + '\n' + String.raw`
-    const fs = require('node:fs')
-    const path = require('node:path')
-    const args = process.argv.slice(2)
-    const arg = key => args[args.indexOf(key)+1]
-    const git = (...a) => require('node:child_process').execFileSync('git', a, {stdio:'ignore'})
-    const log = path.join(__dirname, 'calls')
-    fs.appendFileSync(log, JSON.stringify(args) + '\n')
-    const reply = result => console.log(JSON.stringify({ok:true,result}))
-    if (fs.existsSync(path.join(__dirname, 'fail'))) process.exit(7)
-    if (args[1] === 'create') {
-      const name = arg('--name'), ref = arg('--base-branch')
-      const cwd = path.join(__dirname, '..', name)
-      const branch = 'local/' + name
-      git('worktree','add','-b',branch,cwd,ref)
-      reply({worktree:{path:cwd,id:'project::'+cwd,repoId:'project',branch:'refs/heads/'+branch}})
-    } else if (args[1] === 'rm') {
-      git('worktree','remove',arg('--worktree').split('::')[1])
-      reply({removed:true})
-    } else process.exit(8)
-  `, {mode:0o755})
-  process.env.PATH = bin
-  t.after(() => { process.env.PATH = original })
-  return { ...f, bin, calls: () => readFileSync(join(bin,'calls'),'utf8').trim().split('\n').map(row => JSON.parse(row)) }
-}
-
-test('Orca uses exact SHA, actual branch and native worktree ID without forcing or deleting', async t => {
-  const {root, request, calls} = mockOrca(t)
-  const p = workspaceProvider(root, { runner:'orca' })
-  const lease = await p.acquire(request)
-  assert.match(lease.branch, /^local\/factory-work-/)
-  assert.equal(lease.provider, 'orca')
-  const name = lease.branch.slice('local/'.length)
-  const env = process.env.ORCA_ENVIRONMENT || process.env.ORCA_PAIRING_CODE ? ['--environment','local'] : []
-  await p.release(lease)
-  assert.deepEqual(calls(), [
-    ['worktree','create','--repo','path:'+root,'--name',name,'--base-branch',request.ref,
-      '--setup','skip','--no-parent',...env,'--json'],
-    ['worktree','rm','--worktree','id:project::'+lease.cwd,...env,'--json']
-  ])
-  assert.equal(git(root,'rev-parse',lease.branch),request.ref)
-  assert.equal(existsSync(lease.cwd),false)
+test('pathspec characters are literal and a new dash is a file, never stdin', async t => {
+  const { root, write, commit } = project(t)
+  const path = '[s]um.js'
+  write(path, 'before\n')
+  commit()
+  write(path, 'literal\n')
+  write('sum.js', 'different file\n')
+  write('-', 'dash\n')
+  const workspace = workspaceAt(root)
+  const view = workspace.view(await workspace.snapshot(signal))
+  const patch = await patchFor(view, path)
+  assert.match(patch, /^\+literal$/m)
+  assert.doesNotMatch(patch, /different file/)
+  assert.match(await patchFor(view, '-'), /^\+dash$/m)
+  await assert.rejects(view.diff({ path: ':(glob)*' }, signal), unsafe)
 })
 
-test('Orca preserves dirty allocations and never retries or falls back to another provider', async t => {
-  const {root, request, calls, bin} = mockOrca(t)
-  const p = workspaceProvider(root, { workspaceProvider:'orca', runner:'codex' })
-  const lease = await p.acquire({ ...request, purpose:'integration' })
-  writeFileSync(join(lease.cwd,'keep'), 'user change')
-  await assert.rejects(p.release(lease), /Dirty/)
-  writeFileSync(join(bin,'fail'), '1')
-  await assert.rejects(p.acquire(request), /orca worktree create failed/)
-  assert.deepEqual(calls().map(row=>row[1]), ['create','create'])
-  assert.ok(existsSync(join(lease.cwd,'keep')))
-  assert.ok(!existsSync(join(request.out,'work')))
+test('a replacement cannot expose a binary or malformed UTF-8 baseline in a text patch', async t => {
+  const { root, write, commit } = project(t)
+  const workspace = workspaceAt(root)
+  for (const bytes of [Buffer.from('prefix\0suffix'), Buffer.from([0xff, 0xfe])]) {
+    write('sum.js', bytes)
+    commit()
+    const view = workspace.view(await workspace.snapshot(signal))
+    assert.throws(() => view.allow('sum.js', true), unsafe)
+    write('sum.js', 'now text\n')
+    await assert.rejects(workspace.snapshot(signal), unsafe)
+  }
+})
+
+test('private path components, links and inaccessible files stay out of listings and guards', async t => {
+  const { root, write, commit } = project(t)
+  const hidden = ['.env', 'secret.json', 'id_ed25519', 'cert.pem']
+  for (const dir of ['secrets', 'credentials', 'passwords', 'src/Secret', 'src/Passwords.dev', 'src/vendor']) {
+    mkdirSync(join(root, dir), { recursive: true })
+    hidden.push(dir + '/config.json')
+  }
+  for (const path of hidden) write(path, 'fixture')
+  symlinkSync('sum.js', join(root, 'alias.js'))
+  symlinkSync('src', join(root, 'alias-dir'))
+  linkSync(join(root, 'sum.test.js'), join(root, 'hard.js'))
+  write('large.txt', 'a'.repeat(limits.fileBytes + 1))
+  commit()
+  const workspace = workspaceAt(root)
+  const view = workspace.view(await workspace.snapshot(signal))
+  assert.deepEqual(view.list({}), { paths: ['package.json', 'sum.js'], next: null })
+  for (const path of [...hidden, 'alias.js', 'alias-dir/new.js', 'hard.js', 'sum.test.js', 'large.txt',
+    'secrets/new.json', 'scratch/new.js', '../outside', '/tmp/file', 'foo//bar', 'a\\b', 'a\nb', ':!sum.js']) {
+    assert.throws(() => view.allow(path), unsafe, path)
+    assert.throws(() => view.allow(path, true), unsafe, path)
+  }
+  assert.equal(view.allow('package.json'), true)
+  for (const path of ['package.json', 'AGENTS.md', 'scripts/check', 'nested/package-lock.json']) {
+    assert.throws(() => view.allow(path, true), unsafe)
+  }
+  write('secrets/config.json', 'new text')
+  await assert.rejects(workspace.snapshot(signal), unsafe)
+})
+
+test('DSH home expansion and local instruction overlays cannot bypass the guard', async t => {
+  const { root, write, commit } = project(t)
+  mkdirSync(join(root, '~'))
+  mkdirSync(join(root, 'src', '~'), { recursive: true })
+  write('~/file.txt', 'literal project path')
+  write('src/~/file.txt', 'not a prefix')
+  write('~name', 'not a prefix')
+  write('src/CLAUDE.local.md', 'instructions')
+  commit()
+  const workspace = workspaceAt(root)
+  const view = workspace.view(await workspace.snapshot(signal))
+  assert.deepEqual(view.list({ filter: '~' }).paths, ['src/~/file.txt', '~name'])
+  for (const path of ['~', '~/file.txt', '~/new.txt', '~\\file.txt']) {
+    assert.throws(() => view.allow(path), unsafe)
+    assert.throws(() => view.allow(path, true), unsafe)
+  }
+  assert.equal(view.allow('src/CLAUDE.local.md'), true)
+  for (const path of ['CLAUDE.local.md', 'src/CLAUDE.local.md', 'src/lib/claude.LOCAL.MD', 'lib/AGENTS.local.md']) {
+    assert.throws(() => view.allow(path, true), unsafe)
+  }
+  write('src/CLAUDE.local.md', 'changed')
+  await assert.rejects(workspace.snapshot(signal), unsafe)
+})
+
+test('staged, assume-unchanged and skip-worktree entries cannot be a baseline', async t => {
+  const { root, git, write } = project(t)
+  const workspace = workspaceAt(root)
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    git('update-index', '--' + flag, 'sum.js')
+    await assert.rejects(workspace.snapshot(signal), { code: 'DIRTY' })
+    git('update-index', '--no-' + flag, 'sum.js')
+  }
+  write('sum.js', 'changed\n')
+  const dirty = await workspace.snapshot(signal)
+  assert.throws(() => workspace.start(dirty), { code: 'DIRTY' })
+  git('add', 'sum.js')
+  await assert.rejects(workspace.snapshot(signal), { code: 'DIRTY' })
+})
+
+test('record requires a prior guard, the exact native path and matching bytes', async t => {
+  const { root, temp, write } = project(t)
+  const alias = join(temp, 'project-alias')
+  symlinkSync(root, alias)
+  const workspace = workspaceAt(alias)
+  assert.equal(workspace.root, root)
+  const view = workspace.view(await workspace.snapshot(signal))
+  const path = 'sum.js'
+  const result = { path: join(root, path), after: 'new text\n', operation: 'edit' }
+  assert.throws(() => view.record(path, result), mismatch)
+  view.allow(path, true)
+  write(path, result.after)
+  assert.throws(() => view.record(path, { ...result, path: join(root, 'other.js') }), mismatch)
+  const after = await workspace.snapshot(signal)
+  assert.throws(() => view.reconcile(after), mismatch)
+  view.record(path, { ...result, path: join(alias, path) })
+  view.reconcile(after)
+  write(path, 'external change\n')
+  const changed = await workspace.snapshot(signal)
+  assert.throws(() => view.reconcile(changed), mismatch)
+})
+
+test('chmod between the stage snapshot and the first write guard cannot enter a candidate', async t => {
+  const { root, write, git, commit } = project(t)
+  chmodSync(join(root, 'sum.test.js'), 0o755)
+  commit()
+  git('config', 'core.filemode', 'false')
+  write('added.js', 'previous candidate\n')
+  const workspace = workspaceAt(root)
+  for (const path of ['sum.js', 'sum.test.js', 'added.js']) {
+    const view = workspace.view(await workspace.snapshot(signal))
+    const file = join(root, path)
+    chmodSync(file, path === 'sum.test.js' ? 0o644 : 0o755)
+    view.allow(path, true)
+    write(path, 'edit\n')
+    view.record(path, { path: file, after: 'edit\n' })
+    const changed = await workspace.snapshot(signal)
+    assert.throws(() => view.reconcile(changed), mismatch, path)
+  }
+})
+
+test('a changed executable loses its Git mode when only the owner execute bit is cleared', async t => {
+  const { root, write, git, commit } = project(t)
+  const path = 'sum.js'
+  const file = join(root, path)
+  chmodSync(file, 0o755)
+  commit()
+  write(path, 'previous candidate\n')
+  const workspace = workspaceAt(root)
+  const before = await workspace.snapshot(signal)
+  const view = workspace.view(before)
+  assert.equal(before.files[0].executable, true)
+  await patchFor(view, path)
+  chmodSync(file, 0o655)
+  assert.match(git('diff', '--summary'), /mode change 100755 => 100644/)
+  const changed = await workspace.snapshot(signal)
+  assert.equal(changed.files[0].digest, before.files[0].digest)
+  assert.equal(changed.files[0].executable, false)
+  assert.notEqual(changed.fingerprint, before.fingerprint)
+  await assert.rejects(view.diff({ path }, signal), { code: 'DRIFT' })
+  assert.throws(() => view.reconcile(changed), mismatch)
+  view.allow(path, true)
+  write(path, 'repair\n')
+  view.record(path, { path: file, after: 'repair\n' })
+  const repaired = await workspace.snapshot(signal)
+  assert.throws(() => view.reconcile(repaired), mismatch)
+})
+
+test('native writes cannot change group or other execute bits, including on new files', async t => {
+  const { root, write } = project(t)
+  const workspace = workspaceAt(root)
+  for (const [path, mode] of [['sum.js', 0o654], ['new.js', 0o645]]) {
+    const view = workspace.view(await workspace.snapshot(signal))
+    const file = join(root, path)
+    view.allow(path, true)
+    write(path, 'edit\n')
+    chmodSync(file, mode)
+    view.record(path, { path: file, after: 'edit\n' })
+    const changed = await workspace.snapshot(signal)
+    assert.throws(() => view.reconcile(changed), mismatch, path)
+  }
+})
+
+test('repair retains the executable bit of existing candidate files', async t => {
+  const { root, write } = project(t)
+  const workspace = workspaceAt(root)
+  const paths = ['sum.js', 'sum.test.js', 'added.js']
+  for (const path of paths) {
+    write(path, 'previous candidate\n')
+    chmodSync(join(root, path), path === 'sum.test.js' ? 0o655 : 0o755)
+  }
+  const view = workspace.view(await workspace.snapshot(signal))
+  for (const path of paths) {
+    await patchFor(view, path)
+    view.allow(path, true)
+    write(path, 'fixed\n')
+    view.record(path, { path: join(root, path), after: 'fixed\n' })
+  }
+  view.reconcile(await workspace.snapshot(signal))
+})
+
+test('a native edit cannot authorize chmod on tracked or new files, even after another guard', async t => {
+  const { root, write, git, commit } = project(t)
+  chmodSync(join(root, 'sum.test.js'), 0o755)
+  commit()
+  git('config', 'core.filemode', 'false')
+  const workspace = workspaceAt(root)
+  const before = await workspace.snapshot(signal)
+  for (const path of ['sum.js', 'sum.test.js', 'new.js']) {
+    const executable = path === 'sum.test.js'
+    const file = join(root, path)
+    const view = workspace.view(before)
+    view.allow(path, true)
+    write(path, 'edit\n')
+    view.record(path, { path: file, after: 'edit\n' })
+    view.reconcile(await workspace.snapshot(signal))
+    chmodSync(file, executable ? 0o644 : 0o755)
+    view.allow(path, true)
+    const changed = await workspace.snapshot(signal)
+    assert.throws(() => view.reconcile(changed), mismatch)
+    if (path !== 'new.js') {
+      chmodSync(file, executable ? 0o755 : 0o644)
+      write(path, git('show', 'HEAD:' + path) + '\n')
+    }
+  }
 })

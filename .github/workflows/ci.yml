@@ -36,31 +36,19 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node }}
-      - name: Verify document lifecycle against the base revision
+      - name: Verify package, bilingual manuals, lint and local workflow
         env:
           DOCS_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          if [[ -z "$DOCS_BASE" || "$DOCS_BASE" =~ ^0+$ ]]; then
-            node bin/factory.mjs docs check
-          else
-            node bin/factory.mjs docs check --base "$DOCS_BASE"
-          fi
-      - name: Prepare sqlite3 for adapter tests
-        run: |
-          if [ "${{ matrix.os }}" = "macos-latest" ]; then
-            test -x /usr/bin/sqlite3
-          else
-            command -v sqlite3 >/dev/null || {
-              sudo apt-get update -qq
-              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq sqlite3
-            }
-          fi
-          sqlite3 --version
-      - name: Build and test
         run: npm run check
       - name: Verify npm package contents
         run: |
-          npm pack --dry-run
-          npm pack
-          test -f zlink-cloudtech-software-factory-*.tgz
-          rm -f zlink-cloudtech-software-factory-*.tgz
+          tarball="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
+          npm install --offline --prefix "$RUNNER_TEMP/client" --ignore-scripts --no-fund --no-audit "$RUNNER_TEMP/$tarball"
+          "$RUNNER_TEMP/client/node_modules/.bin/factory" docs check
+          "$RUNNER_TEMP/client/node_modules/.bin/factory" help
+      - name: Exercise the packaged preset in DSH Web with a local scripted model
+        if: matrix.os == 'macos-latest' && matrix.node == 24
+        run: |
+          arch="$(node -p 'process.arch')"
+          npm install --prefix "$RUNNER_TEMP/host" --ignore-scripts --no-fund --no-audit @deepseek-ai/dsh@0.3.0-rc.3 "@pnpm/exe.darwin-$arch@12.23.0"
+          PATH="$RUNNER_TEMP/host/node_modules/@pnpm/exe.darwin-$arch:$RUNNER_TEMP/host/node_modules/.bin:$PATH" npm run test:dsh
