@@ -8,9 +8,9 @@
 
 ## 决策
 
-沿用[生产力交付决策](2026-12-27-factory-capabilities.md)中的共享技能和独立审查。项目在 `.factory/config.json` 的 `docs` 中指定语言列表和主语言，未配置时只写英文。本机覆盖规则见[运行手册](../../../../docs/operations.md#文档语言)。主文承载事实，每种附属语言直接从主文翻译，避免多次转译累积偏差。
+沿用[生产力交付决策](2026-12-27-factory-capabilities.md)中的共享技能和独立审查。项目在 `.factory/config.json` 的 `docs` 中指定语言列表和主语言，未配置时只写英文。本机覆盖规则见[文档写作规范](../../../../skills/factory-docs/SKILL.md#语言与范围)。主文承载事实，每种附属语言直接从主文翻译，避免多次转译累积偏差。
 
-下表记录对 [DeepSeek Harness 固定版本](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc) 的取舍。[学习流程](../../../../docs/evolution.md#持续学习文档规范)负责后续复核。
+下表记录对 [DeepSeek Harness 固定版本](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc) 的取舍。[复核技能](../../../skills/maintain-docs/SKILL.md)负责后续复核。
 
 | 上游依据 | 采纳方式与取舍 |
 |---|---|

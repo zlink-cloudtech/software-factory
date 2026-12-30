@@ -8,9 +8,9 @@ Projects serve different readers. Requiring every project to maintain both Chine
 
 ## Decision
 
-Keep the shared skills and independent review from the [productivity decision](2026-12-27-factory-capabilities.en.md). Projects set the language list and primary language under `docs` in `.factory/config.json`. The default is English only. See the [operations guide](../../../../docs/operations.en.md#documentation-language) for local overrides. The primary document defines the facts. Translate directly from it into each additional language to avoid compounding errors across translations.
+Keep the shared skills and independent review from the [productivity decision](2026-12-27-factory-capabilities.en.md). Projects set the language list and primary language under `docs` in `.factory/config.json`. The default is English only. See the [documentation skill](../../../../skills/factory-docs/SKILL.md#语言与范围) for local overrides. The primary document defines the facts. Translate directly from it into each additional language to avoid compounding errors across translations.
 
-The table records which practices we adopted from a [pinned DeepSeek Harness revision](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc). The [learning process](../../../../docs/evolution.en.md#continuous-documentation-norm-learning) covers subsequent reviews.
+The table records which practices we adopted from a [pinned DeepSeek Harness revision](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc). The [review skill](../../../skills/maintain-docs/SKILL.md) covers subsequent reviews.
 
 | Upstream reference | Adoption and trade-offs |
 |---|---|

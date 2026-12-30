@@ -20,6 +20,6 @@ Confirm that all four examples pass the [Markdown pairing checks](../../../../sr
 
 ## Pilot results
 
-On 2026-12-27 an independent reviewer conducted a blind comparison of four offline excerpts from the [operations manual](../../../../docs/operations.en.md). All four pairs passed structural checks. The reviewer identified three seeded changes and explained the consequences of each. Reusing a rejected ticket ID changes recovery, replacing the trusted operator with a bot transfers publishing authority, and permitting a direct fast-forward bypasses the PR. A paraphrase of the missing-translation report was correctly identified as equivalent.
+On 2026-12-27 an independent reviewer conducted a blind comparison of four offline excerpts from the operations manual available at the time. All four pairs passed structural checks. The reviewer identified three seeded changes and explained the consequences of each. Reusing a rejected ticket ID changes recovery, replacing the trusted operator with a bot transfers publishing authority, and permitting a direct fast-forward bypasses the PR. A paraphrase of the missing-translation report was correctly identified as equivalent.
 
 The pilot had zero misses and zero false positives across four pairs. It covered Chinese to English only. It did not test products, permissions or the accuracy of future reviews. A repeat with unseen excerpts remains open.

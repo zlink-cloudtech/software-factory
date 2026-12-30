@@ -18,4 +18,4 @@ A separate productivity team would duplicate scheduling, retry, and merge logic.
 
 ## Impact and verification
 
-The [evolution guide](../../../../docs/evolution.en.md) maintains the current acceptance rules. Run `node --test test/productivity.test.mjs test/shared-skills.test.mjs test/update.test.mjs` to verify deliverables, distribution, and update safeguards. Structural checks cannot establish service semantics or how often skills trigger. Project tests and independent review remain necessary.
+See the [acceptance implementation](../../../../src/productivity.mjs) for deliverable checks. Run `node --test test/productivity.test.mjs test/shared-skills.test.mjs test/update.test.mjs` to verify deliverables, distribution, and update safeguards. Structural checks cannot establish service semantics or how often skills trigger. Project tests and independent review remain necessary.

@@ -18,4 +18,4 @@
 
 ## 影响与验证
 
-[演进手册](../../../../docs/evolution.md) 维护当前验收规则。运行 `node --test test/productivity.test.mjs test/shared-skills.test.mjs test/update.test.mjs` 核对交付物、分发与更新保护。结构检查无法证明服务语义或技能触发率，仍需项目测试与独立评审。
+交付物检查见[验收实现](../../../../src/productivity.mjs)。运行 `node --test test/productivity.test.mjs test/shared-skills.test.mjs test/update.test.mjs` 核对交付物、分发与更新保护。结构检查无法证明服务语义或技能触发率，仍需项目测试与独立评审。
