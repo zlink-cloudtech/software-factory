@@ -9,9 +9,33 @@ For a first installation, start with the [README](../README.en.md#getting-starte
 | Find out why work stopped | [Status and recovery](#continuous-operation-and-recovery) · [Answer specification questions](specification.en.md#clarify) · [Check a development job](pipelines.en.md#recovery) |
 | Decide whether to merge | [Human approval](#merge-gate-and-human-approval) · [Advice](#approval-advice) · [Single-queue PRs](#delivery-methods) · [Pipeline delivery](pipelines.en.md#deliver) |
 | Install or upgrade roles | [Installation](#build-and-install) · [Updates](#updating-the-project) · [Orca groups](#orca-run) |
+| Release Software Factory | [Create a release PR and publish to npm](#package-release) |
 | Configure a project | [Permissions](#configuration-and-permissions) · [Runners](#runner-selection) · [Knowledge sources](#product-and-architecture-knowledge-base-example) · [Languages](#documentation-language) |
 | Monitor work | [Console, dashboard, and read-only APIs](#web) |
 | Inspect history | [Storage and backups](storage.en.md) · [Retrospectives and acceptance](evolution.en.md) |
+
+<a id="package-release"></a>
+
+## Release Software Factory
+
+Run this command in the Software Factory source repository. Install pnpm and sign in to GitHub CLI with an account that can push branches and open PRs. Replace `patch` with `minor` or `major` to increment the corresponding version component.
+
+```sh
+pnpm release patch
+```
+
+The command reads the version from the latest `origin/main`, updates `package.json` in a temporary worktree, pushes a `release/v<version>` branch, and prints the release PR link. You can keep working in your existing checkout. If the branch push succeeded but PR creation failed, rerun the same command while the version on remote `main` is still the same. If the matching PR is already open, the command returns its link.
+
+After the release PR passes the required checks and merges into `main`, tag its merge result with the version from `package.json`. This example uses PR #123 and version 1.2.3.
+
+```sh
+git fetch origin main
+release_sha=$(gh pr view 123 --json mergeCommit --jq '.mergeCommit.oid')
+git tag -a v1.2.3 "$release_sha" -m "Release v1.2.3"
+git push origin refs/tags/v1.2.3
+```
+
+The [Release workflow](../.github/workflows/release.yml) verifies the commit and version, runs the checks, and publishes to npm.
 
 ## Continuous operation and recovery
 

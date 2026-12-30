@@ -12,7 +12,8 @@
     "build": "node bin/factory.mjs build",
     "test": "node --import ./test/isolated-home.mjs --test test/*.test.mjs",
     "check": "npm run build && npm test",
-    "lint": "node scripts/lint.mjs"
+    "lint": "node scripts/lint.mjs",
+    "release": "node scripts/release.mjs"
   },
   "description": "A local, evidence-driven software delivery workflow for Orca, Codex and DSH",
   "files": [
