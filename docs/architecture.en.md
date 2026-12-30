@@ -132,7 +132,9 @@ For example, the check passes but the reviewer notices that no test covers 23:59
 | Candidate | Round, writer session ID digest, changed files and fingerprint | The first round is 1. Each valid repair adds a round. Earlier rounds remain for traceability |
 | Check | Check entry, candidate fingerprint, exit code and duration | Only a normal host-reported exit counts. A nonzero exit can inform a repair |
 | Review | Reviewer session ID digest, candidate fingerprint, per-criterion decision and evidence, findings and verdict | Each criterion ID appears exactly once. Review must be independent of the writer. Only a pass for the current candidate counts |
-| Event | Run ID, revision, time, kind, stage, reason code and timing where applicable | Ordered by revision within a run. Each state commit appends one event. A monotonic clock measures stage duration. Timestamps locate events in time |
+| Event | Run ID, revision, time, kind, attempted stage, resulting stage, candidate round, reason code, duration and denied tool count. Completed checks and reviews also record an exit code or verdict | Ordered by revision within a run. Each state commit appends one event. A monotonic clock measures stage duration. Timestamps locate events in time |
+
+Operational queries separate current run states from past attempts. Pending attempts form a subset of active runs. Only attempts with a recorded duration contribute to stage timings. A nonzero exit on the last check still counts as a failed check when it leads to `REPAIR_LIMIT`. This preserves the blocking reason and makes rework visible even after a successful delivery.
 
 ### Establishing candidate identity
 
