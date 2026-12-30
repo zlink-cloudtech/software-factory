@@ -227,5 +227,10 @@ export function github({api,page,repository,baseBranch,allowed,ownerSelfReview})
     check(result && !Array.isArray(result) && typeof result==='object' && !Object.keys(result).length)
     return true
   }
-  return {list,read,events,inspect,submit,unchanged,queued,cancel,repairSource,retry}
+  async function baseTip() {
+    const branch = await api('/branches/'+target)
+    check(branch.name===baseBranch && branch.protected===true && sha(branch.commit?.sha),'stale')
+    return branch.commit.sha
+  }
+  return {list,read,events,inspect,submit,unchanged,queued,cancel,repairSource,retry,baseTip}
 }

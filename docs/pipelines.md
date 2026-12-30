@@ -45,7 +45,7 @@
 
 本仓库在共享配置 `.factory/config.json` 的 `merge.humanPaths` 中列出了 CLI 入口和部分需求、开发源码。工厂可以为这些改动创建 PR。交付要求独立审查人批准当前提交。作者和交付账号的普通批准不计入，Owner 自审例外见下文。适配器目录、调度器、合并策略和审批模块仍受保护。本仓库把单次岗位执行上限设为 90 分钟，其他项目的默认值不变。
 
-本仓库开启了 `pipelines.delivery.reviewEvidence`。评审按候选提交逐项记录验收证据。缺项、未实现、格式错误或中高严重度发现进入返修，额度耗尽后停止。确需真人环境的检查必须说明未验证范围。评审报告不能批准合并。
+本仓库开启了 `pipelines.delivery.reviewEvidence`。评审逐项记录候选的观察和缺口。缺项、未实现、格式错误或中高严重度发现进入返修，额度耗尽后停止。确需真人环境的检查必须说明未验证范围。交付扫描另行核验[逐项验收记录](#acceptance)。
 
 GitHub 项目显式启用 `pipelines.delivery.ownerSelfReview` 后，若 PR 作者本人是已登记的操作员，也是个人仓库所有者或组织的在任 Owner，可在 Files changed 提交 Comment 类型的审查，正文只写 `factory:owner-approve <head>`。必须由本人核对并填写当前 40 位提交号。普通评论、旧提交和仓库管理员权限不足以满足条件。仅核对作者最后一份审查。GitHub 原生批准数量、未解决讨论、保护路径和必需检查仍然生效。
 
@@ -82,14 +82,33 @@ Depends on: none
 
 启用交付写入前先评估分支保护，再将顶层 `delivery.autoMerge` 设为 `true` 并提交。随后常驻进程会轮询交付。**`factory delivery scan` 会实际推进一次交付**，可能写入远端。
 
-1. **授权与检查。** 包括人工创建的请求在内，授权人都要添加 `factory:merge`。工厂核对候选提交、基线、保护规则、持续集成（CI）结果和平台审批。优先使用平台合并队列，缺少队列时按平台能力串行处理。
+1. **授权与检查。** 包括人工创建的请求在内，授权人都要添加 `factory:merge`。工厂核对候选提交、基线、保护规则、持续集成（CI）结果和平台审批。启用结构化评审的工厂 PR 还须通过逐项验收。其他请求按平台能力使用合并队列或串行交付。
 2. **风险复核。** `pipelines.delivery.escalation` 可选 `none`、`decision` 或 `agent`。决策服务复用 `approval`，达到阈值时转人工。超时或无效响应也转人工。相同候选、基线和策略可复用结论。建议只能增加复核要求，无法放宽原有规则。
 3. **失败修复。** 只有已登记的工厂分支在 CI 失败且同时获得合并和 `factory:repair` 授权时才自动修复。推送前重做检查和评审，核对远端版本。人工请求、冲突、授权变化或额度耗尽都会停止自动修复。
-4. **同步基线。** 出现 `awaiting-base` 时，先在调度端的基线分支执行 `git pull --ff-only`，再等下一次交付扫描。只有确认合并提交已在基线中并完成 Issue 同步，关联任务才会变为 `done`，依赖它的任务才能被领取。
+4. **同步基线。** 出现 `awaiting-base` 时，先在调度端的基线分支执行 `git pull --ff-only`，再等下一次交付扫描。合并进入基线、适用的验收通过且 Issue 完成同步后，关联任务才会变为 `done`，依赖它的任务才能被领取。
+
+<a id="acceptance"></a>
+
+### 核验逐项验收
+
+对启用 `pipelines.delivery.reviewEvidence` 的已登记工厂 PR，先核对 `factory pipeline status` 中的 PR、`head` 和 Issue `revision`，并同步受保护的目标分支。交付扫描会为配置了验收命令的新候选取证。也可运行 `factory pipeline acceptance <PR> <head> <base> <Issue revision>` 补证或重跑。引擎重算集成树，在独立工作树实际执行工程检查和逐项验收命令，记录进程退出结果。验收编号用单独的条目声明，例如 `- AC1: Export contains all order columns`。未编号的验收条件归入 `scope`。
+
+自动验收命令由操作者在受信基线的 `.factory/config.json` 登记。顶层 `acceptanceChecks` 按 Issue `key` 查找，每个条目包含 `revision` 和 `criteria`，后者以验收编号为键、命令参数数组为值。例如 `"criteria": {"AC1": ["node", "--test", "test/order-export.test.mjs"]}`。操作者须确认命令的实际断言覆盖相应验收。未配置命令的条目需要项目授权操作员实测。实测后追加 `--verified AC2 --reason '<action and observed result>'`，在本机交互终端确认。每个人工记录绑定本次候选、需求和基线。自动验收命令失败时，重新修复验证是该条目的恢复路径。
+
+| 证据状态 | 工厂处理 |
+|---|---|
+| 当前候选、Issue 修订和集成基线的全部验收已通过 | 可继续接受平台检查和合并授权核验 |
+| 工程检查或专项命令失败 | 阻断，根据失败项修复后重验 |
+| 缺验收、待人工或候选、基线已变 | 等待补证。原 PR 可在授权有效时补证或返修 |
+| Issue 修订或就绪授权变化 | 停止交付，由操作员重新确认需求并标记就绪 |
+| 平台要求合并队列或合并列车 | 由操作员在平台处理队列，合并后补验实际结果。交付扫描无法用固定基线的凭证验证未来的组合树 |
+| 远端已合并，实际合并树缺证据 | 保留待验收和依赖阻断。同步包含合并的本地基线，用合并提交的第一父提交作为 `<base>` 补证 |
+
+单队列项目可为工单 ID 配置同样的 `acceptanceChecks`，`revision` 使用 `planning.gate.digest`，配置一个工单时须覆盖其全部规格验收编号。引擎在候选和集成阶段执行这些命令。旧的 `merge-queued` 工单缺少规格、技术任务或当前检查回执时会被拦截，可用 `factory retry` 按当前规则重新取证。
 
 ### 在原 PR 上补做验收
 
-对开启结构化评审的 GitHub 项目，操作员确认 Issue 仍就绪且内容未变，为已登记的候选 PR 添加 `factory:merge` 和 `factory:repair`。调度端同步可信基线后，执行 `factory pipeline repair <PR> <head> <path>`。使用权限为 0600 的私有文件，写明验收缺口和复现方式，勿写入凭据。此命令也适用于 CI 已通过的候选。
+对开启结构化评审的 GitHub 项目，操作员确认 Issue 仍就绪且内容未变，为已登记的候选 PR 添加 `factory:merge` 和 `factory:repair`。调度端同步可信基线后，执行 `factory pipeline repair <PR> <head> <path>`。使用权限为 0600 的私有文件，写明验收缺口和复现方式，勿写入凭据。此命令也适用于 CI 已通过的候选。返修经独立授权，可为缺验收记录的 PR 修出新候选。交付前须核验新候选的逐项验收。
 
 返修岗位在独立工作树合入基线并处理冲突，复测和独立评审通过才可快进原分支。默认最多三轮，可用 `pipelines.delivery.reviewRounds` 设为 1 至 5。新提交需重新检查和审查。若只通过 GitHub 同步了基线，工厂核对双亲与本地重算的无冲突合并树，额外编辑或变基不视为基线同步。
 

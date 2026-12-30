@@ -45,7 +45,7 @@ Workers receive the project's path restrictions before planning, implementation,
 
 This repository lists the CLI entry point and selected planning and development files in the shared configuration `.factory/config.json` under `merge.humanPaths`. The factory can open PRs for those changes. Delivery requires an independent reviewer's approval of the current commit. Ordinary author and delivery account approvals are excluded. The owner exception is described below. The adapters directory, scheduler, merge policy, and approval modules remain protected. This repository allows 90 minutes per worker invocation. Other projects retain their defaults.
 
-This repository enables `pipelines.delivery.reviewEvidence`. The engine checks evidence for each acceptance criterion against the candidate commit. Missing coverage, unimplemented behavior, malformed reports and medium or high severity findings require repair. Work stops when the budget runs out. Identify checks requiring a human environment explicitly. Review evidence cannot authorize a merge.
+This repository enables `pipelines.delivery.reviewEvidence`. Review records observations and gaps for each criterion on the candidate. Missing coverage, unimplemented behavior, malformed reports and medium or high severity findings require repair. Work stops when the budget runs out. Identify checks requiring a human environment explicitly. Delivery independently verifies [criterion-level acceptance records](#acceptance).
 
 On GitHub, enable `pipelines.delivery.ownerSelfReview` explicitly to let a PR author who is both a registered operator and the personal repository owner or an active organization owner submit a Comment review under Files changed. The owner must personally check the current commit and enter only `factory:owner-approve <head>` with its 40-character ID. Only the author's latest review counts. Conversation comments, older commits and repository admin privileges alone are insufficient. GitHub approval counts, unresolved threads, protected paths and required checks still apply.
 
@@ -82,14 +82,33 @@ This example selects the team and capability configured above. Priority runs fro
 
 Review branch protection before enabling delivery writes. Commit `delivery.autoMerge` set to `true` at the top level. The running service then polls delivery. **`factory delivery scan` performs a delivery pass** and may write to the remote.
 
-1. **Authorization and checks.** An operator must grant `factory:merge`, including for requests created by people. The factory checks the candidate commit, base, protections, continuous integration (CI), and platform approvals. It prefers the native merge queue and can process serially where supported.
+1. **Authorization and checks.** An operator must grant `factory:merge`, including for requests created by people. The factory checks the candidate commit, base, protections, continuous integration (CI), and platform approvals. Factory PRs using structured reviews also require criterion-level acceptance. Other requests use the merge queue or serial delivery according to platform capabilities.
 2. **Risk review.** Set `pipelines.delivery.escalation` to `none`, `decision`, or `agent`. The decision service uses `approval` and escalates at or above the threshold. Timeouts and invalid responses also require human review. Results can be reused for the same candidate, base, and policy. Advice can only add review requirements.
 3. **CI repair.** Automatic repair requires a registered factory branch, failed CI, merge authorization, and `factory:repair`. Checks, review, and remote revision verification precede a push. Manual requests, conflicts, authorization changes, or exhausted budgets stop automatic repair.
-4. **Base synchronization.** For `awaiting-base`, run `git pull --ff-only` on the scheduler’s base branch and wait for another delivery scan. The linked job becomes `done` only after the base contains the merge commit and the Issue is synchronized. Its dependents can then be claimed.
+4. **Base synchronization.** For `awaiting-base`, run `git pull --ff-only` on the scheduler’s base branch and wait for another delivery scan. The linked job becomes `done` after the base contains the merge commit, applicable acceptance passes, and the Issue is synchronized. Its dependents can then be claimed.
+
+<a id="acceptance"></a>
+
+### Verify individual acceptance criteria
+
+For a registered factory PR using `pipelines.delivery.reviewEvidence`, check the PR, `head`, and Issue `revision` from `factory pipeline status` and synchronize the protected target branch. Delivery scans collect evidence for new candidates with configured commands. You can also collect or rerun evidence with `factory pipeline acceptance <PR> <head> <base> <Issue revision>`. The engine computes the integration tree, runs the engineering check and criterion-level commands in isolated worktrees, and records process exits. Declare criterion IDs as separate entries, such as `- AC1: Export contains all order columns`. Unnumbered criteria are covered under `scope`.
+
+An operator registers automated acceptance commands in the trusted base's `.factory/config.json`. The top-level `acceptanceChecks` maps an Issue `key` to an entry with `revision` and `criteria`, which maps criterion IDs to argument arrays. One example is `"criteria": {"AC1": ["node", "--test", "test/order-export.test.mjs"]}`. The operator verifies that the command's assertions cover the criterion. Criteria without commands require manual testing by an authorized project operator. After testing, append `--verified AC2 --reason '<action and observed result>'` and confirm in a local interactive terminal. Each manual record is bound to the candidate, requirement, and base. Repair and rerun a failed automated criterion.
+
+| Evidence | Factory action |
+|---|---|
+| All criteria pass for the current candidate, Issue revision, and integration base | Proceed to the platform checks and merge authorization gate |
+| An engineering check or criterion command fails | Block delivery and recheck after repairing the failure |
+| Evidence or manual verification is missing, or the head or base has changed | Wait for fresh evidence. A currently authorized repair or acceptance run can use the original PR |
+| Issue revision or readiness changes | Stop delivery until an operator reviews the requirement and marks it ready again |
+| The platform requires a merge queue or train | An operator handles the native queue and verifies the actual merge afterward. A fixed-base receipt cannot verify a future combined tree |
+| The PR is already merged and the actual merge tree lacks evidence | Keep acceptance and dependencies pending. Synchronize the local base, then collect evidence with the merge commit's first parent as `<base>` |
+
+Single-queue projects can configure the same `acceptanceChecks` for a ticket ID. Use `planning.gate.digest` as its `revision` and cover every criterion in that specification. The engine runs the commands at candidate and integration checks. An old `merge-queued` ticket missing its specification, technical tasks, or current check receipt is held. Use `factory retry` to collect evidence under the current rules.
 
 ### Repair acceptance gaps on the original PR
 
-For GitHub projects using structured reviews, verify that the Issue is still ready and unchanged. An operator must grant both `factory:merge` and `factory:repair` on the registered PR. Sync the trusted base on the coordinator and run `factory pipeline repair <PR> <head> <path>`. Use a private file with mode 0600 containing reproduction steps and missing acceptance criteria. Keep credentials out. Green CI is eligible.
+For GitHub projects using structured reviews, verify that the Issue is still ready and unchanged. An operator must grant both `factory:merge` and `factory:repair` on the registered PR. Sync the trusted base on the coordinator and run `factory pipeline repair <PR> <head> <path>`. Use a private file with mode 0600 containing reproduction steps and missing acceptance criteria. Keep credentials out. Green CI is eligible. Separate repair authorization lets an existing PR missing acceptance records get a new candidate. Verify that candidate's criteria before delivery.
 
 The repair worker integrates the base and resolves conflicts in an isolated worktree. Tests and independent review must pass before fast-forwarding the original branch. The default budget is three rounds. Set `pipelines.delivery.reviewRounds` to a value from 1 to 5. Check and review the new commit again. For a GitHub branch update the factory verifies both parents and recomputes the conflict-free merge tree locally. Rebases and extra edits are ineligible.
 

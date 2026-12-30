@@ -1,4 +1,5 @@
 import {reviewProblems,reviewRequired} from './review-gate.mjs'
+import {acceptanceChecks,commandPassed} from './acceptance.mjs'
 import {storage,withWriter,saveTicket,getTicket,validId} from './storage.mjs'
 import {acquireProcessLock} from './process-lock.mjs'
 import {ticketRecords} from './ticket-records.mjs'
@@ -15,7 +16,7 @@ import { docPolicy } from './doc-policy.mjs'
 import { checkGovernance } from './docs-governance.mjs'
 import { checkDocChanges } from './doc-check.mjs'
 import { ensureIssue, issuePolicy } from './issues.mjs'
-import { requirementType, planningEntry, planningRole } from './spec-schema.mjs'
+import { requirementType, planningEntry, planningRole, validateSpec } from './spec-schema.mjs'
 import { answer, planSpec, SpecBlocked } from './planning.mjs'
 import { ticketKind, inspectDelivery } from './productivity.mjs'
 
@@ -127,9 +128,8 @@ export function deliveryPolicy(config = {}) {
 }
 const signature = config => digest(JSON.stringify([
   config.baseBranch, mergePolicy(config), deliveryPolicy(config), docPolicy(config), config.protectedPaths ?? [],
-  config.check, config.checkEnv ?? [], config.checkTimeoutMs ?? 300000
+  config.check, config.checkEnv ?? [], config.checkTimeoutMs ?? 300000, config.acceptanceChecks
 ]))
-// Keep existing PR and human-approval evidence valid across upgrades.
 const runSignature = config => JSON.stringify([signature(config), issuePolicy(config), config.pipelines, config.maxSpecRepairs ?? 2])
 
 function evidenceDir(root, item) {
@@ -148,22 +148,49 @@ function transition(root, item, stage, data = {}) {
 // Decisions apply to a specific checked candidate and never authorize moving
 // a branch reference instead. The snapshot is private evidence, not a token.
 const prRef = item => 'refs/factory/pr/' + validId(item.id) + '/' + item.attempt + '/'
-function validateSnapshot(root, item) {
+function candidateBasis(item) {
+  if (item.external) {
+    if (!item.technicalPlan?.tasks?.length) throw new Hold('Missing technical plan')
+    return digest(JSON.stringify([item.external,item.title,item.body,item.technicalPlan]))
+  }
+  const spec = item.planning?.spec
+  if (!spec || item.planning.gate?.digest !== digest(spec) ||
+      item.planning.gate.base !== item.base || item.planning.gate.attempt !== item.attempt ||
+      validateSpec(item.type,JSON.parse(spec)).length)
+    throw new Hold('Missing or stale specification and technical plan')
+  return digest(JSON.stringify([item.title,item.body,item.type,spec]))
+}
+
+function validateSnapshot(root, item, verifyBranch = true) {
   const out = evidenceDir(root,item)
   const bytes = fs.readFileSync(path.join(out,'policy.json'))
   if (digest(bytes) !== item.merge?.snapshot) throw new Hold('Policy evidence changed')
   const candidate = JSON.parse(bytes)
   const {id,head,base,attempt,kind,branch,needsHuman} = item
   const {round} = candidate
+  if (candidate.evidenceVersion !== 1 || candidate.basis !== candidateBasis(item))
+    throw new Hold('Missing or stale candidate acceptance evidence. Retry to collect evidence for the current plan.')
   if (!oid(head) || !oid(base) || !Number.isSafeInteger(round) || round < 0 ||
       candidate.id !== id || candidate.attempt !== attempt || candidate.kind !== kind ||
       candidate.head !== head || candidate.base !== base || candidate.branch !== branch ||
       candidate.requested !== !!needsHuman || !branch ||
-      git(root,'rev-parse','--verify',item.prBase || item.state==='candidate' ? prRef(item)+'head' : 'refs/heads/'+branch).trim() !== head ||
-      digest(fs.readFileSync(path.join(out,round+'-check.json'))) !== candidate.check ||
+      (verifyBranch && git(root,'rev-parse','--verify',item.prBase || item.state==='candidate' ?
+        prRef(item)+'head' : 'refs/heads/'+branch).trim() !== head) ||
       digest(fs.readFileSync(path.join(out,round+'-review.json'))) !== candidate.review)
     throw new Hold('Candidate or evidence changed')
+  verifyCheck(root,item,candidate,{phase:'check',head,base,expected:candidate.check})
   return candidate
+}
+
+function verifyCheck(root,item,candidate,{phase,head,base,expected}) {
+  const data = fs.readFileSync(path.join(evidenceDir(root,item),candidate.round+'-'+phase+'.json'))
+  const result = JSON.parse(data)
+  if (digest(data)!==expected || result.phase!==phase || result.round!==candidate.round ||
+      result.attempt!==item.attempt || result.head!==head || result.base!==base ||
+      result.basis!==candidate.basis || !commandPassed(result) || !Array.isArray(result.criteria) ||
+      result.criteria.some(row=>!commandPassed(row.result)))
+    throw new Hold((phase==='integration-check' ? 'Integration evidence' : 'Candidate check evidence')+
+      ' missing, stale or failed')
 }
 
 // Trusted local API, not an identity boundary. The operator CLI requires a TTY.
@@ -477,8 +504,8 @@ function workspacePool(root, baseBranch, provider) {
   }
 }
 
-function admission(root,item,policyKey) {
-  const candidate = validateSnapshot(root,item)
+function admission(root,item,policyKey,verifyBranch=true) {
+  const candidate = validateSnapshot(root,item,verifyBranch)
   const decision = item.merge.decision
   if (candidate.config !== policyKey) throw new Hold('Merge policy or checks changed')
   if (candidate.needsHuman && (decision?.action !== 'approve' || decision.head !== item.head ||
@@ -514,11 +541,11 @@ export function deliver(root,config,id,action,driver) {
     const candidate = admission(root,item,signature(config))
     if (git(root,'show','-s','--format=%P',item.head).trim() !== item.base)
       throw new Hold('PR candidate must have only its original base as parent')
-    const evidence = fs.readFileSync(path.join(evidenceDir(root,item),candidate.round+'-integration-check.json'))
-    if (!oid(item.prBase) || !oid(item.prTested) || digest(evidence) !== item.prCheck ||
+    if (!oid(item.prBase) || !oid(item.prTested) ||
         git(root,'rev-parse','--verify',prRef(item)+'integration/'+item.prTested).trim() !== item.prTested ||
         git(root,'show','-s','--format=%P',item.prTested).trim() !== item.prBase+' '+item.head)
       throw new Hold('Integration evidence changed')
+    verifyCheck(root,item,candidate,{phase:'integration-check',head:item.prTested,base:item.prBase,expected:item.prCheck})
     const latest = preflight(root,baseBranch)
     if (action === 'auto-merge') {
       // Revalidate admission under the delivery lock. Remote success alone
@@ -558,6 +585,8 @@ export function deliver(root,config,id,action,driver) {
         git(root,'merge-base','--is-ancestor',item.prBase,sha)
         git(root,'merge-base','--is-ancestor',sha,preflight(root,baseBranch))
       } catch { throw new Hold('Update the local base branch to include the verified PR merge first') }
+      if (git(root,'rev-parse',sha+'^{tree}').trim()!==git(root,'rev-parse',item.prTested+'^{tree}').trim())
+        throw new Hold('PR merge tree differs from integration evidence')
       item.target = sha
       item.state = 'merged'
     }
@@ -658,12 +687,27 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     event(phase, {round})
     const before = head(cwd)
     const result = await inspectTree(cwd,config,{before,kind,changed,base,signal})
-    checks = JSON.stringify(result)
+    const criteria = []
+    if (result.ok && !item.external && config.acceptanceChecks!==undefined) {
+      const ids = JSON.parse(item.planning.spec).acceptance.map(row=>row.id)
+      const commands = acceptanceChecks(config,id,item.planning.gate.digest,ids)
+      if (commands.size) {
+        for (const criterion of ids) {
+          const argv = commands.get(criterion)
+          if (!argv) throw new Hold('Missing acceptance command for '+criterion)
+          clean(cwd,before)
+          const checked = await check(cwd,argv,config.checkTimeoutMs ?? 300000,signal,checkEnvironment(config.checkEnv ?? []))
+          const {ok,code,signal:exitSignal,timedOut} = checked
+          criteria.push({id:criterion,result:{ok,code,signal:exitSignal,timedOut}})
+        }
+      }
+    }
+    checks = JSON.stringify({...result,criteria,phase,round,attempt,base,basis:candidateBasis(item)})
     fs.writeFileSync(path.join(out,round + '-' + phase + '.json'), checks)
     signal?.throwIfAborted()
     clean(cwd,before)
     if (git(cwd,'branch','--show-current').trim() !== branch) throw new Hold('Worker changed Git history')
-    return result.ok
+    return commandPassed(result) && criteria.every(row=>commandPassed(row.result))
   }
   async function prepare() {
     event('start')
@@ -686,6 +730,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       try { plan = JSON.parse(tasks.text) } catch { throw new Hold('Invalid technical plan') }
       if (!Array.isArray(plan?.tasks) || !plan.tasks.length || plan.tasks.some(t=>!t || typeof t.title!=='string' || !t.title.trim()))
         throw new Hold('Technical plan must cover at least one task')
+      item.technicalPlan = plan
       spec = JSON.stringify({type,goal:title,requirements:body,technicalPlan:plan.tasks})
       event('tech-planned')
     } else {
@@ -779,6 +824,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
     const result = assess(root,config,item,item.base,item.head)
     const candidate = {
       ...result,id,attempt,round,kind,base:item.base,head:item.head,branch:item.branch,
+      evidenceVersion:1,basis:candidateBasis(item),
       requested:!!item.needsHuman, config:policyKey, check:digest(checks), review:digest(review)
     }
     const snapshot = JSON.stringify(candidate,null,2)
@@ -849,6 +895,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
       const current = ticket(root,id)
       if (JSON.stringify(current) !== JSON.stringify(item))
         throw new Hold('Decision changed during integration')
+      verifyCheck(root,item,candidate,{phase:'integration-check',head:target,base:latest,expected:digest(checks)})
       signal?.throwIfAborted()
       if (config.delivery.mode === 'pull-request') {
         // Pin both commits before releasing native workspaces. Integration
@@ -863,6 +910,7 @@ async function processTicket(root, config, invoke, item, serialize, signal, allo
         return
       }
       item.target = target
+      item.integration = {base:latest,check:digest(checks)}
       event('fast-forward',{target})
       git(root,'merge','--ff-only','--no-overwrite-ignore',target)
       item.state = 'merged'
@@ -1052,8 +1100,15 @@ export async function run(root, config, invoke, {watch=false,signal,readConfig,a
     for (const item of status(root).filter(t => !t.external && t.state === 'running')) {
       // Crash between updating Git and recording success must not replay a merged ticket.
       let merged = false
-      if (config.delivery.mode === 'local' && oid(item.target)) {
-        try { git(root,'merge-base','--is-ancestor',item.target,'refs/heads/' + baseBranch); merged = true }
+      if (config.delivery.mode === 'local' && oid(item.target) && oid(item.integration?.base)) {
+        try {
+          const candidate = admission(root,item,signature(config),false)
+          verifyCheck(root,item,candidate,{phase:'integration-check',head:item.target,base:item.integration.base,expected:item.integration.check})
+          if (git(root,'show','-s','--format=%P',item.target).trim()!==item.integration.base+' '+item.head)
+            throw new Hold('Integration parents changed')
+          git(root,'merge-base','--is-ancestor',item.target,'refs/heads/' + baseBranch)
+          merged = true
+        }
         catch { /* require explicit retry */ }
       }
       item.state = item.stage = merged ? 'merged' : 'failed'

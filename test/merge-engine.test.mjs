@@ -1,6 +1,7 @@
 import './isolated-home.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -169,6 +170,43 @@ test('approval requires an unchanged candidate, rejection can retire a stale one
   git(root,'update-ref','refs/heads/'+item.branch,item.base)
   assert.throws(()=>decide(root,item.id,'approve',owner(item)))
   assert.equal(decide(root,item.id,'reject',owner(item)).state,'rejected')
+})
+
+test('legacy merge queue without bound plan evidence cannot enter integration',async t=>{
+  const root=repo(t,{legacy:true})
+  enqueue(root,ticket('legacy'))
+  const [candidate]=await run(root,manual,worker)
+  const queued=decide(root,candidate.id,'approve',owner(candidate))
+  const path=join(root,'.factory/state/runs/legacy/1/policy.json')
+  const policy=JSON.parse(readFileSync(path,'utf8'))
+  delete policy.basis
+  delete policy.evidenceVersion
+  const bytes=JSON.stringify(policy)
+  writeFileSync(path,bytes)
+  queued.merge.snapshot=createHash('sha256').update(bytes).digest('hex')
+  delete queued.planning
+  writeFileSync(join(root,'.factory/state/queue/legacy.json'),JSON.stringify(queued))
+  const [held]=await run(root,manual,refuse)
+  assert.equal(held.state,'held')
+  assert.match(held.error,/candidate acceptance evidence/)
+  assert.equal(git(root,'rev-parse','main'),candidate.base)
+  assert.equal(retry(root,candidate.id).state,'queued')
+})
+
+test('a failed scoped acceptance command blocks a green local candidate',async t=>{
+  const root=repo(t)
+  enqueue(root,ticket('one'))
+  const [candidate]=await run(root,manual,worker)
+  decide(root,candidate.id,'reject',owner(candidate))
+  const subject='two'
+  enqueue(root,ticket(subject))
+  const checked=await run(root,{...config,maxRepairs:0,acceptanceChecks:{
+    [subject]:{revision:candidate.planning.gate.digest,criteria:{AC1:[process.execPath,'-e','process.exit(1)']}}
+  }},worker)
+  const held=checked.find(item=>item.id===subject)
+  assert.equal(held.state,'held')
+  assert.match(held.error,/budget exhausted/)
+  assert.equal(git(root,'rev-parse','main'),candidate.base)
 })
 
 test('candidate checks cannot be changed during review', async t=>{

@@ -128,5 +128,12 @@ export function deliveryAdapter(root,{baseBranch,pipelines},exec=run,signal) {
     await driver.repairSource({sourceBranch,head,base})
     return {grant,repair}
   }
-  return {...driver,inspect,grant,reviewRepair}
+  async function operatorIdentity() {
+    const user = await api('user')
+    const name = gh ? user?.type==='User' && user.login
+      : user?.state==='active' && user.bot===false && user.username
+    check(allowed(name),'acceptance-operator')
+    return name
+  }
+  return {...driver,inspect,grant,reviewRepair,operatorIdentity}
 }

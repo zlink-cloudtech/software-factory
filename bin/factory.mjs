@@ -102,6 +102,8 @@ const HELP = `软件工厂 factory —— 项目命令在目标项目根目录�
   factory planning run [--watch]                         启用流水线时，建 Issue 后等待人工授权
   factory scan                                           扫描人工就绪的 Issue
   factory pipeline repair <PR> <head> <反馈文件绝对路径> [--resume <SHA> [--maintenance]]    私有反馈文件返修，维护者提案须有项目授权
+  factory pipeline acceptance <PR> <head> <base> <Issue revision> [--verified <AC> --reason <验证说明>]
+                                                        核验集成树与逐项验收。人工记录须在交互终端确认
   factory pipeline status                                查看开发任务与租约
   factory pipeline retry|cancel <key> <fence>             核对现场后恢复或取消
   factory development run                                拉取并执行一批开发任务
@@ -177,7 +179,7 @@ function loadConfig({ required = true, cwd = root } = {}) {
   for (const [label, v] of [['配置文件', config], ['本地配置', local]])
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label}必须是 JSON 对象`)
   if (Object.hasOwn(local,'pipelines') || (config.pipelines && ['issues','approval','merge','delivery',
-    'protectedPaths','check','checkEnv','checkTimeoutMs','baseBranch'].some(k=>Object.hasOwn(local,k))))
+    'protectedPaths','check','checkEnv','checkTimeoutMs','baseBranch','acceptanceChecks'].some(k=>Object.hasOwn(local,k))))
     throw Error('本地配置不能启用流水线或覆盖运行门禁')
   const result = { ...config, ...local }
   result.docs = docPolicy(result)
@@ -187,7 +189,7 @@ function loadConfig({ required = true, cwd = root } = {}) {
   if (result.delivery.autoMerge && (!deliveryPolicy(config).autoMerge ||
       JSON.stringify(mergePolicy(config)) !== JSON.stringify(result.merge) ||
       JSON.stringify(docPolicy(config)) !== JSON.stringify(result.docs) ||
-      ['protectedPaths','check','checkEnv','checkTimeoutMs'].some(k=>JSON.stringify(config[k])!==JSON.stringify(result[k]))))
+      ['protectedPaths','check','checkEnv','checkTimeoutMs','acceptanceChecks'].some(k=>JSON.stringify(config[k])!==JSON.stringify(result[k]))))
     throw Error('本地配置不能启用自动合并或改写自动合并门禁')
   if (deliveryPolicy(config).mode === 'pull-request') {
     if (result.delivery.mode !== 'pull-request') throw Error('本地配置不能取消项目的 PR 交付要求')

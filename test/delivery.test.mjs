@@ -206,6 +206,25 @@ test('withdrawal during advice stops delivery, failures require separate repair 
   assert.equal(s.writes.length,0)
 })
 
+test('acceptance is rechecked before merge and absent acceptance leaves authorized repair reachable',async t=>{
+  const s=gh(t)
+  let calls=0
+  s.options.acceptance=()=>{
+    calls++
+    return calls===1 ? {status:'verified'} : {status:'blocked',reason:'acceptance-failed'}
+  }
+  assert.equal((await s.scan()).reason,'acceptance-failed')
+  assert.equal(s.writes.length,0)
+  const repair={name:'factory:repair'}
+  s.pr.labels.push(repair)
+  s.events.push({...s.events[0],id:2,label:repair})
+  s.conclusion='failure'
+  s.node.commits.nodes[0].commit.statusCheckRollup.state='FAILURE'
+  assert.equal((await s.scan()).repair,'authorized')
+  assert.equal(calls,2)
+  assert.equal(s.writes.length,0)
+})
+
 test('read retries are bounded and diagnostics stay private',async t=>{
   const s=gh(t)
   s.responses['/pulls']=()=>{throw Object.assign(Error('private'),{stderr:'private HTTP 503'})}

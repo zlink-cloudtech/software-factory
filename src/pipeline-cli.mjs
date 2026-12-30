@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process'
 import {readFileSync,lstatSync} from 'node:fs'
 import {resolve,isAbsolute} from 'node:path'
 import {parseArgs} from 'node:util'
+import {createInterface} from 'node:readline/promises'
 import {control,pipelinePolicy} from './pipelines.mjs'
 import {createInvoker} from './invoke.mjs'
 import {ROLES} from './contract.mjs'
@@ -33,13 +34,17 @@ export function trustedProject(root,config) {
 
 export async function pipelineCommand(command,args,{root,loadConfig,loadTeam,signal,telemetry,print}) {
   const flags = {
-    pipeline:{resume:{type:'string'},maintenance:{type:'boolean'}},
+    pipeline:{resume:{type:'string'},maintenance:{type:'boolean'},
+      verified:{type:'string',multiple:true},reason:{type:'string'}},
     start:{scheduler:{type:'boolean'},roster:{type:'string'},port:{type:'string'},host:{type:'string'},cert:{type:'string'},key:{type:'string'}},
     worker:{id:{type:'string'},'token-file':{type:'string'},once:{type:'boolean'}},
   }
   const {values,positionals} = parseArgs({args,options:flags[command] ?? {},allowPositionals:true})
   if (values.maintenance) guard(positionals[0]==='repair' && values.resume,'Maintenance requires a repair checkpoint')
   if (values.resume!==undefined) guard(positionals[0]==='repair' && /^[0-9a-f]{40}$/.test(values.resume),'Expected a repair checkpoint SHA')
+  if (values.verified || values.reason!==undefined)
+    guard(positionals[0]==='acceptance' && values.verified?.length && values.reason?.trim() &&
+      values.reason.length<=2000 && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(values.reason),'Expected manual acceptance IDs and a short reason')
   const config = loadConfig()
   pipelinePolicy(config)
   const team = loadTeam(config.team ?? 'standard')
@@ -74,6 +79,31 @@ export async function pipelineCommand(command,args,{root,loadConfig,loadTeam,sig
     guard(/^[1-9][0-9]*$/.test(key) && /^[0-9a-f]{40}$/.test(fence),'Expected PR number and exact head')
     const result=await ctrl.repair(Number(key),fence,file(positionals[3]),values.resume,values.maintenance)
     if (result.status!=='repaired') process.exitCode=1
+    return print(result)
+  }
+  if (command==='pipeline' && action==='acceptance' && positionals.length===5) {
+    const [,number,head,base,revision] = positionals
+    guard(/^[1-9]\d*$/.test(number) && Number.isSafeInteger(Number(number)) &&
+      [head,base].every(value=>/^[a-f0-9]{40}$/.test(value)) && /^[a-f0-9]{64}$/.test(revision),
+    'Expected PR number, full head, integration base and Issue revision')
+    if (values.verified) {
+      guard(values.verified.every(id=>/^(?:AC[1-9]\d*|scope)$/.test(id)),'Invalid acceptance ID')
+      guard(process.stdin.isTTY && process.stderr.isTTY,'Manual acceptance requires a local interactive terminal')
+      const terminal = createInterface({input:process.stdin,output:process.stderr})
+      const confirm = 'acceptance '+number+' '+head.slice(0,12)
+      try {
+        const response = await terminal.question([
+          '确认已逐项复现并观察到预期结果 · '+values.verified.join(', '),
+          'PR '+number+' · 候选 '+head+' · 基线 '+base,
+          'Issue 修订 '+revision,
+          '验证说明 '+values.reason,
+          '确认请输入 '+confirm+'，其他输入取消\n> '
+        ].join('\n'))
+        guard(response===confirm,'已取消，未记录验收结果')
+      } finally { terminal.close() }
+    }
+    const result = await ctrl.accept(Number(number),head,base,revision,values)
+    if (result.status==='blocked') process.exitCode=1
     return print(result)
   }
   if (command==='pipeline' && ['retry','cancel'].includes(action) && positionals.length===3)

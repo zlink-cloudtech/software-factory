@@ -308,3 +308,58 @@ test('an independent review with a missing acceptance item cannot publish even a
   assert.equal(f.published.length,0)
   assert.deepEqual(f.roles,['tech','build','review'])
 })
+
+test('business acceptance binds real results and manual evidence to the current PR, Issue and integration base',operator,async t=>{
+  const row={...issue(1),body:'Goal: export\nScope: csv\n## Acceptance\n- AC1: exports orders\n- AC2: opens in the customer environment'}
+  const f=fixture(t,[row])
+  f.config.pipelines.delivery={reviewEvidence:true}
+  const invoke=f.options.invokeFor
+  f.options.invokeFor=(settings,team)=>async input=>{
+    const result=await invoke(settings,team)(input)
+    return input.role==='review' ? {text:JSON.stringify({head:input.head,findings:[],
+      coverage:['AC1','AC2'].map(id=>({id,status:'verified',evidence:'Export test exited with code 1'}))})} : result
+  }
+  f.config.acceptanceChecks={[row.key]:{revision:row.revision,criteria:{
+    AC1:[process.execPath,'-e','process.exit(1)']
+  }}}
+  await f.tick()
+  const receipt=f.confirm(), {number,head}=receipt
+  const sourceBranch=f.labels[0].branch
+  const ref={number,head,base:f.base,sourceBranch}
+  f.options.acceptanceRemote={read:async()=>({...ref,open:true}),baseTip:async()=>git(f.root,'rev-parse','main'),
+    operatorIdentity:async()=>'tester'}
+  await f.restart().deliver()
+  const gate=()=>f.guards.acceptance(ref)
+  assert.deepEqual(await gate(),{status:'needs-human',reason:'acceptance-missing',missing:['AC1','AC2'],revision:row.revision})
+  const collect=details=>f.restart().accept(number,head,f.base,row.revision,details)
+  assert.equal((await f.guards.acceptance(ref,{collect:true})).reason,'acceptance-failed')
+  assert.deepEqual((await gate()).failed,['AC1'])
+  await assert.rejects(collect({verified:['AC1'],reason:'attempted bypass'}),/manual acceptance IDs/)
+
+  f.config.acceptanceChecks[row.key].criteria.AC1=[process.execPath,'-e',
+    'if (!require("node:fs").readFileSync("feature","utf8").startsWith("issue-1-")) process.exit(1)']
+  await f.restart().deliver()
+  assert.equal((await gate()).reason,'acceptance-missing')
+  assert.deepEqual((await collect()).missing,['AC2'])
+  assert.equal((await collect({verified:['AC2'],reason:'Opened the exported order file in the fixture viewer.'})).status,'verified')
+  assert.equal((await gate()).status,'verified')
+  assert.equal((await f.guards.acceptance({...ref,head:'b'.repeat(40)})).reason,'acceptance-stale')
+  assert.equal((await f.guards.acceptance({...ref,queue:true})).reason,'acceptance-merge-queue')
+  row.revision='c'.repeat(64)
+  await assert.rejects(collect(),/Issue or base changed|current PR head and Issue revision/)
+  row.revision='a'.repeat(64)
+  git(f.root,'commit','--allow-empty','-m','base moved')
+  const latest=git(f.root,'rev-parse','main')
+  assert.equal((await gate()).reason,'acceptance-stale')
+  assert.equal((await f.guards.acceptance({...ref,base:latest})).reason,'acceptance-missing')
+  git(f.root,'merge','--no-ff','--no-edit',head)
+  const mergeCommit=git(f.root,'rev-parse','main')
+  f.receipts=[{...receipt,base:latest,mergeCommit}]
+  const [pending]=await f.restart().deliver()
+  assert.equal(pending.sync,'awaiting-acceptance')
+  assert.equal(f.status(1).state,'candidate')
+  f.options.acceptanceRemote.read=async()=>({...ref,open:false,mergeCommit})
+  await f.restart().accept(number,head,latest,row.revision,{verified:['AC2'],reason:'Replayed against the actual merged tree.'})
+  await f.restart().deliver()
+  assert.equal(f.status(1).state,'done')
+})
