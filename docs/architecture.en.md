@@ -42,12 +42,6 @@ Factory defines a delivery workflow that can be reused across mainstream agent h
 
 The Factory plugin reads and writes SQLite in the agent host process. The Factory CLI queries it in read-only mode in its own process. No database service is required. See [Local persistence](#local-storage).
 
-### Scope and evidence
-
-This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency.
-
-The refactoring baseline is `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b`.
-
 <a id="components"></a>
 
 ## Overall architecture
@@ -252,7 +246,7 @@ The table distinguishes rules for Factory to enforce, host capabilities and main
 
 ### Refactoring scope
 
-The [overview baseline](#context) is the starting point. The first release switches directly to the new runtime contract without a compatibility layer for earlier versions. New runs ignore old tickets, configuration, roles and generated artifacts. Maintainers should stop old processes, back up their data separately and remove previously installed presets. Installation will not take over or delete other packages.
+Migration starts from `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b`. The first release switches directly to the new runtime contract without a compatibility layer for earlier versions. New runs ignore old tickets, configuration, roles and generated artifacts. Maintainers should stop old processes, back up their data separately and remove previously installed presets. Installation will not take over or delete other packages.
 
 | Baseline implementation | Target owner and treatment |
 | --- | --- |
