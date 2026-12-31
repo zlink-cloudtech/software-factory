@@ -17,42 +17,65 @@
 
 ## Overview
 
-A developer opens a local Git project in DeepSeek Harness (DSH) Web, selects the one added preset, **Factory**, and asks to fix a date filter that drops the last day. The main session clarifies the boundary and calls Factory tools to break the request into tasks and verifiable acceptance criteria. The session initiates development, checks, independent review and any repairs. The developer can ask for progress or stop the work in the same conversation.
+Factory defines a delivery workflow that can be reused across mainstream agent hosts. A developer submits a request in a host session. Factory turns the request into verifiable acceptance criteria and advances the work in stages. In Figure 01, `Agents` abstracts the host capabilities Factory needs.
 
-**Delivery boundary**　A run starts with a clean worktree and leaves local changes for inspection. Factory can report `ready` only when the project check succeeds and an independent review provides supporting evidence for each criterion on the same candidate. For example, the reviewer must explain how the change includes the last day and excludes the next one. The project’s delivery process owns commits, pushes, merges and releases.
+**Delivery boundary**　A run starts with a clean worktree and leaves local changes for inspection. Factory can report `ready` only when the project check succeeds and an independent review provides supporting evidence for each criterion on the same candidate. The project maintainer decides whether to trust the project and its check scripts, prepares dependencies, reviews the local changes and decides whether to merge. The project’s delivery process owns commits, pushes, merges and releases.
+
+### System boundary
 
 ![System boundary](images/01-System-boundary.png)
 
 **Figure 01 · System boundary**　Orange denotes Agent hosts, grey an in-process plugin, green Factory tools and storage, and white the caller and project resources. The hollow UML arrows point to `Agents`, the host abstraction. DSH's solid border marks the implemented Web binding. Dashed borders mark Codex and Claude Code as hosts with no binding yet. Green arrows show calls or writes. Black dashed arrows show the CLI installing the plugin or reading local records for maintenance. The grey dashed line shows that the current plugin runs in the DSH process.
 
-`Local SQLite` represents database files on the same machine. The Factory plugin reads and writes them through `node:sqlite` in DSH's Node.js process. The Factory CLI opens them read-only in its own Node.js process. Files are grouped by worktree under the current user's home directory. No database service is required. See [Local persistence](#local-storage).
-
-| Boundary | Decisions it owns |
+| Node or boundary in the diagram | Responsibility |
 | --- | --- |
-| Agents | Selects the model, receives messages, manages parent and child sessions, and provides file access, sandboxing, cancellation and user interaction |
-| Factory plugin | Limits tools by role, determines the next step, verifies candidates and evidence, and records progress and stop reasons |
-| Factory CLI | Adds or removes the Web plugin, diagnoses configuration and reads local records. Developers submit requests in DSH |
-| Project maintainer | Decides whether to trust the project and its checks, prepares dependencies, inspects changes and decides whether to merge |
+| Codex | A host awaiting integration. Requires a Codex binding |
+| DSH | The integrated host. Developers enter through the Factory preset in DSH Web |
+| Claude Code | A host awaiting integration. Requires a Claude Code binding |
+| Developer | Submits requests, answers clarifying questions, checks progress or stops a run in the host session |
+| Agents | Selects models, receives messages, manages parent and child sessions, and provides file access, sandboxed execution, cancellation and user interaction |
+| Git worktree | The local worktree where the host edits files and runs project checks. It holds candidate changes for checks and review |
+| Factory CLI | Installs and removes the DSH Web plugin, diagnoses configuration and queries local run records in read-only mode |
+| DSH · Cordis | The plugin-loading environment inside the DSH process where the Factory plugin runs |
+| Factory plugin | Limits tools by role, applies workflow rules to determine the stage, verifies the candidate and acceptance evidence, and writes run records |
+| Local SQLite | Stores run state, events and lock files by worktree under the current user's home directory |
+
+The Factory plugin reads and writes SQLite in the agent host process. The Factory CLI queries it in read-only mode in its own process. No database service is required. See [Local persistence](#local-storage).
 
 ### Scope and evidence
 
-This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency. Factory is designed to reuse its workflow across mainstream Agent hosts such as DSH, Codex and Claude Code through a dedicated binding for each host. This version integrates only DSH Web.
+This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency.
 
-The refactoring baseline is `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b`. Host behavior was checked against `deepseek-harness@8b133e3a0462ac41375188a67742def1bd30c9b0` and the source shipped with `@deepseek-ai/dsh@0.3.0-rc.3`. Version `0.3.0-rc.3` defines the runtime contract.
-
-Tests with a scripted model in an isolated Web profile verified preset loading, session-specific tool filtering, native file writes, structured results and cancellation. These results cover only host behavior. They do not establish how well a real model completes tasks.
+The refactoring baseline is `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b`.
 
 <a id="components"></a>
 
 ## Overall architecture
 
-The CLI links the `src/dsh/` directory inside the npm package to DSH’s `web` profile. When the developer selects Factory, DSH composes tools and instructions in its process and creates child sessions on demand. Each step handles the current stage and returns to the main session. Factory has no polling worker between calls or separate process that keeps developing after DSH exits.
+At runtime, `Agents` represents the selected host. Factory assembles its tool entry point and host binding in that host process. The Factory plugin receives tool calls from the session and passes the current session’s host operations, Git workspace and run store to the Run service. The Run service advances at most one stage per call. Workflow rules determine the next state from the candidate, check receipts and independent review. The host performs edits and checks. Factory has no separate background process.
 
 ![Module dependencies](images/02-Module-dependencies.png)
 
-**Figure 02 · Module dependencies**　This diagram expands the runtime path. Green denotes Factory modules, orange the host and grey the plugin entry. Solid arrows represent calls. The grey dashed line places the plugin in the DSH process. Only Run store accesses the SQLite storage in Figure 01.
+**Figure 02 · Module dependencies**　The agent host process is on the left, the Factory CLI process is on the right, and the local configuration and resources used by both are in the middle. Solid green arrows show runtime calls and data access, solid black arrows show CLI diagnostics and read-only queries, and grey dashed arrows show composition or configuration. Each process loads the shared Git workspace and Run store modules separately. The host edits files and runs checks in the local worktree. Git workspace reads it to verify its state. Run store opens SQLite for read/write access in the plugin’s process and read-only access in the CLI process.
 
-### Installation and host bindings
+### Execution and gates
+
+| Unit | Inputs and outputs |
+| --- | --- |
+| Run service (`src/core/run.mjs`) | Checks the worktree, session ownership and revision. Records a stage start, requests one role or check and commits the state determined by the rules. Serializes execution per worktree |
+| Workflow rules (`src/core/`) | Computes the next stage from the stored plan, candidate identity and validated results. Checks acceptance coverage, test outcome, repair budget and terminal states. Pure rules have no access to the host, Git, files or databases |
+| Git workspace (`src/local/workspace.mjs`) | Inspects the Git baseline, index and file changes without writing. Computes candidate fingerprints and provides accessible files and diffs. Edits and checks go through host capabilities |
+| Run store (`src/local/store.mjs`) | Owns local SQLite records and locking outside the worktree. Saves state and events atomically and provides session recovery data and operational views |
+
+### Host integrations
+
+Each host provides its own entry point and binding. The binding provides session identity, tool permissions, isolated child sessions, structured results, clarification, cancellation and confined project checks. The Run service calls these capabilities through the operations it receives. The selected host manages the role sessions for each run. Missing capabilities stop the affected operation with a reason for the main session.
+
+#### DSH
+
+The current integration uses the Web profile for DeepSeek Harness (DSH). At installation, the Factory CLI uses DSH’s plugin manager to link and register the bundled `src/dsh/` plugin. Its configuration patch declares the Factory preset. Cordis loads the plugin when DSH loads the Web profile. With the preset selected, the plugin binds the current session on tool calls.
+
+For example, a developer opens a local Git project in DSH Web, selects **Factory**, and asks to fix a date filter that drops the last day. The main session calls Factory tools to clarify the date boundary. DSH creates child sessions as needed for implementation and independent review, and runs project checks under confinement. The reviewer should explain how the change includes the last day and excludes the next one. The developer can check progress or stop the run in the same session.
 
 DSH looks for bundles in its own installation first. An older package with the same name can shadow the profile link. The manifest in `src/dsh/package.json` therefore gives the bundled plugin a distinct name, `@zlink-cloudtech/software-factory-dsh`. The CLI checks the composed preset before installation and verifies the link target afterwards. Users install a single npm package.
 
@@ -64,22 +87,21 @@ DSH looks for bundles in its own installation first. An older package with the s
 
 The DSH registry loads the plugin tree eagerly. Multiple sessions share a preset generation. The plugin distinguishes callers by host-assigned or host-confirmed session identity. A single plugin-wide role variable would mix those sessions. The main session sees only workflow and question tools. Planning, implementation, review and repair each use a fresh native `spawn` child that inherits the parent’s preset generation. Children share project files and have separate contexts. Only implementation and repair have native `write` and `edit`.
 
-The plugin filters tools by session with `ctx.tools.setRoot` and checks identity, paths and permissions before dispatch with `ctx.tools.guard`. Prompts alone cannot enforce permissions. Unregistered children, expired bindings and remote working directories cannot operate on the project. Tool result events supply observations. Only the rules below decide workflow outcomes.
+The plugin filters tools by session with `ctx.tools.setRoot` and checks identity, paths and permissions before dispatch with `ctx.tools.guard`. Prompts alone cannot enforce permissions. Unregistered children, expired bindings and remote working directories cannot operate on the project. Tool result events supply observations. Factory rules decide workflow outcomes.
 
-### Execution and gates
+Host behavior was checked against `deepseek-harness@8b133e3a0462ac41375188a67742def1bd30c9b0` and the source shipped with `@deepseek-ai/dsh@0.3.0-rc.3`. Version `0.3.0-rc.3` defines the runtime contract.
 
-| Unit | Inputs and outputs |
-| --- | --- |
-| Run service (`src/core/run.mjs`) | Checks the worktree, session ownership and revision. Records a stage start, requests one role or check and commits the state determined by the rules. Serializes execution per worktree |
-| Workflow rules (`src/core/`) | Computes the next stage from the stored plan, candidate identity and validated results. Checks acceptance coverage, test outcome, repair budget and terminal states. Pure rules have no access to Cordis, Git, files or databases |
-| Git workspace (`src/local/workspace.mjs`) | Inspects the Git baseline, index and file changes without writing. Computes candidate fingerprints and provides accessible files and diffs. Edits and checks go through host capabilities |
-| Run store (`src/local/store.mjs`) | Owns local SQLite records and locking outside the worktree. Saves state and events atomically and provides session recovery data and operational views |
+Tests with a scripted model in an isolated Web profile verified preset loading, session-specific tool filtering, native file writes, structured results and cancellation. These results cover only host behavior. They do not establish how well a real model completes tasks.
 
-The run service receives bound operations. A new host would need to implement identity, tool restrictions, isolated execution, structured results, cancellation and confined checks within that host. Factory defines no cross-host agent roster or dispatch protocol. Missing capabilities stop the affected operation with a reason for the main session.
+The DSH integration requires the Web tool registry and local `spawn`. DSH `0.3.0-rc.3` declares a Node.js range of `^24.22.3 || >=26.13.1`.
+
+#### Codex and Claude Code
+
+These hosts are awaiting integration. Each needs its own binding to connect sessions, permissions and project checks to Factory.
 
 ### Deployment prerequisites
 
-The first version needs DSH Web with a tool registry and local `spawn`, Git, Node.js and a local disk. DSH `0.3.0-rc.3` declares Node.js `^24.22.3 || >=26.13.1`. The user works at the project root with dependencies prepared and `workspace-write` permissions. The project must provide an automated check that runs under confinement. The plugin neither installs project dependencies nor escalates permissions.
+The current implementation requires Git, Node.js and a local disk. The user works at the project root with dependencies prepared and `workspace-write` permissions. The project must provide an automated check that runs under confinement. Factory does not install project dependencies or escalate privileges.
 
 <a id="flows"></a>
 
@@ -156,7 +178,7 @@ The writer’s tool results supply actual paths and post-write contents. Factory
 
 ### Local persistence
 
-The run directory is `~/.software-factory/v1/<workspaceKey>/`. The key is the SHA-256 digest of the canonical worktree root. The directory and files are private to the current user. Switching branches in the same worktree retains the records. Moving the project or switching OS users selects a different record space.
+Run store opens the database files in the calling process using Node.js’s built-in `node:sqlite` module. The run directory is `~/.software-factory/v1/<workspaceKey>/`. The key is the SHA-256 digest of the canonical worktree root. The directory and files are private to the current user. Switching branches in the same worktree retains the records. Moving the project or switching OS users selects a different record space.
 
 - `lock.sqlite` holds a `BEGIN IMMEDIATE` write lock for one mutation across processes. Closing the connection releases the lock. There is no timeout-based inference that an owner died.
 - In `runs.sqlite`, the `runs` table stores resumable JSON snapshots and `events` appends records by run and revision. Stage start and settlement use separate short transactions. Readers can see the last committed state while a stage holds the worktree lock. Unrecognized formats, versions or integrity failures stop writes and preserve the existing data.

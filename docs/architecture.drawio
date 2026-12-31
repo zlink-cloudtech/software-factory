@@ -1,6 +1,6 @@
 <mxfile host="localhost" pages="4">
   <diagram id="zscactsp-arbe" name="01 System boundary">
-    <mxGraphModel dx="677" dy="439" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="713" dy="462" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -80,57 +80,145 @@
     </mxGraphModel>
   </diagram>
   <diagram id="a6imbo0i-qjvv" name="02 Module dependencies">
-    <mxGraphModel dx="752" dy="488" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="796" dy="516" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="host" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="DSH Web" vertex="1">
-          <mxGeometry height="52" width="146" x="42" y="60" as="geometry" />
+        <mxCell id="host-process" parent="1" style="rounded=1;arcSize=4;fillColor=none;dashed=1;dashPattern=5 4;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontSize=11;fontColor=#555555;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Agent host process" vertex="1">
+          <mxGeometry height="492" width="446" x="9" y="19" as="geometry" />
         </mxCell>
-        <mxCell id="frame" parent="1" style="rounded=1;fillColor=none;dashed=1;verticalAlign=top;align=left;spacingLeft=16;spacingTop=5;fontSize=10;fontColor=#555555;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Cordis" vertex="1">
-          <mxGeometry height="106" width="194" x="298" y="26" as="geometry" />
+        <mxCell id="maintenance-process" parent="1" style="rounded=1;arcSize=4;fillColor=none;dashed=1;dashPattern=5 4;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontSize=11;fontColor=#555555;strokeColor=#999999;whiteSpace=wrap;html=1;" value="CLI process" vertex="1">
+          <mxGeometry height="492" width="158" x="635" y="19" as="geometry" />
         </mxCell>
-        <mxCell id="plugin" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#f5f5f5;strokeColor=#999999;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Factory plugin" vertex="1">
-          <mxGeometry height="52" width="146" x="322" y="60" as="geometry" />
+        <mxCell id="agents" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#ffe6cc;strokeColor=#d79b00;whiteSpace=wrap;html=1;" value="Agents" vertex="1">
+          <mxGeometry height="46" width="116" x="25" y="78" as="geometry" />
         </mxCell>
-        <mxCell id="rules" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Workflow rules" vertex="1">
-          <mxGeometry height="52" width="146" x="602" y="60" as="geometry" />
+        <mxCell id="entry-plugin" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#f5f5f5;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Factory plugin" vertex="1">
+          <mxGeometry height="46" width="116" x="171" y="78" as="geometry" />
         </mxCell>
-        <mxCell id="binding" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="DSH bindings" vertex="1">
-          <mxGeometry height="52" width="146" x="42" y="226" as="geometry" />
+        <mxCell id="host-binding" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Host binding" vertex="1">
+          <mxGeometry height="46" width="116" x="25" y="210" as="geometry" />
         </mxCell>
-        <mxCell id="run" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Run service" vertex="1">
-          <mxGeometry height="52" width="146" x="322" y="226" as="geometry" />
+        <mxCell id="run-service" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Run service" vertex="1">
+          <mxGeometry height="46" width="116" x="171" y="210" as="geometry" />
         </mxCell>
-        <mxCell id="git" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Git workspace" vertex="1">
-          <mxGeometry height="52" width="146" x="602" y="226" as="geometry" />
+        <mxCell id="workflow-rules" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Workflow rules" vertex="1">
+          <mxGeometry height="46" width="116" x="326" y="210" as="geometry" />
         </mxCell>
-        <mxCell id="store" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Run store" vertex="1">
-          <mxGeometry height="52" width="146" x="322" y="392" as="geometry" />
+        <mxCell id="runtime-git" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Git workspace" vertex="1">
+          <mxGeometry height="46" width="116" x="326" y="326" as="geometry" />
         </mxCell>
-        <mxCell id="e60" edge="1" parent="1" source="host" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=none;strokeColor=#999999;dashed=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="plugin" value="«in process»">
+        <mxCell id="runtime-store" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Run store" vertex="1">
+          <mxGeometry height="46" width="116" x="326" y="445" as="geometry" />
+        </mxCell>
+        <mxCell id="host-profile" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#ffe6cc;strokeColor=#d79b00;whiteSpace=wrap;html=1;" value="Host profile" vertex="1">
+          <mxGeometry height="46" width="122" x="490" y="78" as="geometry" />
+        </mxCell>
+        <mxCell id="shared-git" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#ffffff;strokeColor=#000000;whiteSpace=wrap;html=1;" value="Git worktree" vertex="1">
+          <mxGeometry height="46" width="122" x="490" y="326" as="geometry" />
+        </mxCell>
+        <mxCell id="shared-sqlite" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Local SQLite" vertex="1">
+          <mxGeometry height="46" width="122" x="490" y="445" as="geometry" />
+        </mxCell>
+        <mxCell id="cli" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Factory CLI" vertex="1">
+          <mxGeometry height="46" width="116" x="657" y="78" as="geometry" />
+        </mxCell>
+        <mxCell id="cli-git" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Git workspace" vertex="1">
+          <mxGeometry height="46" width="116" x="657" y="326" as="geometry" />
+        </mxCell>
+        <mxCell id="cli-store" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Run store" vertex="1">
+          <mxGeometry height="46" width="116" x="657" y="445" as="geometry" />
+        </mxCell>
+        <mxCell id="dispatch" edge="1" parent="1" source="agents" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="entry-plugin" value="«tool call»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-32" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="invoke" edge="1" parent="1" source="entry-plugin" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.62;exitY=1;entryX=0.62;entryY=0;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="run-service" value="«invoke»">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e61" edge="1" parent="1" source="plugin" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=classic;strokeColor=#82b366;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="run" value="«invoke»">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e62" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=classic;strokeColor=#82b366;strokeWidth=2;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="binding" value="«delegate»">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e63" edge="1" parent="1" source="binding" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=classic;strokeColor=#82b366;strokeWidth=2;exitX=0.5;exitY=0;entryX=0.5;entryY=1;html=1;" target="host" value="«spawn or test»">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e64" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=classic;strokeColor=#82b366;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="git" value="«measure»">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e65" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=classic;strokeColor=#82b366;strokeWidth=2;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="store" value="«checkpoint»">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e66" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=classic;strokeColor=#82b366;strokeWidth=2;exitX=1;exitY=0.18;entryX=0;entryY=0.5;html=1;" target="rules" value="«decide»">
+        <mxCell id="compose" edge="1" parent="1" source="entry-plugin" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.2;exitY=1;entryX=0.72;entryY=0;dashed=1;strokeColor=#555555;endArrow=open;html=1;" target="host-binding" value="«compose»">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="535" y="235" />
-              <mxPoint x="535" y="86" />
+              <mxPoint x="194.2" y="153" />
+              <mxPoint x="108.52" y="153" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="host-operations" edge="1" parent="1" source="run-service" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="host-binding" value="«host operations»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-33" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="host-api" edge="1" parent="1" source="host-binding" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.31;exitY=0;entryX=0.31;entryY=1;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="agents" value="«host APIs»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="decide" edge="1" parent="1" source="run-service" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="workflow-rules" value="«decide»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-32" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="inspect-runtime" edge="1" parent="1" source="run-service" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.64;exitY=1;entryX=0;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="runtime-git" value="«inspect»">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="245.24" y="349" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="record" edge="1" parent="1" source="run-service" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.31;exitY=1;entryX=0;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="runtime-store" value="«lock and record»">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="206.96" y="468" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="runtime-git-read" edge="1" parent="1" source="runtime-git" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="shared-git" value="«read»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-12" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="runtime-sqlite-write" edge="1" parent="1" source="runtime-store" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="shared-sqlite" value="«read/write»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-32" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="installation" edge="1" parent="1" source="cli" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=1;entryY=0.5;dashed=1;strokeColor=#555555;endArrow=open;html=1;" target="host-profile" value="«configure»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-32" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="preset-entry" edge="1" parent="1" source="host-profile" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=1;entryY=0.5;dashed=1;strokeColor=#555555;endArrow=open;html=1;" target="entry-plugin" value="«plugin registration»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cli-git-inspect" edge="1" parent="1" source="cli" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.48;exitY=1;entryX=0.48;entryY=0;strokeColor=#333333;endArrow=classic;html=1;" target="cli-git" value="«inspect»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cli-store-query" edge="1" parent="1" source="cli" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#333333;endArrow=classic;html=1;" target="cli-store" value="«query»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-24" as="offset" />
+            <Array as="points">
+              <mxPoint x="783" y="101" />
+              <mxPoint x="783" y="468" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cli-git-read" edge="1" parent="1" source="cli-git" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#333333;endArrow=classic;html=1;" target="shared-git" value="«read»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-12" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="cli-sqlite-read" edge="1" parent="1" source="cli-store" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#333333;endArrow=classic;html=1;" target="shared-sqlite" value="«read-only»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-32" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="host-worktree" edge="1" parent="1" source="agents" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.56;exitY=0;entryX=0.5;entryY=0;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="shared-git" value="«edit and test»">
+          <mxGeometry relative="1" x="-0.45" as="geometry">
+            <Array as="points">
+              <mxPoint x="89.96" y="53" />
+              <mxPoint x="472" y="53" />
+              <mxPoint x="472" y="292" />
+              <mxPoint x="551" y="292" />
             </Array>
           </mxGeometry>
         </mxCell>
