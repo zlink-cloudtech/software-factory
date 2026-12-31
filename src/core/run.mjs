@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { limits, terminal } from '../contract.mjs'
 import { digest } from '../identity.mjs'
 import { abortIfNeeded, codeOf, ensure, failure, FactoryError } from './errors.mjs'
-import { blocked, decide, prepareStep, recoverable, validateInput } from './rules.mjs'
+import { blocked, clarificationAnswer, decide, prepareStep, questionOptions, recoverable, validateInput } from './rules.mjs'
 
 function baselineMatches(run, current) {
   const { head, branch, index } = run.baseline
@@ -43,8 +43,10 @@ function present(run, owner) {
       : ' 当前阻塞不支持恢复。人工核对现场后，可以请求单次授权关闭运行。'
   }
   return {
-    ok: true, owner: true, run: state, blocker, request: run.request,
-    question: run.question, plan: run.plan, candidate, command: run.command
+    ok: true, owner: true, run: state, blocker, question: run.question,
+    ...(run.stage === 'plan' && run.clarifications.length ? { clarification: run.clarifications.at(-1) } : {}),
+    ...(run.planningSkill ? { planningSkill: run.planningSkill } : {}),
+    request: run.request, plan: run.plan, candidate, command: run.command
   }
 }
 
@@ -52,7 +54,8 @@ function newRun(owner, request, workspace, before) {
   return {
     schema: 1, id: randomUUID(), owner, revision: 0, createdAt: new Date().toISOString(),
     request, stage: 'plan', baseline: before.baseline, fingerprint: before.fingerprint,
-    command: workspace.start(before), plan: null, question: null, clarifications: [],
+    command: workspace.start(before), testsFirst: workspace.requiresTestsFirst(before),
+    plan: null, draft: null, question: null, clarifications: [],
     candidates: [], pending: null, block: null
   }
 }
@@ -75,6 +78,30 @@ async function restore(run, host, workspace, signal, tx) {
   return tx.commit({ ...run, stage, pending: null, block: null }, { kind: 'resumed', stage })
 }
 
+async function clarify(run, host, workspace, signal, tx) {
+  ensure(await matches(workspace, run, signal), 'DRIFT')
+  const question = typeof run.question === 'string'
+    ? { field: 'scope', header: 'Clarify scope', text: run.question, options: [] }
+    : run.question
+  const id = run.id + '-q' + (run.clarifications.length + 1)
+  const options = questionOptions(question)
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(limits.approvalMs)])
+  const reply = await host.ask({
+    id, question: question.text, header: question.header, detail: question.field,
+    ...(options.length ? { options } : {}), multiSelect: false
+  }, deadline)
+  abortIfNeeded(signal)
+  ensure(!deadline.aborted, 'CLARIFY_UNANSWERED')
+  const answer = clarificationAnswer(id, options, reply)
+  ensure(await matches(workspace, run, signal), 'DRIFT')
+  host.assertLocal()
+  abortIfNeeded(signal)
+  return tx.commit({
+    ...run, stage: 'plan', question: null,
+    clarifications: [...run.clarifications, { id, question, answer }]
+  }, { kind: 'clarified', stage: 'clarify' })
+}
+
 async function executeStage(current, signal, tx, workspace, host) {
   const { stage } = current
   const before = await workspace.snapshot(signal).catch(e => {
@@ -90,7 +117,8 @@ async function executeStage(current, signal, tx, workspace, host) {
   const pending = { stage, child, at: new Date().toISOString() }
   abortIfNeeded(signal)
   host.assertLocal()
-  const run = tx.commit({ ...current, pending }, { kind: 'started', stage, child })
+  const run = tx.commit({ ...current, testsFirst: current.testsFirst ?? workspace.requiresTestsFirst(before), pending },
+    { kind: 'started', stage, child })
   const start = performance.now()
   const execution = AbortSignal.any([signal, AbortSignal.timeout(stage === 'check' ? limits.checkMs : limits.roleMs)])
   const stats = { denied: 0 }
@@ -159,7 +187,8 @@ export function runService({ workspace, store, sessionId, host }) {
       if (run.pending) {
         return tx.commit(blocked(run, 'INTERRUPTED'), { kind: 'blocked', stage: run.stage, reason: 'INTERRUPTED' })
       }
-      const current = prepareStep(run, args.answer)
+      if (run.stage === 'clarify') return clarify(run, host, workspace, signal, tx)
+      const current = prepareStep(run)
       return executeStage(current, signal, tx, workspace, host)
     })
     return present(updated, owner)

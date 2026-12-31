@@ -1,6 +1,6 @@
 {
   "name": "@zlink-cloudtech/software-factory",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "One DSH Web preset for planning, building and independently reviewing local Git changes",
   "type": "module",
   "engines": {
@@ -23,6 +23,7 @@
     "bin/factory.mjs",
     "src/dsh/cordis.patch.yml",
     "src/dsh/package.json",
+    "src/dsh/skills/factory-delivery/SKILL.md",
     "src/**/*.mjs",
     "teams/factory.json",
     "docs/**/*.md",

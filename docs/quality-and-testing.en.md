@@ -50,6 +50,8 @@ The exercise intentionally implements the wrong operation first and adds a negat
 
 A second exercise has the build child write files and then submit an oversized summary. DSH must reject the summary and the following write attempt before ending the child session. The same child resubmits only its summary, with exactly one successful write per file. Factory records a single candidate, the check passes and a separate child reviews it. The run reaches `ready` with `matches=true`.
 
+The second exercise also sends scripted answers through DSH’s actual question service. Skipping the first question ends the turn and keeps the question pending. It appears again only after a request to continue. Factory binds the valid answer to the specification field by question ID and reuses the draft and project source when replanning. The same exercise attempts a production edit first and requires Factory to deny it. One test write and one production edit then succeed in that order.
+
 GitHub’s `Check and pack` runs Node.js 22 and 24 on Ubuntu and macOS, checking the installed manual and CLI. The macOS Node.js 24 job also exercises the real host. `lint` reports separately. Installation of the real host requires npm access. The exercise uses isolated local data.
 
 ## Manual checks before release and remaining gaps

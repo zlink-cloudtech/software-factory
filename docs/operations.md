@@ -98,6 +98,9 @@ git diff
 | `CAPABILITY_MISSING`、`SANDBOX` | 修复宿主配置或沙箱条件。保持受限权限，禁止切换到无约束执行。按中断流程核对后再决定是否恢复 |
 | `DRIFT`、`WRITE_MISMATCH`、`NO_CHANGE`、`BAD_RESULT`、`REVIEW_INCOMPLETE`、`CLEANUP_FAILED`、`REPAIR_LIMIT`、`CLARIFY_LIMIT` | 保留文件，复核冲突、证据或清理状态。这些阻塞不能直接重试。确认现场后可请求关闭 |
 | `AUTH_REQUIRED`、`NOT_RECOVERABLE` | 未获得单次授权或该状态不支持恢复。不要让模型推断同意。核对 DSH 的授权策略和实际运行状态 |
+| `CLARIFY_UNANSWERED` | 问题和规格草稿保持待答。需要重新显示原问题时，在原会话明确要求继续 |
+| `SPEC_REQUIRED` | 旧版已成形的计划缺少新版规格。检查保留的文件后，可以请求授权关闭旧运行 |
+| `TESTS_FIRST` | 当前实现没有保留计划中的回归测试改动。核对测试先行要求和工作树，保留文件后按阻塞流程处理 |
 | `STORAGE` | 停止相关操作，核对磁盘、权限、数据库对和备份。不要新建空库替换原文件 |
 
 **恢复**　在原会话说明“我已核对工作树和进程，请申请恢复这次中断”。核对弹窗中的操作、运行 ID 和版本，再决定是否单次授权。恢复只把阶段置回待执行，随后才能继续。

@@ -96,12 +96,14 @@ The main session continues with the run ID and revision returned by Factory. One
 | Stage | Evidence and next step |
 | --- | --- |
 | Start | Require a clean local worktree, a baseline commit and an available check entry. Reserve the worktree for this run, bind the main session, record the baseline commit, branch, index and worktree fingerprint, then enter `plan` |
-| Plan `plan` | A read-only child inspects the project and returns tasks and numbered acceptance criteria. A business decision leads to `clarify`. The main session asks the user and supplies the answer for replanning. A complete plan leads to `build` |
-| Build `build` | A fresh child changes the project and tests. Factory verifies the changes, records the candidate fingerprint and enters `check` |
+| Plan `plan` | A read-only child inspects the project and drafts a specification using the packaged delivery skill. A business decision leads to `clarify`. Factory shows the recorded question through DSH and carries the answer and draft into replanning. Validated sections, traceable sources and an acceptance mapping lead to `build` |
+| Build `build` | A fresh child changes the project and tests according to the acceptance mapping. If the worktree root's `AGENTS.md` explicitly requires tests first, Factory permits writes to other files after confirming that at least one planned regression test was written. Factory verifies the changes, records the candidate fingerprint and enters `check` |
 | Check `check` | The host executes the project check selected from the baseline. Only a successful normal exit leads to `review`. An ordinary test failure leads to `repair`. Sandbox failures, timeouts or file changes stop progress |
 | Review `review` | A fresh read-only child reads the candidate diff and supplies a verdict and evidence per criterion ID. Findings lead to `repair`. Only full acceptance on the fingerprint that passed the check leads to `ready` |
 | Repair `repair` | A new child addresses the failure. Factory verifies the changes and updates the fingerprint, invalidating previous checks and reviews. Return to `check` and request a fresh review on success. A run allows at most two repairs |
 | Finish | `ready` applies only to the candidate at that point. The main session reports changed files, acceptance evidence and the check outcome. Later edits preserve historical records but cannot inherit the old verdict |
+
+The tests-first gate checks write order. Check receipts and independent review establish whether the test ran and reproduced the original defect.
 
 On every ordinary advance, after acquiring the worktree lock and before executing the stage, Factory compares the baseline commit, branch, index and worktree fingerprint with the last recorded values. Any mismatch puts the run in `blocked` and preserves the previous record and files.
 
@@ -130,11 +132,15 @@ For example, the check passes but the reviewer notices that no test covers 23:59
 | Object | Stored data | Invariant |
 | --- | --- | --- |
 | Run | Run ID, main session ID digest, request summary, clarifications, baseline, check entry, stage, revision, pending attempt and blocker | Each durable change increments `revision`. Only `ready` and `closed` release the reservation |
-| Plan | Tasks and acceptance criteria `{id, text}` | IDs are unique. The plan freezes on entering implementation. No plan takes effect during clarification |
+| Plan | Goal, scope, non-goals, sources and assumptions, verifiable acceptance criteria and tasks referencing criterion IDs | IDs are unique and tasks and criteria cover each other. Clarification retains the draft and answers bound to a field and question ID. The plan freezes on entering implementation |
 | Candidate | Round, writer session ID digest, changed files and fingerprint | The first round is 1. Each valid repair adds a round. Earlier rounds remain for traceability |
 | Check | Check entry, candidate fingerprint, exit code and duration | Only a normal host-reported exit counts. A nonzero exit can inform a repair |
 | Review | Reviewer session ID digest, candidate fingerprint, per-criterion decision and evidence, findings and verdict | Each criterion ID appears exactly once. Review must be independent of the writer. Only a pass for the current candidate counts |
 | Event | Run ID, revision, time, kind, attempted stage, resulting stage, candidate round, reason code, duration and denied tool count. Completed checks and reviews also record an exit code or verdict | Ordered by revision within a run. Each state commit appends one event. A monotonic clock measures stage duration. Timestamps locate events in time |
+
+A finalized specification includes at least one traceable fact from a file read by the planning session, a fact retained from a recorded draft, or a bundled official reference. The host and independent review verify factual accuracy and test quality. Records from the previous version remain queryable, and unfinished runs can still close with authorization. A previous run with no finalized specification can replan under the new contract. An existing plan from the previous version cannot satisfy the new implementation gate.
+
+Factory stores the planning skill's name, specification contract version and content digest. Where an integration has a bundled official reference, the specification binds the host discovery path, criterion ID and verification method. A repository-scoped Codex skill uses the repository's `.agents/skills`. An explicitly global-only installation uses the documented `$HOME/.agents/skills`. Acceptance verifies skill discovery in the target Codex host, for example by checking the skill name and path through App Server `skills/list`. After recording the specification, Factory requires project check and independent review receipts to establish the result.
 
 Operational queries separate current run states from past attempts. Pending attempts form a subset of active runs. Only attempts with a recorded duration contribute to stage timings. A nonzero exit on the last check still counts as a failed check when it leads to `REPAIR_LIMIT`. This preserves the blocking reason and makes rework visible even after a successful delivery.
 
@@ -158,17 +164,19 @@ The run directory is `~/.software-factory/v1/<workspaceKey>/`. The key is the SH
 
 ### Main session tools
 
-The preset ID is `software-factory` and its display name is `Factory`. The main session accepts a conversational request and can use DSH’s `ask_user_question`. These are model-facing contracts. Users describe the outcome they want.
+The preset ID is `software-factory` and its display name is `Factory`. The main session accepts a conversational request. When clarification is pending, Factory calls DSH’s question service using the recorded wording, options and field. These are model-facing contracts. Users describe the outcome they want.
 
 | Tool | Parameters | Result and limits |
 | --- | --- | --- |
 | `factory_start` | `request` | Records a request summary and returns the run ID, revision and `plan`. An unfinished run prompts a status lookup |
 | `factory_status` | None | Reads the latest run for this worktree. The owner can retrieve the plan and next step. Other sessions get only a summary to identify the reservation and request closure |
-| `factory_step` | `id`, `revision` and, only during `clarify`, a required `answer` | Advances the current stage. A clarification informs replanning and grants no authority. The main session cannot specify the target stage, check outcome or approval |
+| `factory_step` | `id` and `revision` | Advances the current stage. Clarification uses the original DSH answer. The main session cannot supply an answer, target stage, check outcome or approval |
 | `factory_resume` | `id`, `revision` | After inspection and one-time DSH authorization, restores a recoverable interruption to its pending stage. Execution requires another step |
 | `factory_close` | `id`, `revision` | Closes an unfinished run after one-time DSH authorization. Another Factory main session in the same worktree can initiate closure. Finished records cannot change |
 
 Mutating tools reject unknown fields. Stable reason codes distinguish invalid input, stale revisions, busy worktrees, drift, missing capabilities and failed gates. Read the latest revision before retrying. Only DSH supplies session identity, working directory, cancellation signal and `approval.request` outcome.
+
+A clarification answer must match the pending question ID and contain either one offered choice or nonempty free text. Factory binds the original answer to the corresponding specification field. On an empty answer, dismissal or timeout, Factory keeps the pending question, draft and run revision, and stops the current advance. It shows the question again only after the user explicitly asks to continue.
 
 ### Role and host contracts
 
@@ -176,7 +184,7 @@ DSH bindings obtain the local root from `ctx.workingDirectory` and start native 
 
 | Role | Available operations | Submission via `structured_output` |
 | --- | --- | --- |
-| Planning | `factory_files`, `read` | A clarification question or a nonempty list of tasks and acceptance criteria |
+| Planning | `factory_files`, `read` | A draft specification with a clarification question, or a complete specification with an acceptance mapping |
 | Implementation and repair | Planning reads plus `write` and `edit`. Repair also has candidate diffs | A change summary. Factory compares writes observed through `tools/result` with the files |
 | Review | Planning reads and `factory_diff` | A decision and concrete evidence for each criterion ID, plus outstanding findings. Factory verifies that all candidate diffs were read before computing the verdict |
 

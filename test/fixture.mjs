@@ -7,7 +7,15 @@ import { storeFor } from '../src/local/store.mjs'
 import { workspaceAt } from '../src/local/workspace.mjs'
 import { digest } from '../src/identity.mjs'
 
-export const plan = { question: '', tasks: ['Fix addition', 'Test it'], criteria: [{ id: 'A', text: 'Add both operands' }] }
+export const planReadPaths = new Set(['sum.js'])
+export const plan = {
+  questions: [],
+  spec: { goal: 'Fix addition', scope: ['Arithmetic'], nonGoals: ['Other operators'],
+    facts: [{ source: 'sum.js', text: 'The function currently subtracts.' }], assumptions: [], hostChecks: [] },
+  tasks: [{ text: 'Fix addition and test it', criteria: ['A'] }],
+  criteria: [{ id: 'A', text: 'Add both operands', verify: 'The project test verifies the sum' }],
+  testPaths: ['sum.test.js']
+}
 export const review = { evidence: [{ id: 'A', satisfied: true, reason: 'sum.js adds a and b.' }], findings: [] }
 export function checked(exitCode = 0) {
   return { exitCode, signal: null, timedOut: false, aborted: false,
@@ -54,7 +62,7 @@ export function scenario(t, changes = {}) {
       const { run, view, childId } = ctx
       const child = digest(childId)
       children.push({ stage: run.stage, child })
-      if (run.stage === 'plan') return { child, output: structuredClone(plan) }
+      if (run.stage === 'plan') return { child, output: structuredClone(plan), readPaths: planReadPaths }
       if (run.stage === 'review') return { child, output: structuredClone(review), inspected: new Set(['sum.js']) }
       const after = 'module.exports = (a, b) => a + b\n' + '\n'.repeat(run.candidates.length)
       view.allow('sum.js', true)
