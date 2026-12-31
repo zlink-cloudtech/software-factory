@@ -6,6 +6,8 @@
 
 Factory separates records by OS user and Git worktree. Except for installation and removal, run these operations from the target worktree root as the user running DSH. Submit development and recovery requests in the **Factory** session.
 
+Run `factory help` for a command overview, or run `factory help install` or `factory install --help` for a command's usage and options. You can also specify the full subcommand, as in `factory help docs check`. For commands that support JSON, `factory --json status` and `factory status --json` are equivalent.
+
 <a id="profile"></a>
 
 ## Check installation and removal scope
