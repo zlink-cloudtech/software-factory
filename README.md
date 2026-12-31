@@ -7,11 +7,12 @@
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
 [![DSH Web](https://img.shields.io/badge/DSH_Web-0.3.0--rc.3-18665d)](docs/architecture.md#components)
+[![CI](https://github.com/zlink-cloudtech/software-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zlink-cloudtech/software-factory/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
 
-**在 DSH Web 选择 Factory，说出需求，最后拿到一份经过检查和独立评审的本地改动。**
+**在 DeepSeek Harness（DSH）Web 里交付一份经过项目检查和独立评审的本地改动。**
 
-Factory 给 DeepSeek Harness（DSH）增加一个预设。主会话与你澄清需求，调用原生子会话拆分任务、修改代码、评审和修复。你可以随时问进度、停止工作，并决定是否提交。
+在 **Factory** 会话里描述需求，主会话会与你确认预期，并安排子会话实现、评审和修复。只有项目检查和独立评审都通过，且对应同一份改动，运行才会进入 `ready`。改动留在本地 Git 工作树，由你复核和提交。
 
 [快速开始](#start) · [试做一次修改](#example) · [检查结果](#result) · [用户手册](docs/guide/README.md)
 
@@ -19,11 +20,20 @@ Factory 给 DeepSeek Harness（DSH）增加一个预设。主会话与你澄清�
 
 ## 快速开始
 
-第 0 迭代面向单机和可信的本地 Git 项目。准备 Git、npm、pnpm、Node.js `^24.22.3 || >=26.13.1` 和通过 npm 安装的 `@deepseek-ai/dsh@0.3.0-rc.3`。先在 DSH 配好支持工具调用的模型。本版使用 DSH 的 `workspace-write` 模式，项目检查需要完整的本地沙箱。
+### 1. 准备环境
 
-在本仓库根目录执行下面的命令。从当前源码打包可避免安装到旧版。安装到独立目录后，当前终端会优先使用这份 `factory`。
+- Git、npm、可直接执行的 `pnpm`，以及 Node.js `^24.22.3 || >=26.13.1`。
+- 通过 npm 安装的 `@deepseek-ai/dsh@0.3.0-rc.3`，并在 DSH 中配置支持工具调用的模型。
+
+> [!IMPORTANT]
+> 请使用可信的本地 Git 项目。Factory 会以 DSH 的 `workspace-write` 权限运行项目检查，宿主须能完整执行本地沙箱约束。
+
+### 2. 安装并预演
+
+在软件工厂源码根目录执行。以下命令会打包当前检出的版本，将它安装到独立目录，并将这份 `factory` 放到当前终端 `PATH` 的最前面。
 
 ```sh
+node --version
 dsh --version
 pnpm --version
 prefix="$HOME/.local/share/software-factory/mvp"
@@ -35,7 +45,9 @@ factory --version
 factory install dsh --dry-run
 ```
 
-核对 DSH 和工厂版本，确认预演通过后再装配。若报告 `PROFILE_CONFLICT`，先按[运行手册](docs/operations.md#profile)核对原有插件。
+### 3. 装配 DSH Web
+
+预演通过后，用启动 Web 时所用的同一个 `DSH_HOME` 装配预设。若报告 `PROFILE_CONFLICT`，先按[运行手册](docs/operations.md#profile)核对原有插件。
 
 ```sh
 factory install dsh
@@ -47,7 +59,7 @@ factory install dsh
 
 ## 试做一次修改
 
-用一个临时仓库体验全过程。示例里的加法函数误用了减号，测试应先失败。已有可信项目且工作树干净时，可以直接进入项目根目录，跳到 `factory doctor`。
+用一个临时仓库体验全过程。若已有可信项目，确认依赖已就绪、已有基线提交且工作树干净后，可以直接在项目根目录运行 `factory doctor`。
 
 ```sh
 demo="$(mktemp -d)"
@@ -58,16 +70,18 @@ printf '%s\n' 'module.exports = (a, b) => a - b' > sum.js
 printf '%s\n' 'require("node:assert/strict").equal(require("./sum")(2, 1), 3)' > sum.test.js
 git add package.json sum.js sum.test.js
 git -c user.name=Demo -c user.email=demo@example.invalid -c commit.gpgSign=false commit -qm "Add failing example"
+npm test
 ```
+
+示例里的加法函数误用了减号。此时 `npm test` 应失败，报告实际值为 1、预期值为 3。确认后继续启动项目会话。
 
 ```sh
-factory doctor
-dsh web
+factory doctor && dsh web
 ```
 
-诊断应显示 DSH 已装配、项目检查入口为 `npm test`、本地记录可用。打开这个项目，选择 **Factory**，直接告诉它想改什么。
+示例项目的诊断应显示 DSH 已装配、检查入口为 `npm test`、本地记录可用。在 DSH Web 中为该项目新建会话，选择 **Factory**，确认权限为 `workspace-write`，然后发送以下需求。
 
-> 修好加法。现在 2 加 1 得到 1，应该得到 3。保留原有测试，再补一个负数用例。请完成检查和独立评审。
+> 修好加法。现在 2 加 1 得到 1，应该得到 3。保留原有测试，再加一个用例验证 -2 加 1 得到 -1。请完成检查和独立评审。
 
 <a id="result"></a>
 
@@ -82,7 +96,7 @@ npm test
 factory status --json
 ```
 
-预期加法测试通过，`run.stage` 为 `ready`，`matches` 为 `true`。用 `git status` 核对新增文件，未跟踪文件的内容需要单独查看。提交和合并由你决定。
+两条加法用例都应通过。`run.stage` 为 `ready` 且 `matches` 为 `true` 时，验收记录对应当前改动。用 `git status` 找到新增文件并单独查看内容，再决定是否提交。
 
 若收到澄清问题，在原会话回答。遇到 `blocked` 时保留现场，先查[停止原因与恢复方式](docs/operations.md#recovery)。
 
