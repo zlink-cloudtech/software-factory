@@ -119,7 +119,9 @@ Host binding adapts the Agent host to the Run service. Factory defines when to s
 
 Adapters use `outputs[stage]` in the [role output contract](../src/contract.mjs) to constrain `delegate` output. Factory validates `check` receipts using `validateCheck` in the [check rules](../src/core/rules.mjs).
 
-Before dispatch, `delegate` registers permissions for the child session’s identity, role and worktree. It forwards cancellation or timeout to host execution. Once it obtains a child handle, the adapter handles cleanup and then revokes the child session’s permissions, including when cleanup fails.
+Before dispatch, `delegate` registers permissions for the child session’s identity, role and worktree. The Run service sets an execution deadline for each role stage. The current limit is 10 minutes, including child session startup and waiting for the result. If the user cancels the current tool call or the role stage reaches that deadline, the `signal` passed to `delegate` tells the adapter to stop the task. The adapter gives the same signal to the host when starting the child session.
+
+Once the host has returned an object that controls the child session, the adapter responds to a stop signal by asking the host to end the child session. It waits for the child session to report how it ended and for the cleanup attempt to finish. The adapter also cleans up after normal completion. Before it exits, the adapter removes the permissions registered for that dispatch, including when startup or cleanup fails.
 
 For example, when implementation begins, the Run service records the stage start and calls `delegate`. The binding starts that stage's child session. Tool guards restrict write paths, and tool results record actual writes. The child submits a structured result. After host cleanup, the Run service verifies that the Git changes match the observed writes, and Workflow rules decide whether the run can advance to checks. If the host lacks a required capability or child cleanup fails, the binding returns an error and the Run service marks the stage as blocked.
 
