@@ -9,9 +9,10 @@
 | Page | Title | Section |
 | --- | --- | --- |
 | 01 | [System boundary](images/01-System-boundary.png) | [Overview](#context) |
-| 02 | [Module dependencies](images/02-Module-dependencies.png) | [Overall architecture](#components) |
-| 03 | [Delivery sequence](images/03-Delivery-sequence.png) | [Key flows](#flows) |
-| 04 | [Evidence model](images/04-Evidence-model.png) | [Data model](#data) |
+| 02 | [Domain architecture](images/02-Domain-architecture.png) | [Domain architecture view](#domain-view) |
+| 03 | [Module dependencies](images/03-Module-dependencies.png) | [Technical architecture view](#technical-view) |
+| 04 | [Delivery sequence](images/04-Delivery-sequence.png) | [Key flows](#flows) |
+| 05 | [Evidence model](images/05-Evidence-model.png) | [Data model](#data) |
 
 <a id="context"></a>
 
@@ -26,7 +27,7 @@ Factory defines a delivery workflow that can be reused across mainstream agent h
 | Term | Meaning in this document |
 | --- | --- |
 | Agent host | The agent runtime environment that hosts the Factory plugin, sessions and tool execution. The developer submits requests in a host session. The host selects models, manages the main session and role-specific child sessions, and provides tool permissions, sandboxing and user interaction. The host performs edits and checks in the designated worktree. Factory defines the stage order and acceptance criteria. The host carries out the work and enforces its permissions. |
-| `Agents` | The host abstraction in Figures 01 and 02. It represents the host capabilities that Factory requires. An integrated host provides the main session and role-specific child sessions for a run. |
+| `Agents` | The host abstraction in Figures 01 and 03. It represents the host capabilities that Factory requires. An integrated host provides the main session and role-specific child sessions for a run. |
 | Host binding | The host adapter that the Factory plugin creates for the current tool call. It connects session, permission, constrained execution and user interaction capabilities to the Run service. See [Host binding design](#host-binding). |
 
 ### System boundary
@@ -54,19 +55,52 @@ The Factory plugin reads and writes SQLite in the agent host process. The Factor
 
 ## Overall architecture
 
-At runtime, `Agents` represents the selected host. Factory assembles its tool entry point and host binding in that host process. The Factory plugin receives tool calls from the session and passes the current session’s host operations, Git workspace and run store to the Run service. The Run service advances at most one stage per call. Workflow rules determine the next state from the candidate, check receipts and independent review. The host performs edits and checks. Factory has no separate background process.
+<a id="domain-view"></a>
 
-![Module dependencies](images/02-Module-dependencies.png)
+### Domain architecture view
 
-**Figure 02 · Module dependencies**　The agent host process is on the left, the Factory CLI process is on the right, and local configuration and resources are in the middle. Solid green arrows show runtime calls and data access, solid black arrows show CLI diagnostics and read-only queries, and dashed grey arrows show plugin composition or configuration.
+A run starts with a developer request. Factory turns it into a specification with acceptance criteria and implementation tasks. Implementation or repair produces a local candidate change. Project checks and independent review each provide acceptance evidence for the same candidate. The deliverable is the local change and its evidence for the project maintainer to inspect.
+
+#### Roles
+
+A role defines the work to perform in a stage, the worktree permissions it needs, and the result it hands off. The main session collects the request, asks Factory to advance the run, and reports the result. Factory assigns a role based on the current stage, and each role execution uses a separate child session. See the [Factory role configuration](../teams/factory.json) for the role definitions.
+
+| Role | Worktree access | Output |
+| --- | --- | --- |
+| Planning `plan` | Read-only | Verifies project facts and defines the specification, acceptance criteria and corresponding implementation tasks. Submits a draft and a clarifying question when the developer must make a decision |
+| Implementation `build` | Authorized writes | Changes the code and tests according to the specification to produce a candidate change |
+| Review `review` | Read-only | Independently inspects the candidate diff and reports a verdict and evidence for each criterion, along with actionable findings |
+| Repair `repair` | Authorized writes | Addresses a failed check or review finding to produce the next candidate for checks |
+
+The host runs the project checks and supplies the actual check receipts. The developer answers clarification questions, and the project maintainer decides whether to merge the local changes.
+
+#### Delivery flow
+
+![Domain architecture](images/02-Domain-architecture.png)
+
+**Figure 02 · Domain architecture**　Green activities are performed by roles, orange marks the project checks run by the host, white marks activities involving the developer, and grey marks workflow decisions or states. Solid arrows show the handoff order. Square brackets indicate branch conditions, and guillemets label what is handed off.
+
+Implementation starts after the specification passes validation. When planning raises a decision, the developer answers before planning resumes. The candidate goes through project checks first and proceeds to independent review after the checks pass. Factory reports `ready` only when a successful check receipt and an independent review that confirms every acceptance criterion is met refer to the same candidate.
+
+When a project check completes normally with a nonzero exit code or a completed independent review requests changes, Factory assigns repair while attempts remain. The repaired candidate goes through project checks again and proceeds to a new independent review after the checks pass. A run allows at most two repairs and enters `blocked` if another repair is needed after the allowance is exhausted. See [Key flows](#flows) for interruptions and manual recovery.
+
+<a id="technical-view"></a>
+
+### Technical architecture view
+
+The Factory plugin and Host binding implement the domain roles through child sessions and tool permissions. Run service initiates each stage. Workflow rules determine whether to advance based on check receipts, review evidence and candidate identity. Git workspace verifies the candidate change, and Run store preserves run state and evidence. The selected host performs edits and project checks. The Factory plugin and Run service respond to tool calls from the main session inside that host process. Each call advances at most one stage.
+
+![Module dependencies](images/03-Module-dependencies.png)
+
+**Figure 03 · Module dependencies**　The agent host process is on the left, the Factory CLI process is on the right, and local configuration and resources are in the middle. Solid green arrows show runtime calls and data access, solid black arrows show CLI diagnostics and read-only queries, and dashed grey arrows show plugin composition or configuration.
 
 `Agents` sends tool calls to the Factory plugin. The plugin assembles the Host binding, which the Run service uses to call host operations. The Run service applies Workflow rules to advance each stage. The host edits the Git worktree and runs project checks. Git workspace reads the worktree to verify its state. The Factory CLI manages plugin registration through the Host profile. Each process loads Git workspace and Run store separately and opens the same worktree’s Local SQLite files through Run store. The host side reads and writes, and the CLI side opens the files read-only.
 
-### Component design
+#### Component design
 
 <a id="host-binding"></a>
 
-#### Host binding
+##### Host binding
 
 Host binding adapts the Agent host to the Run service. Factory defines when to start role work or a project check and how to accept the result. Creating child sessions, limiting tool permissions, running sandboxed commands and asking the user questions require the current host's interfaces. Those interfaces and result formats can differ between hosts. The binding keeps these differences in the host integration so each host can use the same stage order and acceptance rules.
 
@@ -84,35 +118,35 @@ Before dispatching a child session, `delegate` registers tool permissions for it
 
 For example, when implementation begins, the Run service records the stage start and calls `delegate`. The binding starts that stage's child session. Tool guards restrict write paths, and tool results record actual writes. The child submits a structured result. After host cleanup, the Run service verifies that the Git changes match the observed writes, and Workflow rules decide whether the run can advance to checks. If the host lacks a required capability or child cleanup fails, the binding returns an error and the Run service marks the stage as blocked.
 
-#### Run service
+##### Run service
 
 The Run service (`src/core/run.mjs`) advances the workflow within a tool call. When advancing a run, it verifies session ownership and run revision under the Run store worktree lock. Before dispatching a role or check, it verifies the worktree and records the stage start. After receiving the result, it verifies the worktree again, passes the result to Workflow rules and saves the next state. Separate start and outcome commits let Factory identify an unfinished stage after a process exits.
 
-#### Workflow rules
+##### Workflow rules
 
 Workflow rules (`src/core/rules.mjs`) compute the next state from the saved plan, current candidate and validated results. They check acceptance coverage, project check results, review evidence and the repair limit. A run can enter `ready` only when a successful check and an independent review satisfying all acceptance criteria refer to the same candidate. Rules operate on supplied data. The respective modules handle host calls, Git reads and persistence.
 
-#### Git workspace
+##### Git workspace
 
 Git workspace (`src/local/workspace.mjs`) inspects the baseline commit, branch, index and file changes in read-only mode. Its snapshots and fingerprints let the Run service detect workspace drift and verify candidate consistency. It also supplies controlled file lists and diffs to role sessions and worktree diagnostics to the CLI. The host edits files and runs project checks in the Git worktree.
 
-#### Run store
+##### Run store
 
 Run store (`src/local/store.mjs`) locates records by the canonical worktree root. Writers acquire the cross-process worktree lock, and each commit atomically saves the recoverable state and its event. The read path supplies current state, history and aggregate metrics. Readers can see the latest committed record while a stage runs. The host and CLI load this module separately.
 
-#### Local SQLite
+##### Local SQLite
 
 Each worktree with run records has two local SQLite database files outside the worktree. `runs.sqlite` contains run snapshots and stage events. `lock.sqlite` provides cross-process exclusion for writes. The host process reads and writes through Run store, and the CLI process uses the same module for read-only queries. The calling process opens the database with `node:sqlite`. See [Local persistence](#local-storage) for directory and transaction details.
 
-#### Factory CLI
+##### Factory CLI
 
 The CLI (`bin/factory.mjs`, `src/cli/`) runs in a separate process. Installation and removal use the host's plugin manager to update registration in the Host profile. Diagnostics use Git workspace to inspect project state and Run store to query status, history and metrics. The host session initiates workflow advances, role execution and authorization requests.
 
-### Host integrations
+#### Host integrations
 
-Each host implements the Host binding in Figure 02 through its own tool entry point and manages role sessions for the current run. Missing capabilities stop the affected operation with a reason for the main session.
+Each host implements the Host binding in Figure 03 through its own tool entry point and manages role sessions for the current run. Missing capabilities stop the affected operation with a reason for the main session.
 
-#### DSH
+##### DSH
 
 The current integration uses the Web profile for DeepSeek Harness (DSH). At installation, the Factory CLI uses DSH’s plugin manager to link and register the bundled `src/dsh/` plugin. Its configuration patch declares the Factory preset. Cordis loads the plugin when DSH loads the Web profile. With the preset selected, the plugin binds the current session on tool calls.
 
@@ -136,11 +170,11 @@ Tests with a scripted model in an isolated Web profile verified preset loading, 
 
 The DSH integration requires the Web tool registry and local `spawn`. DSH `0.3.0-rc.3` declares a Node.js range of `^24.22.3 || >=26.13.1`.
 
-#### Codex and Claude Code
+##### Codex and Claude Code
 
 These hosts are awaiting integration. Each needs its own binding to connect sessions, permissions and project checks to Factory.
 
-### Deployment prerequisites
+#### Deployment prerequisites
 
 The current implementation requires Git, Node.js and a local disk. The user works at the project root with dependencies prepared and `workspace-write` permissions. The project must provide an automated check that runs under confinement. Factory does not install project dependencies or escalate privileges.
 
@@ -154,9 +188,9 @@ The current implementation requires Git, Node.js and a local disk. The user work
 
 The main session continues with the run ID and revision returned by Factory. One call starts at most one role or one check. The stored state determines the next step. The user does not supply roles, scripts or commands. If the model stops between stages, the user can say “continue” in the original session to pick up from the record.
 
-![Delivery sequence](images/03-Delivery-sequence.png)
+![Delivery sequence](images/04-Delivery-sequence.png)
 
-**Figure 03 · Delivery sequence**　Orange denotes the host and green the Factory modules. Solid arrows show calls and dashed arrows show returns. The diagram omits the preset entry and Git reads. The loop represents successive calls from the DSH main session. It pauses for user input or a blocker. The interruption return assumes the host can still finish cleanup.
+**Figure 04 · Delivery sequence**　Orange denotes the host and green the Factory modules. Solid arrows show calls and dashed arrows show returns. The diagram omits the preset entry and Git reads. The loop represents successive calls from the DSH main session. It pauses for user input or a blocker. The interruption return assumes the host can still finish cleanup.
 
 | Stage | Evidence and next step |
 | --- | --- |
@@ -190,9 +224,9 @@ For example, the check passes but the reviewer notices that no test covers 23:59
 
 ### Runs, candidates and evidence
 
-![Evidence model](images/04-Evidence-model.png)
+![Evidence model](images/05-Evidence-model.png)
 
-**Figure 04 · Evidence model**　Green denotes data managed by Factory. The filled diamond marks the owner of a record. Numbers indicate multiplicity. A run can have several candidates, each with its own check and review. Interrupted attempts produce events without occupying the slot for a completed result.
+**Figure 05 · Evidence model**　Green denotes data managed by Factory. The filled diamond marks the owner of a record. Numbers indicate multiplicity. A run can have several candidates, each with its own check and review. Interrupted attempts produce events without occupying the slot for a completed result.
 
 | Object | Stored data | Invariant |
 | --- | --- | --- |
