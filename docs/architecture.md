@@ -95,7 +95,7 @@ Factory 插件在 Agent 宿主进程内读写 SQLite，Factory CLI 在自己的�
 
 **图 03 · 模块依赖**　左侧是 Agent 宿主进程，右侧是 Factory CLI 进程，中间是本机配置和资源。绿色实线表示运行期调用与数据访问，黑色实线表示 CLI 诊断与只读查询，灰色虚线表示插件登记、配置或接口实现，空心三角指向 Host binding 接口。
 
-`Agents` 将主会话的工具调用交给 Factory plugin。插件为本次调用创建实现 Host binding 接口的 Host adapter，再通过 `runService({ workspace, store, sessionId, host })` 传入该适配器。Run service 通过 `host` 调用图中的五项操作，并按 Workflow rules 推进阶段。宿主负责编辑 Git worktree 和运行项目检查，Git workspace 只读核验工作树。Factory CLI 通过 Host profile 管理插件登记。两个进程分别加载 Git workspace 和 Run store，并通过 Run store 打开同一工作树对应的 Local SQLite。宿主侧读写，CLI 侧只读。
+`Agents` 将主会话的工具调用交给 Factory plugin。插件为本次调用创建一个实现 Host binding 接口的适配器，图中标为 `adapter`。插件将同一个适配器作为 `host` 交给 Run service。Run service 通过该绑定调用宿主操作，并按 Workflow rules 推进阶段。宿主负责编辑 Git worktree 和运行项目检查，Git workspace 只读核验工作树。Factory CLI 通过 Host profile 管理插件登记。两个进程分别加载 Git workspace 和 Run store，并通过 Run store 打开同一工作树对应的 Local SQLite。宿主侧读写，CLI 侧只读。
 
 #### 组件设计
 
@@ -105,21 +105,23 @@ Factory 插件在 Agent 宿主进程内读写 SQLite，Factory CLI 在自己的�
 
 Host binding 是 Run service 与 Agent 宿主之间的适配层。工厂定义何时发起岗位任务或项目检查，也定义如何验收结果。创建子会话、限制工具权限、运行沙箱命令和向用户提问，则需要使用当前宿主提供的接口。各宿主的接口和结果格式可能不同。绑定把这些差异收在宿主接入层，使各宿主复用同一套阶段顺序和验收规则。
 
-**关联与装配**　当前设计采用宿主入口装配和调用级依赖注入。每个接入 Factory 的宿主都需要提供自己的工具入口并实现同一组 Host binding 操作。主会话调用工具时，该入口根据宿主提供的会话身份、当前工具调用和已核对的工作树根目录创建绑定，再通过 `runService({ workspace, store, sessionId, host })` 的 `host` 参数传给核心。工具入口选择该宿主的适配器实现，Run service 直接使用入口传入的绑定对象。适配对象只在本次工具调用内使用，后续推进时重新装配。宿主自己的注册机制负责加载插件、预设和工具入口。岗位子会话使用本次派发登记的权限。
+**关联与装配**　主会话调用工具时，宿主的工具入口选择适配器实现，根据当前会话、工具调用和已核对的工作树创建绑定，再将它作为 `host` 交给 Run service。每次工具调用都建立自己的绑定。宿主通过自己的注册机制加载插件、预设和工具入口。岗位子会话只使用本次派发登记的权限。
 
-**接口定义**　`host` 是一个绑定到当前调用的 JavaScript 操作对象。`assertLocal` 同步校验，其余操作异步完成并接收取消信号。Run service 根据当前阶段调用这些操作，并核验返回的结果。
+**接口定义**　Host binding 提供下表中的操作。Run service 在派发岗位和项目检查前核对本地执行条件，按当前阶段选择操作并核验返回结果。正在进行的操作可以收到停止通知。
 
-| 操作签名 | 输入约束与返回结果 |
+| 操作 | 输入约束与返回结果 |
 | --- | --- |
-| `assertLocal()` | 核对当前会话的工作目录和 `workspace-write` 策略根目录都指向已绑定的本地工作树，并确认文件和命令执行器声明支持沙箱。校验失败抛出 `CAPABILITY_MISSING` |
-| `delegate({ run, childId, view, signal, stats })` | 按 `run.stage` 派发指定子会话。`view` 提供工作树访问与写入核验，`stats` 记录拒绝计数。返回符合岗位模式的 `output` 和 `childId` 的摘要 `child`。规划与评审分别使用 `readPaths` 和 `inspected` 路径集合，规划还可返回 `planningSkill` |
-| `check(command, signal)` | 在指定工作树的沙箱内执行工厂选定的检查。执行前须证实沙箱约束生效。返回项目检查的 `exitCode`、`sandbox` 和中断字段 `timedOut`、`aborted`、`signal`，可附带故障提示 `hints`。正常退出的非零结果仍提供检查回执 |
-| `ask(question, signal)` | 在原主会话显示工厂给定的问题和可选项。返回包含一项答复的 `answers`。Run service 核对问题 ID，读取 `selected` 中的单个选项，或在 `selected` 为空时读取 `custom` 自由文本 |
-| `confirm(action, runSummary, signal)` | 在当前宿主中请求操作员授权一次 `resume` 或 `close`。请求关联当前调用及运行摘要中的 ID 和版本，返回宿主的授权结果，由 Run service 核验是否为 `allowed-once` |
+| `assertLocal` | 核对当前会话的工作目录和 `workspace-write` 策略根目录都指向已绑定的本地工作树，并确认文件和命令执行器声明支持沙箱。校验失败时报告 `CAPABILITY_MISSING` |
+| `delegate` | 按运行阶段和子会话身份派发岗位。工作树视图用于限制访问和核验写入，拒绝次数单独记录。返回符合岗位契约的结果和子会话标识的摘要。规划返回已读路径，可附规划技能。评审返回已核验路径 |
+| `check` | 在指定工作树的沙箱内执行工厂选定的检查命令。执行前须证实沙箱约束生效。检查回执包含退出码、沙箱状态、是否超时或取消，以及终止命令的系统信号（如有）。回执可附故障提示。正常退出的非零结果仍提供回执 |
+| `ask` | 在原主会话显示工厂给定的问题和可选项，返回一项答复。Run service 核对问题身份，只接受一个选项，或未选择选项时填写的自由文本 |
+| `confirm` | 在当前宿主中请求操作员授权一次恢复或关闭。请求关联当前调用及运行摘要中的标识和版本。Run service 核验宿主是否返回单次授权 |
 
-适配器按[岗位结果契约](../src/contract.mjs)中的 `outputs[stage]` 约束 `delegate` 的输出。工厂按[检查规则](../src/core/rules.mjs)中的 `validateCheck` 校验 `check` 回执。
+适配器按[岗位结果契约](../src/contract.mjs)约束各阶段的岗位结果。工厂按[检查规则](../src/core/rules.mjs)核验检查回执。
 
-`delegate` 在派发前按子会话身份、岗位和工作树登记权限。取消或超时会传给宿主执行。取得子会话句柄后，适配器负责清理，并在清理尝试结束后撤销该子会话的权限登记，清理失败时也会撤销。
+派发前，适配器按子会话身份、岗位和工作树登记工具权限。Run service 为单个岗位阶段设定 10 分钟的时限，包含启动子会话和等待结果。用户取消当前工具调用，或岗位阶段达到时限时，Run service 经适配器通知宿主停止本次派发。该通知在子会话启动和运行期间都有效。
+
+子会话启动后，如果收到停止通知，适配器会请宿主结束该子会话，并等待宿主报告结束状态和清理结果。正常完成时也会清理。适配器结束本次操作前会移除权限登记，即使子会话启动失败或清理报错。
 
 例如，进入实现阶段时，Run service 先记录阶段开始，再调用 `delegate`。绑定启动该阶段的子会话，由工具守卫限制写入路径，并通过工具结果记录实际写入。子会话提交结构化结果，宿主完成清理后，Run service 核对 Git 变化是否与写入记录一致，再由 Workflow rules 决定能否进入检查阶段。如果宿主缺少所需能力或无法完成子会话清理，绑定返回相应错误，Run service 将阶段记为阻塞。
 
