@@ -63,7 +63,7 @@ A run starts with a developer request. Factory turns it into a specification wit
 
 #### Roles
 
-A role defines the work to perform in a stage, the worktree permissions it needs, and the result it hands off. The main session collects the request, asks Factory to advance the run, and reports the result. Factory assigns a role based on the current stage, and each role execution uses a separate child session. See the [Factory role configuration](../teams/factory.json) for the role definitions.
+A role defines the work to perform in a stage, the worktree permissions it needs, and the result it hands off. The main session collects the request, asks Factory to advance the run, and reports the result. Factory assigns a role based on the current stage, and each role execution uses a separate child session. The four roles share a single Factory preset. At runtime, Factory reads each role’s task prompt and allowed tools from the [bundled role definitions](../teams/factory.json).
 
 | Role | Worktree access | Output |
 | --- | --- | --- |
