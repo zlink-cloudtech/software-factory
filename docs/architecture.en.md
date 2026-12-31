@@ -104,17 +104,21 @@ The Factory plugin and Host binding implement the domain roles through child ses
 
 Host binding adapts the Agent host to the Run service. Factory defines when to start role work or a project check and how to accept the result. Creating child sessions, limiting tool permissions, running sandboxed commands and asking the user questions require the current host's interfaces. Those interfaces and result formats can differ between hosts. The binding keeps these differences in the host integration so each host can use the same stage order and acceptance rules.
 
-The Factory plugin creates an adapter for each tool call from the main session. It holds the current main session, the verified local worktree root and the host call context. The Run service selects the operation for the current stage from the table below.
+**Association and assembly**　The design uses assembly at the host entry point and call-scoped dependency injection. Every host that integrates with Factory must provide its own tool entry point and implement the same Host binding operations. When the main session calls a tool, the entry point builds the binding from the host-provided session identity, current tool call and verified worktree root. It passes the binding as `host` to `runService({ workspace, store, sessionId, host })`. The tool entry point selects the adapter implementation for its host. The Run service uses the binding object supplied by the entry point directly. The adapter lives for that tool call and is assembled again on the next call. Each host's own registration mechanism loads its plugins, presets and tool entry points. A role child session uses the permissions registered for that dispatch.
 
-Before dispatching a child session, `delegate` registers tool permissions for its identity, role and worktree. Cancellation or timeout is forwarded to host execution. Once it has a child session handle, the adapter attempts cleanup before returning. The `finally` block in `delegate` then removes that child's permission registration, even if cleanup fails.
+**Interface definition**　`host` is a JavaScript object of operations bound to the current call. `assertLocal` verifies synchronously. The remaining operations are asynchronous and accept a cancellation signal. The Run service calls the operation for the current stage and validates its result.
 
-| Run service call | Host binding responsibility and result |
+| Operation signature | Input constraints and result |
 | --- | --- |
-| `assertLocal` | Verifies that the current session's working directory and its `workspace-write` policy root both match the specified local worktree, and that the file and command executors advertise sandbox support |
-| `delegate` | Starts an isolated child session for the current role, grants role-specific tool permissions, and collects the structured result and relevant access records |
-| `check` | Runs a harmless probe and validates its sandbox enforcement receipt before running the Factory-selected project check in the specified worktree. Returns exit status, the sandbox receipt and interruption flags |
-| `ask` | Shows the saved clarification question in the original main session and returns the user's answer for the Run service to verify and record |
-| `confirm` | Uses the host to request one-time operator authorization to resume or close a run, then returns the response to the Run service for verification |
+| `assertLocal()` | Verifies that the current session’s working directory and its `workspace-write` policy root match the bound local worktree, and that file and command executors advertise sandbox support. Throws `CAPABILITY_MISSING` if verification fails |
+| `delegate({ run, childId, view, signal, stats })` | Dispatches the specified child for `run.stage`. The `view` governs worktree access and write verification. The `stats` object tracks denials. Returns `output` matching the role schema and `child` as a digest of `childId`. Planning and review use the path sets `readPaths` and `inspected` respectively. Planning may also return `planningSkill` |
+| `check(command, signal)` | Runs the Factory-selected project check in the worktree sandbox. Verifies sandbox enforcement before execution. Returns the project check’s `exitCode`, `sandbox` and interruption fields `timedOut`, `aborted` and `signal`, with optional failure `hints`. A normal nonzero exit still produces a check receipt |
+| `ask(question, signal)` | Shows the Factory-provided question and options in the original main session. Returns `answers` containing one response. The Run service checks the question ID and reads one choice from `selected`, or free text from `custom` if `selected` is empty |
+| `confirm(action, runSummary, signal)` | Asks an operator through the current host to authorize one `resume` or `close` operation. The request is tied to the current call and the run ID and revision in the summary. Returns the host’s authorization result for the Run service to check for `allowed-once` |
+
+Adapters use `outputs[stage]` in the [role output contract](../src/contract.mjs) to constrain `delegate` output. Factory validates `check` receipts using `validateCheck` in the [check rules](../src/core/rules.mjs).
+
+Before dispatch, `delegate` registers permissions for the child session’s identity, role and worktree. It forwards cancellation or timeout to host execution. Once it obtains a child handle, the adapter handles cleanup and then revokes the child session’s permissions, including when cleanup fails.
 
 For example, when implementation begins, the Run service records the stage start and calls `delegate`. The binding starts that stage's child session. Tool guards restrict write paths, and tool results record actual writes. The child submits a structured result. After host cleanup, the Run service verifies that the Git changes match the observed writes, and Workflow rules decide whether the run can advance to checks. If the host lacks a required capability or child cleanup fails, the binding returns an error and the Run service marks the stage as blocked.
 
@@ -148,7 +152,7 @@ Each host implements the Host binding in Figure 03 through its own tool entry po
 
 ##### DSH
 
-The current integration uses the Web profile for DeepSeek Harness (DSH). At installation, the Factory CLI uses DSH’s plugin manager to link and register the bundled `src/dsh/` plugin. Its configuration patch declares the Factory preset. Cordis loads the plugin when DSH loads the Web profile. With the preset selected, the plugin binds the current session on tool calls.
+The current integration uses the Web profile for DeepSeek Harness (DSH). At installation, the Factory CLI uses DSH’s plugin manager to link and register the bundled `src/dsh/` plugin. Its configuration patch declares the Factory preset. Cordis loads the plugin when DSH loads the Web profile. With the preset selected, the plugin [assembles the DSH binding as described below](#dsh-host-binding).
 
 For example, a developer opens a local Git project in DSH Web, selects **Factory**, and asks to fix a date filter that drops the last day. The main session calls Factory tools to clarify the date boundary. DSH creates child sessions as needed for implementation and independent review, and runs project checks under confinement. The reviewer should explain how the change includes the last day and excludes the next one. The developer can check progress or stop the run in the same session.
 
@@ -158,7 +162,21 @@ DSH looks for bundles in its own installation first. An older package with the s
 | --- | --- |
 | Factory CLI (`bin/factory.mjs`, `src/cli/`) | Uses DSH’s plugin manager for installation and removal. Checks for conflicts in a temporary profile before installation and verifies registration and link ownership. Diagnostics read configuration. Run queries use Run store |
 | Factory plugin (`src/dsh/cordis.patch.yml`, `src/dsh/plugin.mjs`) | Declares one `@deepseek-ai/dsh-agent-preset` combining project instructions, file tools, questions and Factory tools. Registration stays in the preset scope and preserves the default preset, model and permissions |
-| DSH bindings (`src/dsh/`) | Adapts the current session, directory, cancellable children and sandboxed checks. Returns the next step and evidence summary to the main session. Binds role instructions and permissions |
+| DSH bindings (`src/dsh/bindings.mjs`, `src/dsh/roles.mjs`) | Implements the five Host binding operations and maintains role child session permissions and execution records |
+
+<a id="dsh-host-binding"></a>
+
+###### DSH Host binding
+
+When Cordis loads the Factory preset, `apply(ctx)` creates `scope = roleScope(ctx)` for that preset generation and adds Factory tools through `ctx.tools.register`. On a main-session tool call, `src/dsh/plugin.mjs` reads `exec.agent.session` and the local working directory. It creates the call’s adapter with `bindHost(ctx, scope, exec, workspace.root)` and passes it as `host` to the Run service. The adapter looks up DSH’s native `spawn` provider when dispatching a role.
+
+| Common operation | DSH implementation |
+| --- | --- |
+| `assertLocal` | `scope.local` uses `ctx.workingDirectory` and `ctx.sandboxPolicy.resolve` to verify the local root, policy and executor capabilities |
+| `delegate` | Checks capabilities such as structured results and delegation depth limits through `ctx.subagents.getProvider('spawn')` and starts a child with an output schema through `ctx.subagents.startActivation`. Waits for the result, cleans up the handle and releases the child session’s permissions |
+| `check` | Uses `ctx.shell.resolve` and `ctx.shell.execute` to run the sandbox probe and confined project check in the worktree. Verifies and converts the receipt |
+| `ask` | Calls `ctx.userQuestions.ask` to display one clarification question in the original main session |
+| `confirm` | Calls `ctx.approval.request` to request one-time authorization using the current tool name and `callId` |
 
 The DSH registry loads the plugin tree eagerly. Multiple sessions share a preset generation. The plugin distinguishes callers by host-assigned or host-confirmed session identity. A single plugin-wide role variable would mix those sessions. The main session sees only workflow and question tools. Planning, implementation, review and repair each use a fresh native `spawn` child that inherits the parent’s preset generation. Children share project files and have separate contexts. Only implementation and repair have native `write` and `edit`.
 
