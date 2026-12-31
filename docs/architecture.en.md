@@ -23,18 +23,20 @@ A developer opens a local Git project in DeepSeek Harness (DSH) Web, selects the
 
 ![System boundary](images/01-System-boundary.png)
 
-**Figure 01 · System boundary**　Orange denotes the host, grey an in-process plugin, green Factory tools and storage, and white the caller and project resources. Green arrows show calls or writes. Black dashed arrows show the CLI installing the plugin or reading local records for maintenance. The grey dashed line shows where the plugin runs.
+**Figure 01 · System boundary**　Orange denotes Agent hosts, grey an in-process plugin, green Factory tools and storage, and white the caller and project resources. The hollow UML arrows point to `Agents`, the host abstraction. DSH's solid border marks the implemented Web binding. Dashed borders mark Codex and Claude Code as hosts with no binding yet. Green arrows show calls or writes. Black dashed arrows show the CLI installing the plugin or reading local records for maintenance. The grey dashed line shows that the current plugin runs in the DSH process.
+
+`Local SQLite` represents database files on the same machine. The Factory plugin reads and writes them through `node:sqlite` in DSH's Node.js process. The Factory CLI opens them read-only in its own Node.js process. Files are grouped by worktree under the current user's home directory. No database service is required. See [Local persistence](#local-storage).
 
 | Boundary | Decisions it owns |
 | --- | --- |
-| DSH Web | Selects the model, receives messages, manages parent and child sessions, and provides file access, sandboxing, cancellation and user interaction |
+| Agents | Selects the model, receives messages, manages parent and child sessions, and provides file access, sandboxing, cancellation and user interaction |
 | Factory plugin | Limits tools by role, determines the next step, verifies candidates and evidence, and records progress and stop reasons |
 | Factory CLI | Adds or removes the Web plugin, diagnoses configuration and reads local records. Developers submit requests in DSH |
 | Project maintainer | Decides whether to trust the project and its checks, prepares dependencies, inspects changes and decides whether to merge |
 
 ### Scope and evidence
 
-This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency. Other hosts can reuse the workflow rules. This version integrates only DSH Web.
+This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency. Factory is designed to reuse its workflow across mainstream Agent hosts such as DSH, Codex and Claude Code through a dedicated binding for each host. This version integrates only DSH Web.
 
 The refactoring baseline is `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b`. Host behavior was checked against `deepseek-harness@8b133e3a0462ac41375188a67742def1bd30c9b0` and the source shipped with `@deepseek-ai/dsh@0.3.0-rc.3`. Version `0.3.0-rc.3` defines the runtime contract.
 
@@ -149,6 +151,8 @@ Operational queries separate current run states from past attempts. Pending atte
 The baseline includes the `HEAD` commit, branch reference and a digest of Git index entries. Factory takes tracked changes and non-ignored new files reported by Git, orders them by relative path and records their type, executable bit and raw byte digest. These details and the baseline form a SHA-256 fingerprint. Recalculation reads file contents so a same-name, same-size edit changes the fingerprint. This version accepts only ordinary text file changes within the permitted scope.
 
 The writer’s tool results supply actual paths and post-write contents. Factory compares changes during the stage with the final observed write digests. Factory supplies the fingerprint for checks and reviews. The model cannot set it. Dependency directories, ignored artifacts, external services and environment variables fall outside the fingerprint. Matching fingerprints establish candidate consistency at observation points. They cannot establish a reproducible test environment.
+
+<a id="local-storage"></a>
 
 ### Local persistence
 

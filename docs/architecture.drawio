@@ -1,29 +1,29 @@
 <mxfile host="localhost" pages="4">
   <diagram id="zscactsp-arbe" name="01 System boundary">
-    <mxGraphModel dx="713" dy="462" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="677" dy="439" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="frame" parent="1" style="rounded=1;fillColor=none;dashed=1;verticalAlign=top;align=left;spacingLeft=16;spacingTop=5;fontSize=10;fontColor=#555555;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Cordis" vertex="1">
-          <mxGeometry height="106" width="194" x="283" y="201" as="geometry" />
+        <mxCell id="frame" parent="1" style="rounded=1;fillColor=none;dashed=1;verticalAlign=top;align=left;spacingLeft=16;spacingTop=5;fontSize=10;fontColor=#555555;strokeColor=#999999;whiteSpace=wrap;html=1;" value="DSH · Cordis" vertex="1">
+          <mxGeometry height="106" width="194" x="283" y="325" as="geometry" />
         </mxCell>
         <mxCell id="user" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Developer" vertex="1">
-          <mxGeometry height="52" width="146" x="40" y="46" as="geometry" />
+          <mxGeometry height="52" width="146" x="40" y="182" as="geometry" />
         </mxCell>
-        <mxCell id="dsh" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="DSH Web" vertex="1">
-          <mxGeometry height="52" width="146" x="307" y="46" as="geometry" />
+        <mxCell id="dsh" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Agents" vertex="1">
+          <mxGeometry height="52" width="146" x="307" y="182" as="geometry" />
         </mxCell>
         <mxCell id="tree" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Git worktree" vertex="1">
-          <mxGeometry height="52" width="146" x="574" y="46" as="geometry" />
+          <mxGeometry height="52" width="146" x="574" y="182" as="geometry" />
         </mxCell>
         <mxCell id="cli" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Factory CLI" vertex="1">
-          <mxGeometry height="52" width="146" x="40" y="236" as="geometry" />
+          <mxGeometry height="52" width="146" x="40" y="360" as="geometry" />
         </mxCell>
         <mxCell id="plugin" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#f5f5f5;strokeColor=#999999;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Factory plugin" vertex="1">
-          <mxGeometry height="52" width="146" x="307" y="236" as="geometry" />
+          <mxGeometry height="52" width="146" x="307" y="360" as="geometry" />
         </mxCell>
-        <mxCell id="store" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="SQLite" vertex="1">
-          <mxGeometry height="52" width="146" x="574" y="236" as="geometry" />
+        <mxCell id="store" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="Local SQLite" vertex="1">
+          <mxGeometry height="52" width="146" x="574" y="360" as="geometry" />
         </mxCell>
         <mxCell id="e60" edge="1" parent="1" source="user" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=classic;strokeColor=#82b366;strokeWidth=2;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="dsh" value="«request»">
           <mxGeometry relative="1" as="geometry" />
@@ -43,8 +43,36 @@
         <mxCell id="e65" edge="1" parent="1" source="cli" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;endArrow=open;strokeColor=#000000;dashed=1;exitX=0.5;exitY=1;entryX=0.5;entryY=1;html=1;" target="store" value="«inspect»">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="113" y="364" />
-              <mxPoint x="647" y="364" />
+              <mxPoint x="113" y="474" />
+              <mxPoint x="647" y="474" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="dsh-host" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="DSH" vertex="1">
+          <mxGeometry height="52" width="146" x="307" y="46" as="geometry" />
+        </mxCell>
+        <mxCell id="codex-host" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=1.4;dashed=1;dashPattern=5 4;whiteSpace=wrap;html=1;" value="Codex" vertex="1">
+          <mxGeometry height="52" width="146" x="40" y="46" as="geometry" />
+        </mxCell>
+        <mxCell id="claude-code-host" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;fillColor=#ffe6cc;strokeColor=#d79b00;strokeWidth=1.4;dashed=1;dashPattern=5 4;whiteSpace=wrap;html=1;" value="Claude Code" vertex="1">
+          <mxGeometry height="52" width="146" x="574" y="46" as="geometry" />
+        </mxCell>
+        <mxCell id="codex-generalization" edge="1" parent="1" source="codex-host" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;endFill=0;endSize=9;strokeColor=#555555;strokeWidth=1.4;exitX=0.5;exitY=1;entryX=0.25;entryY=0;html=1;" target="dsh">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="113" y="140" />
+              <mxPoint x="343.5" y="140" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="dsh-generalization" edge="1" parent="1" source="dsh-host" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;endFill=0;endSize=9;strokeColor=#555555;strokeWidth=1.4;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="dsh">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="claude-code-generalization" edge="1" parent="1" source="claude-code-host" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;endFill=0;endSize=9;strokeColor=#555555;strokeWidth=1.4;exitX=0.5;exitY=1;entryX=0.75;entryY=0;html=1;" target="dsh">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="647" y="140" />
+              <mxPoint x="416.5" y="140" />
             </Array>
           </mxGeometry>
         </mxCell>
