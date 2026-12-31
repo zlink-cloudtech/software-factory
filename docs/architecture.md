@@ -104,17 +104,21 @@ Factory 插件在 Agent 宿主进程内读写 SQLite，Factory CLI 在自己的�
 
 Host binding 是 Run service 与 Agent 宿主之间的适配层。工厂定义何时发起岗位任务或项目检查，也定义如何验收结果。创建子会话、限制工具权限、运行沙箱命令和向用户提问，则需要使用当前宿主提供的接口。各宿主的接口和结果格式可能不同。绑定把这些差异收在宿主接入层，使各宿主复用同一套阶段顺序和验收规则。
 
-Factory plugin 为主会话的每次工具调用创建一个适配器，持有当前主会话、已核对的本地工作树根目录和宿主调用环境。Run service 按当前阶段选择下表中的操作。
+**关联与装配**　当前设计采用宿主入口装配和调用级依赖注入。每个接入 Factory 的宿主都需要提供自己的工具入口并实现同一组 Host binding 操作。主会话调用工具时，该入口根据宿主提供的会话身份、当前工具调用和已核对的工作树根目录创建绑定，再通过 `runService({ workspace, store, sessionId, host })` 的 `host` 参数传给核心。工具入口选择该宿主的适配器实现，Run service 直接使用入口传入的绑定对象。适配对象只在本次工具调用内使用，后续推进时重新装配。宿主自己的注册机制负责加载插件、预设和工具入口。岗位子会话使用本次派发登记的权限。
 
-`delegate` 在派发子会话之前，按子会话的身份、岗位和工作树登记工具权限。取消或超时会传给宿主执行。取得子会话句柄后，适配器在退出前尝试清理子会话。随后 `delegate` 在 `finally` 中撤销该子会话的权限登记，清理失败时也会撤销。
+**接口定义**　`host` 是一个绑定到当前调用的 JavaScript 操作对象。`assertLocal` 同步校验，其余操作异步完成并接收取消信号。Run service 根据当前阶段调用这些操作，并核验返回的结果。
 
-| Run service 调用 | Host binding 的职责和结果 |
+| 操作签名 | 输入约束与返回结果 |
 | --- | --- |
-| `assertLocal` | 核对当前会话的工作目录和 `workspace-write` 策略的根目录均为指定的本地工作树，并核对文件和命令执行器声明了沙箱支持 |
-| `delegate` | 为当前岗位启动隔离的子会话，按岗位授予工具权限，收集结构化结果和必要的访问记录 |
-| `check` | 先运行无副作用的探测命令并核验沙箱实际执行的回执，通过后才在指定工作树内运行工厂选定的项目检查，返回退出状态、沙箱回执和中断标记 |
-| `ask` | 在原主会话展示工厂保存的澄清问题，返回用户回答，由 Run service 核对并记入运行 |
-| `confirm` | 通过宿主请求操作员授权一次恢复或关闭，由 Run service 核验授权结果 |
+| `assertLocal()` | 核对当前会话的工作目录和 `workspace-write` 策略根目录都指向已绑定的本地工作树，并确认文件和命令执行器声明支持沙箱。校验失败抛出 `CAPABILITY_MISSING` |
+| `delegate({ run, childId, view, signal, stats })` | 按 `run.stage` 派发指定子会话。`view` 提供工作树访问与写入核验，`stats` 记录拒绝计数。返回符合岗位模式的 `output` 和 `childId` 的摘要 `child`。规划与评审分别使用 `readPaths` 和 `inspected` 路径集合，规划还可返回 `planningSkill` |
+| `check(command, signal)` | 在指定工作树的沙箱内执行工厂选定的检查。执行前须证实沙箱约束生效。返回项目检查的 `exitCode`、`sandbox` 和中断字段 `timedOut`、`aborted`、`signal`，可附带故障提示 `hints`。正常退出的非零结果仍提供检查回执 |
+| `ask(question, signal)` | 在原主会话显示工厂给定的问题和可选项。返回包含一项答复的 `answers`。Run service 核对问题 ID，读取 `selected` 中的单个选项，或在 `selected` 为空时读取 `custom` 自由文本 |
+| `confirm(action, runSummary, signal)` | 在当前宿主中请求操作员授权一次 `resume` 或 `close`。请求关联当前调用及运行摘要中的 ID 和版本，返回宿主的授权结果，由 Run service 核验是否为 `allowed-once` |
+
+适配器按[岗位结果契约](../src/contract.mjs)中的 `outputs[stage]` 约束 `delegate` 的输出。工厂按[检查规则](../src/core/rules.mjs)中的 `validateCheck` 校验 `check` 回执。
+
+`delegate` 在派发前按子会话身份、岗位和工作树登记权限。取消或超时会传给宿主执行。取得子会话句柄后，适配器负责清理，并在清理尝试结束后撤销该子会话的权限登记，清理失败时也会撤销。
 
 例如，进入实现阶段时，Run service 先记录阶段开始，再调用 `delegate`。绑定启动该阶段的子会话，由工具守卫限制写入路径，并通过工具结果记录实际写入。子会话提交结构化结果，宿主完成清理后，Run service 核对 Git 变化是否与写入记录一致，再由 Workflow rules 决定能否进入检查阶段。如果宿主缺少所需能力或无法完成子会话清理，绑定返回相应错误，Run service 将阶段记为阻塞。
 
@@ -148,7 +152,7 @@ CLI（`bin/factory.mjs`、`src/cli/`）在独立进程中运行。装卸命令�
 
 ##### DSH
 
-当前实现使用 DeepSeek Harness（DSH）的 Web 配置。安装时，Factory CLI 借助 DSH 插件管理命令链接并登记随 npm 包交付的 `src/dsh/` 插件。插件的配置补丁声明 Factory 预设。DSH 加载 Web 配置时，Cordis 装载插件。选中预设后，插件在工具调用时为当前会话建立绑定。
+当前实现使用 DeepSeek Harness（DSH）的 Web 配置。安装时，Factory CLI 借助 DSH 插件管理命令链接并登记随 npm 包交付的 `src/dsh/` 插件。插件的配置补丁声明 Factory 预设。DSH 加载 Web 配置时，Cordis 装载插件。选中预设后，插件按[下述方式装配 DSH 绑定](#dsh-host-binding)。
 
 例如，开发者在 DSH Web 打开本地 Git 项目并选择 **Factory**，请求修复日期筛选漏掉结束当天的问题。主会话通过工厂工具澄清日期边界，DSH 按需启动子会话进行实现和独立评审，并在受限环境执行项目检查。评审应说明结束当天被包含、次日被排除。开发者可以在原会话追问进度或中止运行。
 
@@ -158,7 +162,21 @@ DSH 解析插件包时会先查自身安装目录，旧版同名包可能遮住�
 | --- | --- |
 | Factory CLI（`bin/factory.mjs`、`src/cli/`） | 通过 DSH 自己的插件管理命令装卸。先在临时配置中检查同名冲突，核对登记和链接归属。诊断命令读取配置，运行查询通过 Run store 取数 |
 | Factory plugin（`src/dsh/cordis.patch.yml`、`src/dsh/plugin.mjs`） | 声明一个 `@deepseek-ai/dsh-agent-preset`，组合项目指令、文件工具、提问工具和工厂工具。只在预设作用域注册，保留宿主默认预设、模型和权限设置 |
-| DSH bindings（`src/dsh/`） | 把当前会话、工作目录、可取消的子会话及沙箱检查映射到工厂需要的操作。主会话接收下一步及证据摘要。岗位提示和工具权限在这里绑定 |
+| DSH bindings（`src/dsh/bindings.mjs`、`src/dsh/roles.mjs`） | 实现 Host binding 的五项操作，维护岗位子会话的工具权限和执行记录 |
+
+<a id="dsh-host-binding"></a>
+
+###### DSH 的 Host binding
+
+Cordis 装载 Factory 预设时，`apply(ctx)` 为该预设版本创建 `scope = roleScope(ctx)`，并通过 `ctx.tools.register` 注册 Factory 工具。主会话调用工具时，`src/dsh/plugin.mjs` 读取 `exec.agent.session` 和本地工作目录，用 `bindHost(ctx, scope, exec, workspace.root)` 创建本次调用的适配器，并作为 `host` 传给 Run service。DSH 原生 `spawn` 提供器在派发岗位时由适配器查找。
+
+| 通用操作 | DSH 实现 |
+| --- | --- |
+| `assertLocal` | 由 `scope.local` 使用 `ctx.workingDirectory` 和 `ctx.sandboxPolicy.resolve` 核对本地根目录、策略和执行器能力 |
+| `delegate` | 通过 `ctx.subagents.getProvider('spawn')` 核对结构化结果与委派深度限制等能力，以 `ctx.subagents.startActivation` 启动带结果模式的子会话。等待结果、清理句柄，再释放子会话权限 |
+| `check` | 用 `ctx.shell.resolve` 和 `ctx.shell.execute` 在工作树内运行沙箱探测和受限项目检查，校验并转换回执 |
+| `ask` | 调用 `ctx.userQuestions.ask`，将单个澄清问题呈现在原主会话 |
+| `confirm` | 调用 `ctx.approval.request`，以当前工具名和 `callId` 请求单次授权 |
 
 DSH 的预设注册表预先装载插件树，同一版本由多个会话共享。插件按宿主分配或确认的会话身份区分调用者，不能把“当前岗位”存在整个插件共用的单一变量里。主会话只见流程和提问工具。规划、实现、评审、修复各用一个新建的原生 `spawn` 子会话，继承父会话的预设版本。它们共享项目文件，各自拥有独立上下文。只有实现和修复可用原生 `write`、`edit`。
 
