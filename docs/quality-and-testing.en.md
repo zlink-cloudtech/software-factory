@@ -66,3 +66,5 @@ Choose a trusted project that you can restore. Exercise the boundary case in the
 4. Verify the successful run’s final diff against each criterion and look for weakened tests. Record anonymized outcomes, durations and error categories. Keep raw conversations, paths and authorization content out of the report.
 
 The scripted model cannot measure real-model comprehension, persistence or defect detection. Evaluate a real model, the manual approval UI, sandbox availability across operating systems, long-term disk growth and actual power-loss recovery in the deployment environment. There are no service-level commitments for these measures yet.
+
+[Temporary documentation check probe](ci-docs-probe-missing.md)
