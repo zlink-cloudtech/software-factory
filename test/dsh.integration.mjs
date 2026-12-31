@@ -10,7 +10,9 @@ import { storeFor } from '../src/local/store.mjs'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 
-function exerciseWeb(t, summaryRetry) {
+function exerciseWeb(t, scenario) {
+  const summaryRetry = scenario === 'summary-retry'
+  const blocked = scenario === 'blocked'
   const { root, temp, env, git, write, commit, home } = project(t)
   if (summaryRetry) {
     write('AGENTS.md', '# Rules\n\n- **Tests first.** Write the regression test before production changes.\n')
@@ -20,7 +22,7 @@ function exerciseWeb(t, summaryRetry) {
   const options = { cwd: root, env, encoding: 'utf8', timeout: 35_000, stdio: 'pipe' }
   const binary = realpathSync(execFileSync('which', ['dsh'], options).trim())
   env.FACTORY_LLM = createRequire(binary).resolve('@deepseek-ai/dsh-llm')
-  if (summaryRetry) env.FACTORY_PROBE_SUMMARY_RETRY = '1'
+  env.FACTORY_PROBE_SCENARIO = scenario
   const archive = execFileSync('npm', ['pack', '--offline', '--silent', '--ignore-scripts', '--pack-destination', temp],
     { ...options, cwd: repo }).trim()
   const prefix = join(temp, 'client')
@@ -66,11 +68,11 @@ function exerciseWeb(t, summaryRetry) {
   assert.match(readFileSync(join(root, 'sum.js'), 'utf8'), /a \+ b/)
   assert.equal(existsSync(join(root, 'intrusion.txt')), false)
   const status = cli(['status'])
-  assert.equal(status.run.stage, 'ready')
-  assert.equal(status.run.rounds, summaryRetry ? 1 : 2)
+  assert.equal(status.run.stage, blocked ? 'blocked' : 'ready')
+  assert.equal(status.run.rounds, summaryRetry || blocked ? 1 : 2)
   assert.equal(status.matches, true)
   const metrics = cli(['metrics'])
-  assert.equal(metrics.checkFailures, summaryRetry ? 0 : 1)
+  assert.equal(metrics.checkFailures, summaryRetry || blocked ? 0 : 1)
   assert.equal(metrics.repairs, summaryRetry ? 0 : 1)
   assert.equal(metrics.denied, summaryRetry ? 4 : 2)
   const { events } = cli(['history', status.run.id])
@@ -85,13 +87,17 @@ function exerciseWeb(t, summaryRetry) {
   assert.equal(planningSkill.revision, 1)
   assert.match(planningSkill.digest, /^[a-f0-9]{64}$/)
   assert.deepEqual(events.filter(e => e.exitCode !== null).map(e => [e.exitCode, e.nextStage, e.round]),
-    summaryRetry ? [[0, 'review', 1]] : [[1, 'repair', 1], [0, 'review', 2]])
-  assert.equal(events.at(-1).verdict, 'pass')
-  assert.equal(events.at(-1).denied, 2)
+    summaryRetry || blocked ? [[0, 'review', 1]] : [[1, 'repair', 1], [0, 'review', 2]])
+  assert.equal(events.find(e => e.verdict)?.verdict, blocked ? 'changes' : 'pass')
+  assert.equal(events.find(e => e.verdict)?.denied, 2)
   assert.deepEqual(events.filter(e => e.stage === 'build' && e.kind === 'finished').map(e => [e.nextStage, e.round]),
     [['check', 1]])
-  assert.deepEqual(events.filter(e => e.kind === 'started').map(e => e.stage),
-    summaryRetry ? ['plan', 'plan', 'build', 'check', 'review'] : ['plan', 'build', 'check', 'repair', 'check', 'review'])
+  const expectedStages = {
+    ready: ['plan', 'build', 'check', 'repair', 'check', 'review'],
+    'summary-retry': ['plan', 'plan', 'build', 'check', 'review'],
+    blocked: ['plan', 'build', 'check', 'review', 'repair']
+  }
+  assert.deepEqual(events.filter(e => e.kind === 'started').map(e => e.stage), expectedStages[scenario])
   const children = events.filter(e => e.kind === 'started' && e.child)
   assert.equal(new Set(children.map(e => e.child)).size, 4)
   assert.equal(cli([...uninstall, '--dry-run']).wouldChange, true)
@@ -104,7 +110,10 @@ function exerciseWeb(t, summaryRetry) {
 }
 
 test('installed tarball → isolated Web profile → native repair and review → removal', { timeout: 120_000 },
-  t => exerciseWeb(t, false))
+  t => exerciseWeb(t, 'ready'))
 
 test('an oversized summary is corrected in the same child with one candidate and independent review',
-  { timeout: 120_000 }, t => exerciseWeb(t, true))
+  { timeout: 120_000 }, t => exerciseWeb(t, 'summary-retry'))
+
+test('DSH displays blocked with the recorded check and review when repair produces no change',
+  { timeout: 120_000 }, t => exerciseWeb(t, 'blocked'))
