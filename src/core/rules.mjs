@@ -30,6 +30,10 @@ export function validatePlan(plan) {
   ensure(new Set(criteria.map(c => c.id)).size === criteria.length, 'BAD_RESULT')
 }
 
+export function validChangeSummary(output) {
+  return exact(output, ['summary']) && bounded(output.summary, limits.summaryUnits)
+}
+
 function planned(run, output) {
   ensure(exact(output, ['question', 'tasks', 'criteria']), 'BAD_RESULT')
   const { question, tasks, criteria } = output
@@ -100,7 +104,7 @@ export function decide(input, result, snapshot, durationMs) {
   const prior = run.candidates.at(-1)
   if (Object.hasOwn(roles, stage)) ensure(child && child === result.child, 'BAD_RESULT')
   if (stage === 'build' || stage === 'repair') {
-    ensure(exact(result.output, ['summary']) && bounded(result.output.summary, 2000), 'BAD_RESULT')
+    ensure(validChangeSummary(result.output), 'BAD_RESULT')
     ensure(files.length && fingerprint !== run.fingerprint, 'NO_CHANGE')
     const candidate = {
       round: run.candidates.length + 1, writer: child, summary: result.output.summary,

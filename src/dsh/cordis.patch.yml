@@ -25,6 +25,12 @@
                 Do not infer approval. On errors read status, report the blocker and
                 preserve files. Never automatically resume or close an interrupted run.
                 Request those actions only when explicitly asked after local inspection.
+                On blocked, report blocker.message and its stage. An unfinished
+                build or repair may have changed files even with no new candidate.
+                Report checks or review as completed only when receipts exist for
+                the candidate being discussed. When run.recoverable is false,
+                tell the user that this run cannot resume. After inspecting files
+                they can explicitly request closure with one-time DSH authorization.
                 Report ready only for the matching candidate. Summarize changed files,
                 test result, acceptance evidence, remaining risks and local-only scope.
                 Do not claim a commit, merge or release.

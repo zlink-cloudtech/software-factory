@@ -163,7 +163,7 @@ function validate(run) {
   else ensure(run.fingerprint === digest(JSON.stringify([run.baseline, []])), 'STORAGE')
   for (const [i, c] of run.candidates.entries()) {
     ensure(c.round === i + 1 && isDigest(c.writer) &&
-      typeof c.summary === 'string' && c.summary.trim() && c.summary.length <= 2000 &&
+      typeof c.summary === 'string' && c.summary.trim() && c.summary.length <= limits.summaryUnits &&
       Array.isArray(c.files) && c.files.length > 0 && c.files.length <= limits.maxFiles &&
       c.files.every(validFile) && c.fingerprint === digest(JSON.stringify([run.baseline, c.files])), 'STORAGE')
     if (c.check !== null) ensure(c.check.fingerprint === c.fingerprint && c.check.command === run.command &&

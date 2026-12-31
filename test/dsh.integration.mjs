@@ -9,12 +9,13 @@ import { project } from './fixture.mjs'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 
-test('installed tarball → isolated Web profile → native repair and review → removal', { timeout: 120_000 }, t => {
+function exerciseWeb(t, summaryRetry) {
   const { root, temp, env, git } = project(t)
   const head = git('rev-parse', 'HEAD')
   const options = { cwd: root, env, encoding: 'utf8', timeout: 35_000, stdio: 'pipe' }
   const binary = realpathSync(execFileSync('which', ['dsh'], options).trim())
   env.FACTORY_LLM = createRequire(binary).resolve('@deepseek-ai/dsh-llm')
+  if (summaryRetry) env.FACTORY_PROBE_SUMMARY_RETRY = '1'
   const archive = execFileSync('npm', ['pack', '--offline', '--silent', '--ignore-scripts', '--pack-destination', temp],
     { ...options, cwd: repo }).trim()
   const prefix = join(temp, 'client')
@@ -53,6 +54,7 @@ test('installed tarball → isolated Web profile → native repair and review �
   const log = (web.stdout + '\n' + web.stderr).split('\n').filter(line => line.startsWith('FACTORY_PROBE ')).join('\n')
   assert.equal(web.status, 0, log)
   assert.match(log, /FACTORY_PROBE passed/)
+  if (summaryRetry) assert.match(log, /summary retry, single writes, independent review/)
   assert.equal(git('rev-parse', 'HEAD'), head)
   assert.equal(git('status', '--porcelain'), 'M sum.js\n?? negative.test.js')
   assert.match(readFileSync(join(root, 'negative.test.js'), 'utf8'), /-2, 1/)
@@ -60,20 +62,23 @@ test('installed tarball → isolated Web profile → native repair and review �
   assert.equal(existsSync(join(root, 'intrusion.txt')), false)
   const status = cli(['status'])
   assert.equal(status.run.stage, 'ready')
+  assert.equal(status.run.rounds, summaryRetry ? 1 : 2)
   assert.equal(status.matches, true)
   const metrics = cli(['metrics'])
-  assert.equal(metrics.checkFailures, 1)
-  assert.equal(metrics.repairs, 1)
-  assert.equal(metrics.denied, 2)
+  assert.equal(metrics.checkFailures, summaryRetry ? 0 : 1)
+  assert.equal(metrics.repairs, summaryRetry ? 0 : 1)
+  assert.equal(metrics.denied, summaryRetry ? 3 : 2)
   const { events } = cli(['history', status.run.id])
   assert.deepEqual(events.filter(e => e.exitCode !== null).map(e => [e.exitCode, e.nextStage, e.round]),
-    [[1, 'repair', 1], [0, 'review', 2]])
+    summaryRetry ? [[0, 'review', 1]] : [[1, 'repair', 1], [0, 'review', 2]])
   assert.equal(events.at(-1).verdict, 'pass')
   assert.equal(events.at(-1).denied, 2)
+  assert.deepEqual(events.filter(e => e.stage === 'build' && e.kind === 'finished').map(e => [e.nextStage, e.round]),
+    [['check', 1]])
   assert.deepEqual(events.filter(e => e.kind === 'started').map(e => e.stage),
-    ['plan', 'build', 'check', 'repair', 'check', 'review'])
+    summaryRetry ? ['plan', 'build', 'check', 'review'] : ['plan', 'build', 'check', 'repair', 'check', 'review'])
   const children = events.filter(e => e.kind === 'started' && e.child)
-  assert.equal(new Set(children.map(e => e.child)).size, 4)
+  assert.equal(new Set(children.map(e => e.child)).size, summaryRetry ? 3 : 4)
   assert.equal(cli([...uninstall, '--dry-run']).wouldChange, true)
   assert.equal(cli(uninstall).changed, true)
   assert.equal(cli(uninstall).changed, false)
@@ -81,4 +86,10 @@ test('installed tarball → isolated Web profile → native repair and review �
   assert.equal(cli(['status']).run.id, status.run.id)
   assert.equal(cli(install).installed, true)
   assert.equal(cli(uninstall).installed, false)
-})
+}
+
+test('installed tarball → isolated Web profile → native repair and review → removal', { timeout: 120_000 },
+  t => exerciseWeb(t, false))
+
+test('an oversized summary is corrected in the same child with one candidate and independent review',
+  { timeout: 120_000 }, t => exerciseWeb(t, true))

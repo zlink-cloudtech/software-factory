@@ -1,6 +1,6 @@
 {
   "name": "@zlink-cloudtech/software-factory",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "One DSH Web preset for planning, building and independently reviewing local Git changes",
   "type": "module",
   "engines": {

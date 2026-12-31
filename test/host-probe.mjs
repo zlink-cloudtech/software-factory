@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
 const { LlmAdapter, createUserMessage } = await import(process.env.FACTORY_LLM)
+const summaryRetry = process.env.FACTORY_PROBE_SUMMARY_RETRY === '1'
+const oversizedSummary = 'x'.repeat(4421)
 const preset = 'software-factory'
 const main = ['factory_start', 'factory_status', 'factory_step', 'factory_close', 'factory_resume', 'ask_user_question']
 const planner = ['factory_files', 'read', 'structured_output']
@@ -36,14 +38,23 @@ const steps = {
     ], findings: [] }]
   ]
 }
+if (summaryRetry) {
+  steps.build[1][1].new_string = 'a + b'
+  steps.build.splice(-1, 1, ['structured_output', { summary: oversizedSummary }],
+    ['structured_output', { summary: 'Fixed addition and added a negative test.' }])
+}
 let latest, count = 0, refused = false, premature = false
 let closeDenied, rechecked
 const stages = []
+const writes = [], summaries = []
+let reviewSession, extraWriteDenied
 
 function nextCall(options) {
   const names = options.tools.map(t => t.name).sort()
   const child = names.includes('structured_output')
-  assert.deepEqual(names, [...(child ? toolsets[latest.stage] : main)].sort())
+  const expected = child ? toolsets[latest.stage] : main
+  assert.deepEqual(names, (summaryRetry && latest?.stage === 'build' && summaries.length
+    ? ['structured_output'] : [...expected].sort()))
   if (child) return steps[latest.stage].shift()
   if (!latest) return ['factory_start', { request: 'Fix addition and cover negative operands' }]
   const { id, revision, stage } = latest
@@ -73,7 +84,11 @@ class ScriptedModel extends LlmAdapter {
     }
     // Include an answer before the model receives the last page. A later
     // model step must submit the verdict even when both calls ran in order.
-    const batch = call[0] === 'factory_diff' && call[1].path === 'sum.js' ? [call, steps.review[0]] : [call]
+    const batch = [call]
+    if (call[0] === 'factory_diff' && call[1].path === 'sum.js') batch.push(steps.review[0])
+    if (summaryRetry && call[1].summary === oversizedSummary) {
+      batch.push(['write', { file_path: 'sum.js', content: 'Unexpected second write\n' }])
+    }
     for (const [index, [name, input]] of batch.entries()) {
       const args = JSON.stringify(input), id = 'demo-' + (++count)
       yield { type: 'block-start', index, blockType: 'tool-call' }
@@ -90,6 +105,21 @@ export default {
   apply(ctx) {
     ctx.llm.registerAdapter(['scripted'], new ScriptedModel())
     ctx.on('tools/result', (exec, result) => {
+      if (summaryRetry && latest?.stage === 'build') {
+        if (['write', 'edit'].includes(exec.name) && !result.isError) {
+          writes.push({ actor: exec.agent.session.id, path: exec.arguments.file_path })
+        }
+        if (exec.name === 'structured_output') {
+          summaries.push({
+            actor: exec.agent.session.id, rejected: result.isError, concluded: result.concludesTurn === true,
+            text: result.isError ? result.content.map(block => block.text).join(' ') : ''
+          })
+        }
+        if (exec.name === 'write' && exec.arguments?.file_path === 'sum.js') extraWriteDenied = result.isError
+      }
+      if (summaryRetry && latest?.stage === 'review' && exec.name === 'structured_output' && !result.isError) {
+        reviewSession = exec.agent.session.id
+      }
       if (exec.name === 'write' && result.isError) refused = true
       if (latest?.stage === 'review' && exec.name === 'structured_output' && result.isError) premature = true
       if (exec.name === 'factory_close') {
@@ -127,7 +157,26 @@ export default {
         await handle.agent.whenIdle()
         await handle.dispose()
         assert.ok(closeDenied && rechecked)
-        assert.deepEqual(stages, ['plan', 'build', 'check', 'repair', 'check', 'review', 'ready'])
+        if (summaryRetry) {
+          assert.deepEqual(stages, ['plan', 'build', 'check', 'review', 'ready'])
+          assert.equal(summaries.length, 2)
+          const [first, second] = summaries
+          assert.equal(first.rejected, true)
+          assert.equal(first.concluded, false)
+          assert.match(first.text, /4421 UTF-16 code units.*2000 UTF-16 code units.*corrected summary/s)
+          assert.equal(second.actor, first.actor)
+          assert.equal(second.rejected, false)
+          assert.equal(second.concluded, true)
+          assert.equal(extraWriteDenied, true)
+          assert.deepEqual(writes, [
+            { actor: first.actor, path: 'sum.js' },
+            { actor: first.actor, path: 'negative.test.js' }
+          ])
+          assert.ok(reviewSession && reviewSession !== first.actor)
+          console.log('FACTORY_PROBE summary retry, single writes, independent review')
+        } else {
+          assert.deepEqual(stages, ['plan', 'build', 'check', 'repair', 'check', 'review', 'ready'])
+        }
         assert.equal(refused, true)
         assert.equal(premature, true)
         console.log('FACTORY_PROBE passed')

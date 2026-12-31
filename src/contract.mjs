@@ -5,7 +5,7 @@ export const DSH_VERSION = '0.3.0-rc.3'
 export const PACKAGE = '@zlink-cloudtech/software-factory'
 export const limits = Object.freeze({
   repairs: 2, questions: 3, maxFiles: 32, fileBytes: 512 * 1024, patchBytes: 2 * 1024 * 1024,
-  roleMs: 600_000, checkMs: 120_000, approvalMs: 120_000, diffPage: 6_000
+  roleMs: 600_000, checkMs: 120_000, approvalMs: 120_000, diffPage: 6_000, summaryUnits: 2_000
 })
 export const checkCommands = ['sh scripts/check', 'npm run check', 'npm test']
 export const terminal = stage => stage === 'ready' || stage === 'closed'
