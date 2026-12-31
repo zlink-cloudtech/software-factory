@@ -6,6 +6,8 @@
 
 工厂按操作系统用户和 Git 工作树隔离记录。除装卸外，以下运维操作请在目标工作树的根目录、以运行 DSH 的同一用户执行。开发需求和恢复请求都在 **Factory** 会话中提出。
 
+运行 `factory help` 查看命令总览，运行 `factory help install` 或 `factory install --help` 查看单条命令的用法和选项。也可以指定完整子命令，例如 `factory help docs check`。对支持 JSON 的命令，`factory --json status` 和 `factory status --json` 等效。
+
 <a id="profile"></a>
 
 ## 确认装配和卸载范围

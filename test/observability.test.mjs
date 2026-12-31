@@ -107,9 +107,70 @@ test('the maintenance CLI cannot advance sessions, submit outcomes or approve re
   }
   assert.equal(existsSync(join(x.home, '.software-factory')), false)
   assert.equal(existsSync(x.env.DSH_HOME), false)
-  assert.match(run(x, 'help').stdout, /factory install dsh/)
   assert.match(run(x, '--version').stdout, /^\d+\.\d+\.\d+/)
   assert.equal(run(x, 'context', '--json').status, 0)
+})
+
+test('CLI help describes commands and options without executing them', t => {
+  const x = scenario(t)
+  function help(...args) {
+    const result = run(x, ...args)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stderr, '')
+    return result.stdout
+  }
+
+  const overview = help()
+  assert.match(overview, /^Usage: factory \[GLOBAL_OPTIONS\] <COMMAND> \[OPTIONS\]/)
+  assert.match(overview, /^GLOBAL_OPTIONS:/m)
+  assert.match(overview, /^COMMAND:\n(?:  .*\n)*  help +\S/m)
+  assert.equal(help('help'), overview)
+  assert.equal(help('-h'), overview)
+  assert.equal(help('--help'), overview)
+
+  const install = help('help', 'install')
+  assert.match(install, /^Usage: factory install dsh \[OPTIONS\]/)
+  assert.match(install, /^  --dry-run +\S/m)
+  assert.equal(help('install', 'dsh', '--help'), install)
+  assert.equal(help('--help', 'install'), install)
+  assert.match(help('help', 'uninstall'), /^Usage: factory uninstall dsh \[OPTIONS\]/)
+
+  const docs = help('help', 'docs', 'check')
+  assert.match(docs, /^Usage: factory docs check \[OPTIONS\]/)
+  assert.equal(help('help', 'docs'), docs)
+  assert.equal(help('docs', 'check', '-h'), docs)
+  for (const command of ['doctor', 'status', 'metrics', 'context']) {
+    const page = help('help', command)
+    assert.ok(page.startsWith(`Usage: factory ${command} [OPTIONS]\n`))
+    assert.match(page, /^  --json +\S/m)
+    assert.doesNotMatch(page, /--dry-run/)
+  }
+  assert.match(help('help', 'history'), /^Usage: factory history \[RUN_ID\] \[OPTIONS\]/)
+  assert.match(help('help', 'help'), /^Usage: factory help \[COMMAND \[SUBCOMMAND\]\] \[OPTIONS\]/)
+
+  for (const args of [['help', 'missing'], ['help', 'docs', 'archive'], ['install', 'codex', '-h']]) {
+    const result = run(x, ...args)
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /INVALID_INPUT.*\n.*factory help/)
+  }
+  assert.equal(existsSync(join(x.home, '.software-factory')), false)
+  assert.equal(existsSync(x.env.DSH_HOME), false)
+})
+
+test('CLI accepts the global JSON option before the command or after its arguments', t => {
+  const x = scenario(t)
+  const history = run(x, '--json', 'history', '00000000-0000-0000-0000-000000000000')
+  assert.equal(history.status, 0, history.stderr)
+  assert.deepEqual(JSON.parse(history.stdout), { ok: true, events: [] })
+  assert.equal(history.stdout, run(x, 'history', '00000000-0000-0000-0000-000000000000', '--json').stdout)
+
+  for (const args of [['--json', 'help', 'missing'], ['--json', 'history', '--json']]) {
+    const result = run(x, ...args)
+    assert.equal(result.status, 1)
+    assert.equal(result.stderr, '')
+    assert.equal(JSON.parse(result.stdout).code, 'INVALID_INPUT')
+  }
 })
 
 test('each new run gets its own event history and counters include prior outcomes', async t => {
