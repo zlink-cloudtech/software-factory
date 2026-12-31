@@ -17,9 +17,17 @@
 
 ## Overview
 
-Factory defines a delivery workflow that can be reused across mainstream agent hosts. A developer submits a request in a host session. Factory turns the request into verifiable acceptance criteria and advances the work in stages. In Figure 01, `Agents` abstracts the host capabilities Factory needs.
+Factory defines a delivery workflow that can be reused across mainstream agent hosts. A developer submits a request in a host session. Factory turns the request into verifiable acceptance criteria and advances the work in stages.
 
 **Delivery boundary**　A run starts with a clean worktree and leaves local changes for inspection. Factory can report `ready` only when the project check succeeds and an independent review provides supporting evidence for each criterion on the same candidate. The project maintainer decides whether to trust the project and its check scripts, prepares dependencies, reviews the local changes and decides whether to merge. The project’s delivery process owns commits, pushes, merges and releases.
+
+### Glossary
+
+| Term | Meaning in this document |
+| --- | --- |
+| Agent host | The agent runtime environment that hosts the Factory plugin, sessions and tool execution. The developer submits requests in a host session. The host selects models, manages the main session and role-specific child sessions, and provides tool permissions, sandboxing and user interaction. The host performs edits and checks in the designated worktree. Factory defines the stage order and acceptance criteria. The host carries out the work and enforces its permissions. |
+| `Agents` | The host abstraction in Figures 01 and 02. It represents the host capabilities that Factory requires. An integrated host provides the main session and role-specific child sessions for a run. |
+| Host binding | The host adapter that the Factory plugin creates for the current tool call. It connects session, permission, constrained execution and user interaction capabilities to the Run service. See [Host binding design](#host-binding). |
 
 ### System boundary
 
@@ -55,6 +63,8 @@ At runtime, `Agents` represents the selected host. Factory assembles its tool en
 `Agents` sends tool calls to the Factory plugin. The plugin assembles the Host binding, which the Run service uses to call host operations. The Run service applies Workflow rules to advance each stage. The host edits the Git worktree and runs project checks. Git workspace reads the worktree to verify its state. The Factory CLI manages plugin registration through the Host profile. Each process loads Git workspace and Run store separately and opens the same worktree’s Local SQLite files through Run store. The host side reads and writes, and the CLI side opens the files read-only.
 
 ### Component design
+
+<a id="host-binding"></a>
 
 #### Host binding
 
