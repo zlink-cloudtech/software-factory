@@ -11,8 +11,9 @@
 | 01 | [系统边界](images/01-System-boundary.png) | [概述](#context) |
 | 02 | [领域架构](images/02-Domain-architecture.png) | [领域架构视图](#domain-view) |
 | 03 | [模块依赖](images/03-Module-dependencies.png) | [技术架构视图](#technical-view) |
-| 04 | [交付时序](images/04-Delivery-sequence.png) | [关键流程](#flows) |
-| 05 | [证据模型](images/05-Evidence-model.png) | [数据模型](#data) |
+| 04 | [DSH Host binding 装配](images/04-DSH-Host-binding.png) | [DSH 的 Host binding](#dsh-host-binding) |
+| 05 | [交付时序](images/05-Delivery-sequence.png) | [关键流程](#flows) |
+| 06 | [证据模型](images/06-Evidence-model.png) | [数据模型](#data) |
 
 <a id="context"></a>
 
@@ -92,9 +93,9 @@ Factory 插件在 Agent 宿主进程内读写 SQLite，Factory CLI 在自己的�
 
 ![模块依赖](images/03-Module-dependencies.png)
 
-**图 03 · 模块依赖**　左侧是 Agent 宿主进程，右侧是 Factory CLI 进程，中间是本机配置和资源。绿色实线表示运行期调用与数据访问，黑色实线表示 CLI 诊断与只读查询，灰色虚线表示插件装配或配置。
+**图 03 · 模块依赖**　左侧是 Agent 宿主进程，右侧是 Factory CLI 进程，中间是本机配置和资源。绿色实线表示运行期调用与数据访问，黑色实线表示 CLI 诊断与只读查询，灰色虚线表示插件登记、配置或接口实现，空心三角指向 Host binding 接口。
 
-`Agents` 将工具调用交给 Factory plugin。插件装配 Host binding，Run service 通过它调用宿主操作，并按 Workflow rules 推进阶段。宿主负责编辑 Git worktree 和运行项目检查，Git workspace 只读核验工作树。Factory CLI 通过 Host profile 管理插件登记。两个进程分别加载 Git workspace 和 Run store，并通过 Run store 打开同一工作树对应的 Local SQLite。宿主侧读写，CLI 侧只读。
+`Agents` 将主会话的工具调用交给 Factory plugin。插件为本次调用创建实现 Host binding 接口的 Host adapter，再通过 `runService({ workspace, store, sessionId, host })` 传入该适配器。Run service 通过 `host` 调用图中的五项操作，并按 Workflow rules 推进阶段。宿主负责编辑 Git worktree 和运行项目检查，Git workspace 只读核验工作树。Factory CLI 通过 Host profile 管理插件登记。两个进程分别加载 Git workspace 和 Run store，并通过 Run store 打开同一工作树对应的 Local SQLite。宿主侧读写，CLI 侧只读。
 
 #### 组件设计
 
@@ -170,6 +171,10 @@ DSH 解析插件包时会先查自身安装目录，旧版同名包可能遮住�
 
 Cordis 装载 Factory 预设时，`apply(ctx)` 为该预设版本创建 `scope = roleScope(ctx)`，并通过 `ctx.tools.register` 注册 Factory 工具。主会话调用工具时，`src/dsh/plugin.mjs` 读取 `exec.agent.session` 和本地工作目录，用 `bindHost(ctx, scope, exec, workspace.root)` 创建本次调用的适配器，并作为 `host` 传给 Run service。DSH 原生 `spawn` 提供器在派发岗位时由适配器查找。
 
+![DSH Host binding 装配时序](images/04-DSH-Host-binding.png)
+
+**图 04 · DSH Host binding 装配**　预设加载时注册工具。循环框内是每次主会话工具调用中的绑定创建和注入。实线箭头表示调用，虚线箭头表示返回。
+
 | 通用操作 | DSH 实现 |
 | --- | --- |
 | `assertLocal` | 由 `scope.local` 使用 `ctx.workingDirectory` 和 `ctx.sandboxPolicy.resolve` 核对本地根目录、策略和执行器能力 |
@@ -206,9 +211,9 @@ DSH 接入要求 Web 工具注册表和本机 `spawn`。DSH `0.3.0-rc.3` 声明�
 
 主会话使用工厂返回的运行标识和版本继续调用。一次调用至多发起一个岗位或一次检查。下一步由已保存的状态决定。用户无需提供岗位名、脚本或命令。模型若在阶段之间提前停止，用户在原会话说“继续”即可从记录接续。
 
-![交付时序](images/04-Delivery-sequence.png)
+![交付时序](images/05-Delivery-sequence.png)
 
-**图 04 · 交付时序**　橙色为宿主，绿色为工厂模块。实线为调用，虚线箭头为返回。图中省略预设入口和 Git 读操作。循环表示 DSH 主会话的多次调用，等候用户输入或发生阻塞时暂停。图中中断返回表示宿主能正常收尾的情况。
+**图 05 · 交付时序**　橙色为宿主，绿色为工厂模块。实线为调用，虚线箭头为返回。图中省略预设入口和 Git 读操作。循环表示 DSH 主会话的多次调用，等候用户输入或发生阻塞时暂停。图中中断返回表示宿主能正常收尾的情况。
 
 | 当前阶段 | 获得的事实和下一步 |
 | --- | --- |
@@ -242,9 +247,9 @@ DSH 接入要求 Web 工具注册表和本机 `spawn`。DSH `0.3.0-rc.3` 声明�
 
 ### 运行、候选与证据
 
-![证据模型](images/05-Evidence-model.png)
+![证据模型](images/06-Evidence-model.png)
 
-**图 05 · 证据模型**　绿色为工厂管理的数据。实心菱形所在端拥有另一端的记录，数字表示数量。每次运行可以有多个候选，每个候选单独保存检查与评审。中断的尝试只产生事件，不能占用已完成结果的位置。
+**图 06 · 证据模型**　绿色为工厂管理的数据。实心菱形所在端拥有另一端的记录，数字表示数量。每次运行可以有多个候选，每个候选单独保存检查与评审。中断的尝试只产生事件，不能占用已完成结果的位置。
 
 | 对象 | 保存的内容 | 约束 |
 | --- | --- | --- |

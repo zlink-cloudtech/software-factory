@@ -11,8 +11,9 @@
 | 01 | [System boundary](images/01-System-boundary.png) | [Overview](#context) |
 | 02 | [Domain architecture](images/02-Domain-architecture.png) | [Domain architecture view](#domain-view) |
 | 03 | [Module dependencies](images/03-Module-dependencies.png) | [Technical architecture view](#technical-view) |
-| 04 | [Delivery sequence](images/04-Delivery-sequence.png) | [Key flows](#flows) |
-| 05 | [Evidence model](images/05-Evidence-model.png) | [Data model](#data) |
+| 04 | [DSH Host binding assembly](images/04-DSH-Host-binding.png) | [DSH Host binding](#dsh-host-binding) |
+| 05 | [Delivery sequence](images/05-Delivery-sequence.png) | [Key flows](#flows) |
+| 06 | [Evidence model](images/06-Evidence-model.png) | [Data model](#data) |
 
 <a id="context"></a>
 
@@ -92,9 +93,9 @@ The Factory plugin and Host binding implement the domain roles through child ses
 
 ![Module dependencies](images/03-Module-dependencies.png)
 
-**Figure 03 · Module dependencies**　The agent host process is on the left, the Factory CLI process is on the right, and local configuration and resources are in the middle. Solid green arrows show runtime calls and data access, solid black arrows show CLI diagnostics and read-only queries, and dashed grey arrows show plugin composition or configuration.
+**Figure 03 · Module dependencies**　The agent host process is on the left, the Factory CLI process is on the right, and local configuration and resources are in the middle. Solid green arrows show runtime calls and data access, solid black arrows show CLI diagnostics and read-only queries, and dashed grey arrows show plugin registration, configuration, or interface realization. The hollow triangle points to the Host binding interface.
 
-`Agents` sends tool calls to the Factory plugin. The plugin assembles the Host binding, which the Run service uses to call host operations. The Run service applies Workflow rules to advance each stage. The host edits the Git worktree and runs project checks. Git workspace reads the worktree to verify its state. The Factory CLI manages plugin registration through the Host profile. Each process loads Git workspace and Run store separately and opens the same worktree’s Local SQLite files through Run store. The host side reads and writes, and the CLI side opens the files read-only.
+`Agents` passes the main-session tool call to the Factory plugin. The plugin creates a Host adapter that implements the Host binding interface for that call, then passes it to `runService({ workspace, store, sessionId, host })`. Run service uses `host` to call the five operations shown and applies Workflow rules to advance the stage. The host edits the Git worktree and runs project checks. Git workspace reads the worktree to verify its state. The Factory CLI manages plugin registration through the Host profile. Each process loads Git workspace and Run store separately and opens the same worktree’s Local SQLite files through Run store. The host side reads and writes, and the CLI side opens the files read-only.
 
 #### Component design
 
@@ -170,6 +171,10 @@ DSH looks for bundles in its own installation first. An older package with the s
 
 When Cordis loads the Factory preset, `apply(ctx)` creates `scope = roleScope(ctx)` for that preset generation and adds Factory tools through `ctx.tools.register`. On a main-session tool call, `src/dsh/plugin.mjs` reads `exec.agent.session` and the local working directory. It creates the call’s adapter with `bindHost(ctx, scope, exec, workspace.root)` and passes it as `host` to the Run service. The adapter looks up DSH’s native `spawn` provider when dispatching a role.
 
+![DSH Host binding assembly sequence](images/04-DSH-Host-binding.png)
+
+**Figure 04 · DSH Host binding assembly**　Tool registration takes place when the preset loads. The loop shows the creation and injection of a binding for each main-session tool call. Solid arrows indicate calls and dashed arrows indicate returns.
+
 | Common operation | DSH implementation |
 | --- | --- |
 | `assertLocal` | `scope.local` uses `ctx.workingDirectory` and `ctx.sandboxPolicy.resolve` to verify the local root, policy and executor capabilities |
@@ -206,9 +211,9 @@ The current implementation requires Git, Node.js and a local disk. The user work
 
 The main session continues with the run ID and revision returned by Factory. One call starts at most one role or one check. The stored state determines the next step. The user does not supply roles, scripts or commands. If the model stops between stages, the user can say “continue” in the original session to pick up from the record.
 
-![Delivery sequence](images/04-Delivery-sequence.png)
+![Delivery sequence](images/05-Delivery-sequence.png)
 
-**Figure 04 · Delivery sequence**　Orange denotes the host and green the Factory modules. Solid arrows show calls and dashed arrows show returns. The diagram omits the preset entry and Git reads. The loop represents successive calls from the DSH main session. It pauses for user input or a blocker. The interruption return assumes the host can still finish cleanup.
+**Figure 05 · Delivery sequence**　Orange denotes the host and green the Factory modules. Solid arrows show calls and dashed arrows show returns. The diagram omits the preset entry and Git reads. The loop represents successive calls from the DSH main session. It pauses for user input or a blocker. The interruption return assumes the host can still finish cleanup.
 
 | Stage | Evidence and next step |
 | --- | --- |
@@ -242,9 +247,9 @@ For example, the check passes but the reviewer notices that no test covers 23:59
 
 ### Runs, candidates and evidence
 
-![Evidence model](images/05-Evidence-model.png)
+![Evidence model](images/06-Evidence-model.png)
 
-**Figure 05 · Evidence model**　Green denotes data managed by Factory. The filled diamond marks the owner of a record. Numbers indicate multiplicity. A run can have several candidates, each with its own check and review. Interrupted attempts produce events without occupying the slot for a completed result.
+**Figure 06 · Evidence model**　Green denotes data managed by Factory. The filled diamond marks the owner of a record. Numbers indicate multiplicity. A run can have several candidates, each with its own check and review. Interrupted attempts produce events without occupying the slot for a completed result.
 
 | Object | Stored data | Invariant |
 | --- | --- | --- |
