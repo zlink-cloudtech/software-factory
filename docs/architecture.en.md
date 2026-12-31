@@ -27,15 +27,17 @@ For example, a developer opens a local Git project in DSH Web, selects the **Fac
 
 **Figure 01 · System boundary**　Orange denotes Agent hosts, grey an in-process plugin, green Factory tools and storage, and white the caller and project resources. The hollow UML arrows point to `Agents`, the host abstraction. DSH's solid border marks the implemented Web binding. Dashed borders mark Codex and Claude Code as hosts with no binding yet. Green arrows show calls or writes. Black dashed arrows show the CLI installing the plugin or reading local records for maintenance. The grey dashed line shows that the current plugin runs in the DSH process.
 
-| Node in the diagram | Responsibility |
+| Node or boundary in the diagram | Responsibility |
 | --- | --- |
+| Codex | A host awaiting integration. Requires a Codex binding |
+| DSH | The integrated host. Developers enter through the Factory preset in DSH Web |
+| Claude Code | A host awaiting integration. Requires a Claude Code binding |
 | Developer | Submits requests, answers clarifying questions, checks progress or stops a run in the host session |
-| Agents | Receives requests, selects the model, manages parent and child sessions, and uses the host's file and sandbox capabilities to edit and check the project |
-| DSH | The integrated host. DSH Web provides the Factory preset as the entry point, and Cordis loads the Factory plugin in the DSH process |
-| Codex and Claude Code | Hosts awaiting integration. Each requires its own host binding |
-| Git worktree | The project's local worktree. The host edits files and runs project checks here. Candidate changes remain here for checks and review |
-| Factory plugin | Limits tools by role, applies workflow rules to determine the stage, verifies the candidate and acceptance evidence, and records progress and stop reasons |
+| Agents | Selects models, receives messages, manages parent and child sessions, and provides file access, sandboxed execution, cancellation and user interaction |
+| Git worktree | The local worktree where the host edits files and runs project checks. It holds candidate changes for checks and review |
 | Factory CLI | Installs and removes the DSH Web plugin, diagnoses configuration and queries local run records in read-only mode |
+| DSH · Cordis | The plugin-loading environment inside the DSH process where the Factory plugin runs |
+| Factory plugin | Limits tools by role, applies workflow rules to determine the stage, verifies the candidate and acceptance evidence, and writes run records |
 | Local SQLite | Stores run state, events and lock files by worktree under the current user's home directory |
 
 The Factory plugin reads and writes the database files through `node:sqlite` in DSH's Node.js process. The Factory CLI queries them in read-only mode in its own Node.js process. No database service is required. See [Local persistence](#local-storage).
