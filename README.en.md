@@ -7,11 +7,12 @@
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
 [![DSH Web](https://img.shields.io/badge/DSH_Web-0.3.0--rc.3-18665d)](docs/architecture.en.md#components)
+[![CI](https://github.com/zlink-cloudtech/software-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zlink-cloudtech/software-factory/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
 
-**Select Factory in DSH Web, describe the change and get a local diff backed by a project check and an independent review.**
+**Make a local change, run the project check and get an independent review in DeepSeek Harness (DSH) Web.**
 
-Factory adds one preset to DeepSeek Harness (DSH). The main session clarifies the request with you and uses native child sessions for planning, implementation, review and repair. You can check progress, stop the work and decide whether to commit.
+Describe what you need in a **Factory** session. The main session clarifies your expectations and assigns implementation, review and repair to child sessions. A run reaches `ready` only when the project check and independent review pass for the same set of changes. The changes stay in your local Git worktree for you to inspect and commit.
 
 [Get started](#start) · [Try a change](#example) · [Check the result](#result) · [User guide](docs/guide/README.en.md)
 
@@ -19,11 +20,20 @@ Factory adds one preset to DeepSeek Harness (DSH). The main session clarifies th
 
 ## Get started
 
-Iteration 0 targets a single machine and a trusted local Git project. Have Git, npm, pnpm, Node.js `^24.22.3 || >=26.13.1` and the npm installation of `@deepseek-ai/dsh@0.3.0-rc.3` available. Configure a model that supports tool calls in DSH. This version uses DSH’s `workspace-write` mode and requires full local sandbox enforcement for project checks.
+### 1. Prerequisites
 
-Run these commands from this repository’s root. Building from the current source avoids installing an older release. This copy of `factory` takes precedence in the current terminal.
+- Git, npm, a directly executable `pnpm` and Node.js `^24.22.3 || >=26.13.1`.
+- `@deepseek-ai/dsh@0.3.0-rc.3` installed through npm, with a model configured in DSH that supports tool calls.
+
+> [!IMPORTANT]
+> Use a trusted local Git project. Factory runs project checks with DSH’s `workspace-write` permissions, and the host must be able to fully enforce the local sandbox.
+
+### 2. Install and preview
+
+Run these commands from the Software Factory source root. They pack the checked-out version, install it in a dedicated directory and put that copy of `factory` first in the current terminal’s `PATH`.
 
 ```sh
+node --version
 dsh --version
 pnpm --version
 prefix="$HOME/.local/share/software-factory/mvp"
@@ -35,7 +45,9 @@ factory --version
 factory install dsh --dry-run
 ```
 
-Check both versions and the preview before installing. If you see `PROFILE_CONFLICT`, inspect existing plugins using the [operations guide](docs/operations.en.md#profile).
+### 3. Register the preset in DSH Web
+
+Once the preview passes, register the preset using the same `DSH_HOME` you use to launch Web. If you see `PROFILE_CONFLICT`, inspect existing plugins using the [operations guide](docs/operations.en.md#profile).
 
 ```sh
 factory install dsh
@@ -47,7 +59,7 @@ Restart any open DSH Web instance. Keep the installation directory in place so t
 
 ## Try a change
 
-Use a temporary repository to try the whole process. The addition function uses a minus sign, so the test should initially fail. If you have a trusted project with a clean worktree, you can go to its root and skip to `factory doctor`.
+Use a temporary repository to try the whole process. If you already have a trusted project, check that its dependencies are installed, it has a baseline commit and its worktree is clean, then skip to `factory doctor` in the project root.
 
 ```sh
 demo="$(mktemp -d)"
@@ -58,16 +70,18 @@ printf '%s\n' 'module.exports = (a, b) => a - b' > sum.js
 printf '%s\n' 'require("node:assert/strict").equal(require("./sum")(2, 1), 3)' > sum.test.js
 git add package.json sum.js sum.test.js
 git -c user.name=Demo -c user.email=demo@example.invalid -c commit.gpgSign=false commit -qm "Add failing example"
+npm test
 ```
+
+The example function subtracts. At this point, `npm test` should fail with an actual value of 1 and an expected value of 3. Confirm that failure before starting the project session.
 
 ```sh
-factory doctor
-dsh web
+factory doctor && dsh web
 ```
 
-The diagnostic should confirm the DSH installation, show `npm test` as the project check and report that local records are available. Open the project, select **Factory** and describe the change.
+For the sample project, the diagnostic should confirm the DSH installation, show `npm test` as the project check and report that local records are available. Open a new session for the project in DSH Web, select **Factory**, confirm that permissions are set to `workspace-write` and send the following request.
 
-> Fix addition. Two plus one gives one and should give three. Keep the existing test and add a case with a negative operand. Run the check and get an independent review.
+> Fix addition. Two plus one currently gives one and should give three. Keep the existing test and add a case verifying that -2 plus 1 gives -1. Run the check and get an independent review.
 
 <a id="result"></a>
 
@@ -82,7 +96,7 @@ npm test
 factory status --json
 ```
 
-The tests should pass, `run.stage` should be `ready` and `matches` should be `true`. Use `git status` to identify new files and inspect untracked contents separately. You decide whether to commit and merge.
+Both addition cases should pass. When `run.stage` is `ready` and `matches` is `true`, the acceptance record corresponds to the current changes. Use `git status` to identify new files, inspect their contents separately and decide whether to commit.
 
 Answer clarification questions in the original session. If the run is `blocked`, preserve the files and check [stop reasons and recovery](docs/operations.en.md#recovery).
 
