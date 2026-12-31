@@ -56,7 +56,9 @@ Factory 插件在 Agent 宿主进程内读写 SQLite，Factory CLI 在自己的�
 
 ![模块依赖](images/02-Module-dependencies.png)
 
-**图 02 · 模块依赖**　左侧是 Agent 宿主进程，右侧是 Factory CLI 进程，中间是两条路径使用的本机配置与资源。绿色实线表示运行期调用和数据访问，黑色实线表示 CLI 诊断和只读查询，灰色虚线表示装配或配置关系。Git workspace 和 Run store 是两个进程各自加载的共享模块。宿主对本地工作树执行编辑及检查，Git workspace 只读取工作树以核验现场。只有 Run store 打开 SQLite，插件所在的进程可读写，CLI 进程只读。
+**图 02 · 模块依赖**　左侧是 Agent 宿主进程，右侧是 Factory CLI 进程，中间是本机配置和资源。绿色实线表示运行期调用与数据访问，黑色实线表示 CLI 诊断与只读查询，灰色虚线表示插件装配或配置。
+
+`Agents` 将工具调用交给 Factory plugin。插件装配 Host binding，Run service 通过它调用宿主操作，并按 Workflow rules 推进阶段。宿主负责编辑 Git worktree 和运行项目检查，Git workspace 只读核验工作树。Factory CLI 通过 Host profile 管理插件登记。两个进程分别加载 Git workspace 和 Run store，并通过 Run store 打开同一工作树对应的 Local SQLite。宿主侧读写，CLI 侧只读。
 
 ### 运行与门禁
 

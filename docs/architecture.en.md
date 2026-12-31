@@ -56,7 +56,9 @@ At runtime, `Agents` represents the selected host. Factory assembles its tool en
 
 ![Module dependencies](images/02-Module-dependencies.png)
 
-**Figure 02 · Module dependencies**　The agent host process is on the left, the Factory CLI process is on the right, and the local configuration and resources used by both are in the middle. Solid green arrows show runtime calls and data access, solid black arrows show CLI diagnostics and read-only queries, and grey dashed arrows show composition or configuration. Each process loads the shared Git workspace and Run store modules separately. The host edits files and runs checks in the local worktree. Git workspace reads it to verify its state. Run store opens SQLite for read/write access in the plugin’s process and read-only access in the CLI process.
+**Figure 02 · Module dependencies**　The agent host process is on the left, the Factory CLI process is on the right, and local configuration and resources are in the middle. Solid green arrows show runtime calls and data access, solid black arrows show CLI diagnostics and read-only queries, and dashed grey arrows show plugin composition or configuration.
+
+`Agents` sends tool calls to the Factory plugin. The plugin assembles the Host binding, which the Run service uses to call host operations. The Run service applies Workflow rules to advance each stage. The host edits the Git worktree and runs project checks. Git workspace reads the worktree to verify its state. The Factory CLI manages plugin registration through the Host profile. Each process loads Git workspace and Run store separately and opens the same worktree’s Local SQLite files through Run store. The host side reads and writes, and the CLI side opens the files read-only.
 
 ### Execution and gates
 
