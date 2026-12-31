@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const [tar] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json', '--offline', '--ignore-scripts'],
   { cwd: root, encoding: 'utf8' }))
 const files = new Set(tar.files.map(item => item.path))
-for (const file of ['bin/factory.mjs', 'teams/factory.json', 'LICENSE',
+for (const file of ['bin/factory.mjs', 'teams/factory.json', 'LICENSE', 'src/dsh/skills/factory-delivery/SKILL.md',
   'README.md', 'README.en.md', 'docs/architecture.drawio', 'docs/images/factory.svg',
   ...readdirSync(root + 'src', { recursive: true }).filter(p => /\.(mjs|yml|json)$/.test(p)).map(p => 'src/' + p)]) {
   assert.ok(files.has(file), 'Missing from tarball: ' + file)

@@ -3,7 +3,7 @@ import { checkCommands, limits, outputs } from '../contract.mjs'
 import { abortIfNeeded, ensure, FactoryError } from '../core/errors.mjs'
 import { validateCheck } from '../core/rules.mjs'
 import { digest } from '../identity.mjs'
-import { taskFor } from './roles.mjs'
+import { planningSkill, taskFor } from './roles.mjs'
 
 async function settle(handle, signal) {
   let teardown
@@ -75,6 +75,14 @@ export function bindHost(ctx, scope, exec, root) {
 
   return {
     assertLocal,
+    async ask(question, signal) {
+      assertLocal()
+      try {
+        return await ctx.userQuestions.ask({ agent: parent, questions: [question], signal, timeoutMs: limits.approvalMs })
+      } catch {
+        throw new FactoryError('CLARIFY_UNANSWERED')
+      }
+    },
     async confirm(action, run, signal) {
       const label = action === 'close' ? '关闭未完成运行，保留文件并释放运行名额' : '恢复中断阶段，允许后续重新执行'
       return ctx.approval.request({
@@ -91,7 +99,7 @@ export function bindHost(ctx, scope, exec, root) {
       const { stage } = run
       const { active, release } = scope.bind(childId, {
         stage, root, parent: parent.session.id, view, signal, stats,
-        files: run.candidates.at(-1)?.files
+        files: run.candidates.at(-1)?.files, run
       })
       try {
         const handle = await ctx.subagents.startActivation({
@@ -102,7 +110,10 @@ export function bindHost(ctx, scope, exec, root) {
         abortIfNeeded(signal)
         ensure(handle.childId === childId && !active.invalid, 'BAD_RESULT')
         if (stage === 'review') ensure(isDeepStrictEqual(active.review, output), 'REVIEW_INCOMPLETE')
-        return { output, child: digest(childId), inspected: active.inspected }
+        return {
+          output, child: digest(childId), inspected: active.inspected, readPaths: active.readPaths,
+          ...(stage === 'plan' ? { planningSkill } : {})
+        }
       } finally { release() }
     },
     async check(command, signal) {

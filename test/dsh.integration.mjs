@@ -6,11 +6,16 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { project } from './fixture.mjs'
+import { storeFor } from '../src/local/store.mjs'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 
 function exerciseWeb(t, summaryRetry) {
-  const { root, temp, env, git } = project(t)
+  const { root, temp, env, git, write, commit, home } = project(t)
+  if (summaryRetry) {
+    write('AGENTS.md', '# Rules\n\n- **Tests first.** Write the regression test before production changes.\n')
+    commit()
+  }
   const head = git('rev-parse', 'HEAD')
   const options = { cwd: root, env, encoding: 'utf8', timeout: 35_000, stdio: 'pipe' }
   const binary = realpathSync(execFileSync('which', ['dsh'], options).trim())
@@ -67,8 +72,18 @@ function exerciseWeb(t, summaryRetry) {
   const metrics = cli(['metrics'])
   assert.equal(metrics.checkFailures, summaryRetry ? 0 : 1)
   assert.equal(metrics.repairs, summaryRetry ? 0 : 1)
-  assert.equal(metrics.denied, summaryRetry ? 3 : 2)
+  assert.equal(metrics.denied, summaryRetry ? 4 : 2)
   const { events } = cli(['history', status.run.id])
+  const { clarifications, plan, planningSkill } = storeFor(root, home).latest()
+  assert.deepEqual(events.filter(e => e.kind === 'clarified').map(e => [e.stage, e.nextStage]),
+    summaryRetry ? [['clarify', 'plan']] : [])
+  assert.deepEqual(clarifications.map(c => [c.id, c.question.field, c.answer]), summaryRetry
+    ? [[status.run.id + '-q1', 'scope', 'Cover negative operands (Recommended)']] : [])
+  assert.deepEqual(plan.tasks[0].criteria, ['A', 'B'])
+  assert.equal(plan.spec.facts[0].source, 'sum.js')
+  assert.equal(planningSkill.name, 'factory-delivery')
+  assert.equal(planningSkill.revision, 1)
+  assert.match(planningSkill.digest, /^[a-f0-9]{64}$/)
   assert.deepEqual(events.filter(e => e.exitCode !== null).map(e => [e.exitCode, e.nextStage, e.round]),
     summaryRetry ? [[0, 'review', 1]] : [[1, 'repair', 1], [0, 'review', 2]])
   assert.equal(events.at(-1).verdict, 'pass')
@@ -76,9 +91,9 @@ function exerciseWeb(t, summaryRetry) {
   assert.deepEqual(events.filter(e => e.stage === 'build' && e.kind === 'finished').map(e => [e.nextStage, e.round]),
     [['check', 1]])
   assert.deepEqual(events.filter(e => e.kind === 'started').map(e => e.stage),
-    summaryRetry ? ['plan', 'build', 'check', 'review'] : ['plan', 'build', 'check', 'repair', 'check', 'review'])
+    summaryRetry ? ['plan', 'plan', 'build', 'check', 'review'] : ['plan', 'build', 'check', 'repair', 'check', 'review'])
   const children = events.filter(e => e.kind === 'started' && e.child)
-  assert.equal(new Set(children.map(e => e.child)).size, summaryRetry ? 3 : 4)
+  assert.equal(new Set(children.map(e => e.child)).size, 4)
   assert.equal(cli([...uninstall, '--dry-run']).wouldChange, true)
   assert.equal(cli(uninstall).changed, true)
   assert.equal(cli(uninstall).changed, false)

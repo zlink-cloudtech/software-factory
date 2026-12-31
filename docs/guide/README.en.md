@@ -19,7 +19,7 @@ Include the problem, expected result, boundary cases and behavior to preserve in
 
 > When filtering orders by start and end dates, orders from the last evening disappear. Include the whole day in the store’s time zone. Preserve the current behavior for empty dates. Add regression tests for 23:59 on the end date and 00:00 the following day. Make the change, run the check and get a review.
 
-If the time zone source is unclear, the main session may ask. You can reply “Use the time zone of the store that owns the order. If it’s missing, keep the project default.” Factory takes your answer back to planning. One run allows up to three clarification questions.
+If the time zone source is unclear, Factory presents a DSH question tied to a specification field. You can reply “Use the time zone of the store that owns the order. If it’s missing, keep the project default.” Factory carries the original answer and draft back into planning. Dismissing or skipping the question pauses work at that question. Say “continue with clarification” in the original session to answer it later. A run accepts up to three clarification answers.
 
 ## Follow progress
 

@@ -257,5 +257,16 @@ export function workspaceAt(directory) {
     ensure(snapshot.files.length === 0, 'DIRTY')
     return selectCommand(root, snapshot.tracked)
   }
-  return { root, assertRoot, snapshot, start, view }
+  function requiresTestsFirst(snapshot) {
+    if (!snapshot.tracked.has('AGENTS.md')) return false
+    try {
+      const instructions = decode(regularBytes(root, 'AGENTS.md'))
+      return /^\s*(?:[-*+]\s+|#{1,6}\s+)?(?:\*\*)?(?:Tests first\b|测试先行|先写回归测试)/im.test(instructions)
+    } catch (error) {
+      // A non-text or linked instruction file cannot establish a root rule.
+      if (!(error instanceof FactoryError && error.code === 'UNSAFE_PATH')) throw error
+      return false
+    }
+  }
+  return { root, assertRoot, snapshot, start, view, requiresTestsFirst }
 }

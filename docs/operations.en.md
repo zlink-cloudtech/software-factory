@@ -98,6 +98,9 @@ git diff
 | `CAPABILITY_MISSING`, `SANDBOX` | Fix host configuration or sandbox availability. Keep the restricted permissions. Never switch to unrestricted execution. Follow the interruption checks before deciding whether to resume |
 | `DRIFT`, `WRITE_MISMATCH`, `NO_CHANGE`, `BAD_RESULT`, `REVIEW_INCOMPLETE`, `CLEANUP_FAILED`, `REPAIR_LIMIT`, `CLARIFY_LIMIT` | Preserve files and inspect conflicts, evidence or cleanup. These blocks cannot be retried directly. Request closure once the worktree is understood |
 | `AUTH_REQUIRED`, `NOT_RECOVERABLE` | One-time authorization is missing or the state cannot be resumed. Never ask a model to infer consent. Check DSH approval policy and the actual run state |
+| `CLARIFY_UNANSWERED` | The question and draft still await an answer. Explicitly ask to continue in the original session to see the same question again |
+| `SPEC_REQUIRED` | A finalized plan from an older version lacks the new specification. Inspect the preserved files before requesting authorization to close the run |
+| `TESTS_FIRST` | This implementation did not retain a change to a planned regression test. Verify the tests-first rule and the worktree, preserve files and follow the blocked-run procedure |
 | `STORAGE` | Stop related work. Check disk space, permissions, the database pair and backups. Do not substitute an empty database |
 
 **Resume**　In the original session, say “I checked the worktree and processes. Ask to resume this interruption.” Review the action, run ID and revision in the prompt before deciding on one-time authorization. Resuming restores the stage to a runnable state. Execution requires a subsequent step.

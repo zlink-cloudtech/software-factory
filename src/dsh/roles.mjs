@@ -1,8 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { limits, mainTools, roles } from '../contract.mjs'
-import { ensure } from '../core/errors.mjs'
-import { validChangeSummary } from '../core/rules.mjs'
+import { codeOf, ensure } from '../core/errors.mjs'
+import { referencesFor } from '../core/references.mjs'
+import { validChangeSummary, validatePlanning } from '../core/rules.mjs'
+import { digest } from '../identity.mjs'
 
 const writesFiles = stage => stage === 'build' || stage === 'repair'
+const deliverySkill = readFileSync(new URL('./skills/factory-delivery/SKILL.md', import.meta.url), 'utf8')
+export const planningSkill = Object.freeze({ name: 'factory-delivery', revision: 1, digest: digest(deliverySkill) })
 const summaryInstructions = 'Submit only a nonblank summary of at most ' +
   limits.summaryUnits + ' UTF-16 code units via structured_output.'
 const resubmitInstructions = 'Call structured_output again in this session with the corrected summary. Keep your existing edits.'
@@ -10,7 +15,12 @@ const resubmitInstructions = 'Call structured_output again in this session with 
 export function taskFor(run) {
   const { stage, request, plan, clarifications, command } = run
   const candidate = run.candidates.at(-1)
-  const input = { request, clarifications, plan, command }
+  const input = { request, clarifications, plan, command, testsFirst: run.testsFirst }
+  if (stage === 'plan') {
+    input.draft = run.draft ?? null
+    input.skill = planningSkill
+    input.officialReferences = referencesFor(request)
+  }
   if (candidate) {
     input.files = candidate.files.map(f => f.path)
     input.check = candidate.check
@@ -19,6 +29,7 @@ export function taskFor(run) {
     if (stage === 'repair') input.review = candidate.review
   }
   return [
+    deliverySkill,
     'Factory role: ' + stage + '. ' + roles[stage].task,
     ...(writesFiles(stage) ? [summaryInstructions, 'If the summary is rejected, ' +
       'resubmit the summary without editing files again.'] : []),
@@ -123,6 +134,14 @@ export function roleScope(ctx) {
       const root = active?.root ?? ctx.workingDirectory.get(exec.agent.session)
       local(exec.agent, root)
       if (active) {
+        if (active.stage === 'plan' && exec.name === 'structured_output') {
+          try { validatePlanning(active.run, exec.arguments, active.readPaths) }
+          catch (error) {
+            return codeOf(error) === 'CLARIFY_LIMIT'
+              ? 'This question was already answered or the clarification limit was reached. Submit a grounded specification if possible.'
+              : 'Revise the specification in this session. Include the required sections, cite your reads or supplied official references, and map tasks to all criterion IDs. If blocked on a decision, submit the draft and one field-bound question without tasks.'
+          }
+        }
         // DSH records structured_output and ends the turn if its tool body
         // succeeds. Keep the same activation alive on a Factory validation error.
         if (writesFiles(active.stage) && exec.name === 'structured_output' && !validChangeSummary(exec.arguments)) {
@@ -136,6 +155,11 @@ export function roleScope(ctx) {
         if (['read', 'write', 'edit'].includes(exec.name)) {
           const args = exec.arguments
           ensure(args.sandbox_permissions === undefined && args.justification === undefined, 'UNSAFE_PATH')
+          if (exec.name !== 'read' && active.stage === 'build' && active.run?.testsFirst &&
+              !active.testWritten && !active.run.plan.testPaths.includes(args.file_path)) {
+            denied.add(exec)
+            return 'The project requires tests first. Write the planned regression test before changing other files.'
+          }
           active.view.allow(args.file_path, exec.name !== 'read')
         }
         if (active.stage === 'review') {
@@ -168,8 +192,13 @@ export function roleScope(ctx) {
       }
       if (result.isError) return
       ensure(result.isError === false && permits(exec.agent, exec.name) && !exec.host && !exec.parent, 'BAD_RESULT')
+      if (active.stage === 'plan' && exec.name === 'read') active.readPaths.add(exec.arguments.file_path)
       if (exec.name === 'write' || exec.name === 'edit') {
-        active.view.record(exec.arguments.file_path, result.value)
+        const path = exec.arguments.file_path
+        active.view.record(path, result.value)
+        if (active.run?.plan?.testPaths?.includes(path) && result.value.before !== result.value.after) {
+          active.testWritten = true
+        }
       }
       if (active.stage === 'review') observeReview(active, exec, result)
     } catch { active.invalid = true }
@@ -181,7 +210,8 @@ export function roleScope(ctx) {
       ensure(typeof id === 'string' && id && id !== details.parent && !live.has(id) &&
         Object.hasOwn(roles, details.stage), 'CAPABILITY_MISSING')
       const offsets = new Map(details.files?.map(file => [file.path, 0]))
-      const active = { ...details, offsets, diffSteps: new WeakSet(), inspected: new Set(), invalid: false }
+      const active = { ...details, offsets, diffSteps: new WeakSet(), inspected: new Set(),
+        readPaths: new Set(), testWritten: false, invalid: false }
       live.set(id, active)
       return { active, release: () => live.delete(id) }
     }

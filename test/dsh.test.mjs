@@ -4,7 +4,7 @@ import { limits, mainTools, outputs } from '../src/contract.mjs'
 import { decide, validChangeSummary } from '../src/core/rules.mjs'
 import { bindHost } from '../src/dsh/bindings.mjs'
 import { apply } from '../src/dsh/plugin.mjs'
-import { roleScope } from '../src/dsh/roles.mjs'
+import { planningSkill, roleScope } from '../src/dsh/roles.mjs'
 import { digest } from '../src/identity.mjs'
 import { checked, plan, review } from './fixture.mjs'
 
@@ -154,6 +154,33 @@ test('guard rechecks the local workspace, sandbox capabilities and policy per ca
   }
 })
 
+test('native clarification forwards the question, the run deadline and a host timeout', async () => {
+  const { ctx, host, parent } = fixture()
+  const question = Object.freeze({ id: 'run-q1', question: 'Which scope?', header: 'Scope', detail: 'scope' })
+  const answer = { answers: [{ id: question.id, selected: [], custom: 'Keep it local' }] }
+  ctx.userQuestions = {
+    async ask(input) {
+      assert.deepEqual(input, { agent: parent, questions: [question], signal, timeoutMs: limits.approvalMs })
+      return answer
+    }
+  }
+  assert.equal(await host.ask(question, signal), answer)
+  ctx.userQuestions.ask = async () => { throw Error('host did not answer') }
+  await assert.rejects(host.ask(question, signal), { code: 'CLARIFY_UNANSWERED' })
+})
+
+test('only successful native planning attaches the skill the host supplied', async () => {
+  const { ctx, host } = fixture()
+  ctx.subagents.startActivation = async options => ({
+    childId: options.childId,
+    result: Promise.resolve({ stopReason: 'completed', structured: plan }),
+    dispose() {}
+  })
+  const planned = await host.delegate(task('plan'))
+  assert.deepEqual(planned.planningSkill, planningSkill)
+  assert.equal(Object.hasOwn(await host.delegate(task('build')), 'planningSkill'), false)
+})
+
 test('invalid writer summaries keep the same child open with only the summary tool', () => {
   for (const stage of ['build', 'repair']) {
     const { ctx, scope, names } = fixture()
@@ -256,6 +283,89 @@ test('a full diff page fits the DSH tool content limit without escaping its body
   assert.deepEqual(tool.output.render({}, denied), [{ type: 'text', text: JSON.stringify(denied) }])
 })
 
+test('a large owner result remains valid JSON and retains the question and candidate decision evidence', () => {
+  const ctx = context()
+  apply(ctx)
+  const status = ctx.registered.get('factory_status')
+  const question = Object.freeze({
+    field: 'scope', text: 'Which scope?', header: 'Scope',
+    options: [{ label: 'Default', reason: 'Use the supported setup' }]
+  })
+  const review = {
+    verdict: 'pass', reviewer: digest('reviewer'), fingerprint: digest('worktree'),
+    evidence: [{ id: 'A', satisfied: true, reason: '"'.repeat(1000) }], findings: []
+  }
+  const check = { exitCode: 0, command: 'npm test', fingerprint: review.fingerprint, durationMs: 123, hints: [] }
+  const candidate = {
+    round: 1, writer: digest('writer'), fingerprint: review.fingerprint,
+    files: [{ path: 'sum.js' }], summary: 'x'.repeat(2000), check, review
+  }
+  const value = Object.freeze({
+    ok: true, owner: true, run: { id: 'run', revision: 3, stage: 'blocked', rounds: 1 },
+    question, blocker: { code: 'BAD_RESULT', message: 'Inspect the files.' }, command: 'npm test',
+    matches: false, planningSkill, request: 'r'.repeat(4000), plan: { spec: { scope: ['p'.repeat(6400)] } },
+    clarification: { id: 'run-q1', answer: 'x'.repeat(4000) }, candidate
+  })
+  const original = JSON.stringify(value)
+  const [{ text }] = status.output.render({}, value)
+  assert.ok(original.length > 8192)
+  assert.ok([...text].length <= 8192)
+  const data = JSON.parse(text)
+  assert.deepEqual(data.run, value.run)
+  assert.deepEqual(data.question, question)
+  assert.deepEqual(data.blocker, value.blocker)
+  assert.deepEqual(data.planningSkill, planningSkill)
+  assert.equal(data.owner, value.owner)
+  assert.equal(data.matches, false)
+  assert.deepEqual(data.candidate.check, check)
+  assert.deepEqual(data.candidate.review, { ...review, evidenceCount: 1, findingCount: 0 })
+  assert.deepEqual(data.candidate.files, candidate.files)
+  assert.equal(data.candidate.fileCount, 1)
+  assert.deepEqual(data.omitted, ['request', 'plan', 'clarification', 'candidate.summary'])
+  assert.equal(JSON.stringify(value), original)
+})
+
+test('large evidence and paths are reduced explicitly while criterion decisions and check receipts remain', () => {
+  const ctx = context()
+  apply(ctx)
+  const status = ctx.registered.get('factory_status')
+  const fingerprint = digest('worktree')
+  const files = Array.from({ length: limits.maxFiles }, (_, i) => ({
+    path: `file-${i}/` + '"'.repeat(255) + '/' + 'a'.repeat(220) + '.js',
+    digest: digest(String(i)), executable: false
+  }))
+  const evidence = Array.from({ length: 24 }, (_, i) => ({
+    id: 'C' + i, satisfied: i < 23, reason: '🧩'.repeat(500)
+  }))
+  const findings = ['Regression remains. ' + '"'.repeat(800)]
+  const check = { exitCode: 0, command: 'npm test', fingerprint, durationMs: 123, hints: [] }
+  const value = {
+    ok: true, owner: true, run: { id: 'run', revision: 3, stage: 'repair', rounds: 1 },
+    candidate: {
+      round: 1, writer: digest('writer'), fingerprint, files, summary: 'x'.repeat(2000), check,
+      review: { verdict: 'changes', reviewer: digest('reviewer'), fingerprint, evidence, findings }
+    }
+  }
+  const original = JSON.stringify(value)
+  const [{ text }] = status.output.render({}, value)
+  assert.ok(text.length <= 8192)
+  const { candidate, omitted } = JSON.parse(text)
+  assert.equal(candidate.fingerprint, fingerprint)
+  assert.deepEqual(candidate.check, check)
+  assert.equal(candidate.review.verdict, 'changes')
+  assert.deepEqual(candidate.review.evidence.map(({ id, satisfied }) => ({ id, satisfied })),
+    evidence.map(({ id, satisfied }) => ({ id, satisfied })))
+  assert.equal(candidate.review.evidenceCount, evidence.length)
+  assert.equal(candidate.review.findingCount, findings.length)
+  assert.match(candidate.review.findings[0], /^Regression remains\./)
+  assert.ok(candidate.files.length > 0 && candidate.files.length < files.length)
+  assert.equal(candidate.fileCount, files.length)
+  assert.ok(candidate.files.every(({ path }) => files.some(file => path === file.path)))
+  for (const field of ['candidate.files.paths', 'candidate.files.metadata',
+    'candidate.review.evidence.reason', 'candidate.review.findings']) assert.ok(omitted.includes(field), field)
+  assert.equal(JSON.stringify(value), original)
+})
+
 test('review requires contiguous pages from every file and a later model response for submission', async () => {
   const { ctx, host, names } = fixture()
   const tool = registeredDiff()
@@ -290,7 +400,9 @@ test('review requires contiguous pages from every file and a later model respons
     return { childId: options.childId, result: { stopReason: 'completed', structured: review }, dispose() {} }
   }
   const result = await host.delegate(task('review'))
-  assert.deepEqual(result, { child: digest('review'), output: review, inspected: new Set(['sum.js', 'sum.test.js']) })
+  assert.deepEqual(result, {
+    child: digest('review'), output: review, inspected: new Set(['sum.js', 'sum.test.js']), readPaths: new Set()
+  })
   assert.deepEqual(names(agent), [])
 })
 

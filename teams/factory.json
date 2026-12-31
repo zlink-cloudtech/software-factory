@@ -5,7 +5,7 @@
       "read",
       "structured_output"
     ],
-    "task": "Inspect the project and break the requested change into concrete implementation and regression-test tasks. Assign a unique stable ID to each observable acceptance criterion. Return question as an empty string when ready. If a business decision is missing, ask one specific question and leave tasks and criteria empty."
+    "task": "Follow the delivery skill to verify facts and draft the specification. Cite the paths you read and use supplied official references for external behavior. Submit an empty questions array when the specification is ready. If a blocking decision remains, submit the draft, one question tied to its field and an empty tasks array."
   },
   "build": {
     "tools": [

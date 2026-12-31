@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { checkCommands, limits, terminal } from '../contract.mjs'
 import { ensure, FactoryError } from '../core/errors.mjs'
-import { validatePlan, verdict } from '../core/rules.mjs'
+import { validateQuestion, validateStoredPlan, verdict } from '../core/rules.mjs'
 
 const applicationIds = { 'runs.sqlite': 0x53464d31, 'lock.sqlite': 0x53464c31 }
 const schema = `
@@ -150,13 +150,21 @@ function validate(run) {
     isDigest(run.baseline.index) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(run.baseline.head) &&
     typeof run.baseline.branch === 'string' && run.baseline.branch.length &&
     Array.isArray(run.candidates) && run.candidates.length <= 1 + limits.repairs, 'STORAGE')
-  if (run.plan) validatePlan(run.plan)
+  if (run.plan) validateStoredPlan(run.plan)
+  if (run.testsFirst !== undefined) ensure(typeof run.testsFirst === 'boolean', 'STORAGE')
+  if (run.planningSkill !== undefined) {
+    const { name, revision, digest } = run.planningSkill
+    ensure(name === 'factory-delivery' && Number.isSafeInteger(revision) && revision > 0 && isDigest(digest), 'STORAGE')
+  }
   if (run.pending) ensure(run.pending.stage === run.stage && !terminal(run.stage) &&
     run.stage !== 'blocked' && run.stage !== 'clarify', 'STORAGE')
   ensure((run.stage === 'blocked') === Boolean(run.block), 'STORAGE')
   if (run.block) ensure(stages.has(run.block.stage) && !terminal(run.block.stage) &&
     run.block.stage !== 'blocked' && /^[A-Z_]+$/.test(run.block.reason), 'STORAGE')
-  if (run.stage === 'clarify') ensure(typeof run.question === 'string' && run.question, 'STORAGE')
+  if (run.stage === 'clarify') {
+    if (typeof run.question === 'string') ensure(run.question, 'STORAGE')
+    else validateQuestion(run.question)
+  }
   if (['build', 'check', 'review', 'repair', 'ready'].includes(run.stage)) ensure(run.plan, 'STORAGE')
   const last = run.candidates.at(-1)
   if (last) ensure(run.plan && last.fingerprint === run.fingerprint, 'STORAGE')
