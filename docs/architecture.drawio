@@ -408,60 +408,98 @@
     </mxGraphModel>
   </diagram>
   <diagram id="uvlqp70w-b5b3" name="05 Delivery sequence">
-    <mxGraphModel dx="903" dy="585" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="1068" dy="918" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="agent" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#ffe6cc;whiteSpace=wrap;html=1;" value="DSH Web" vertex="1">
-          <mxGeometry height="566" width="120" x="40" y="40" as="geometry" />
+        <mxCell id="agent" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#f5f5f5;whiteSpace=wrap;html=1;" value="Factory plugin" vertex="1">
+          <mxGeometry height="910" width="120" x="42" y="40" as="geometry" />
         </mxCell>
         <mxCell id="core" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="Run service" vertex="1">
-          <mxGeometry height="566" width="120" x="241" y="40" as="geometry" />
+          <mxGeometry height="910" width="120" x="217" y="40" as="geometry" />
         </mxCell>
-        <mxCell id="host" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="DSH bindings" vertex="1">
-          <mxGeometry height="566" width="120" x="441" y="40" as="geometry" />
+        <mxCell id="host" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="Host adapter" vertex="1">
+          <mxGeometry height="910" width="120" x="723" y="40" as="geometry" />
         </mxCell>
         <mxCell id="store" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="Run store" vertex="1">
-          <mxGeometry height="566" width="120" x="641" y="40" as="geometry" />
+          <mxGeometry height="910" width="120" x="388" y="40" as="geometry" />
         </mxCell>
-        <mxCell id="msg1" edge="1" parent="1" source="agent" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=80;entryX=0.5;entryY=0;entryDx=0;entryDy=80;verticalAlign=bottom;" target="core" value="Start with request">
+        <mxCell id="msg1" edge="1" parent="1" source="agent" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=80;entryDy=80;html=1;" target="core" value="Start with request">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg2" edge="1" parent="1" source="core" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=120;entryX=0.5;entryY=0;entryDx=0;entryDy=120;verticalAlign=bottom;" target="store" value="Save baseline and plan stage">
+        <mxCell id="msg2" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=200;entryDy=200;html=1;" target="store" value="Save new run at plan and unlock">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg3" edge="1" parent="1" source="core" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=open;dashed=1;endFill=0;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=160;entryX=0.5;entryY=0;entryDx=0;entryDy=160;verticalAlign=bottom;" target="agent" value="Run ID and revision">
+        <mxCell id="msg3" edge="1" parent="1" source="core" style="endArrow=open;dashed=1;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=240;entryDy=240;html=1;" target="agent" value="Run ID and revision">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="loop" parent="1" style="shape=umlFrame;width=50;height=20;fillColor=none;strokeColor=#555555;fontSize=10;whiteSpace=wrap;html=1;" value="loop" vertex="1">
-          <mxGeometry height="356" width="740" x="30" y="210" as="geometry" />
+          <mxGeometry height="631" width="988" x="40" y="295" as="geometry" />
         </mxCell>
-        <mxCell id="title" parent="1" style="text;align=left;fontSize=10;labelBackgroundColor=#ffffff;whiteSpace=wrap;html=1;" value="[one step per call]" vertex="1">
-          <mxGeometry height="20" width="595" x="130" y="210" as="geometry" />
+        <mxCell id="title" parent="1" style="text;align=left;verticalAlign=middle;fontSize=10;fontColor=#333333;whiteSpace=wrap;html=1;" value="[one role or check per call]" vertex="1">
+          <mxGeometry height="20" width="320" x="108" y="295" as="geometry" />
         </mxCell>
-        <mxCell id="msg5" edge="1" parent="1" source="agent" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=234;entryX=0.5;entryY=0;entryDx=0;entryDy=234;verticalAlign=bottom;" target="core" value="Step with revision">
+        <mxCell id="msg5" edge="1" parent="1" source="agent" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=320;entryDy=320;html=1;" target="core" value="Advance with run ID and revision">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg6" edge="1" parent="1" source="core" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=274;entryX=0.5;entryY=0;entryDx=0;entryDy=274;verticalAlign=bottom;" target="store" value="Lock and verify revision">
+        <mxCell id="msg6" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=360;entryDy=360;html=1;" target="store" value="Lock and read run">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg7" edge="1" parent="1" source="store" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=open;dashed=1;endFill=0;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=314;entryX=0.5;entryY=0;entryDx=0;entryDy=314;verticalAlign=bottom;" target="core" value="Current stage">
+        <mxCell id="msg7" edge="1" parent="1" source="store" style="endArrow=open;dashed=1;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=400;entryDy=400;html=1;" target="core" value="Stored run">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg8" edge="1" parent="1" source="core" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=354;entryX=0.5;entryY=0;entryDx=0;entryDy=354;verticalAlign=bottom;" target="store" value="Commit stage start">
+        <mxCell id="msg8" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=520;entryDy=520;html=1;" target="store" value="Record stage start">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg9" edge="1" parent="1" source="core" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=394;entryX=0.5;entryY=0;entryDx=0;entryDy=394;verticalAlign=bottom;" target="host" value="Request role or check">
+        <mxCell id="msg9" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=560;entryDy=560;html=1;" target="host" value="Execute role or check">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg10" edge="1" parent="1" source="host" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=open;dashed=1;endFill=0;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=434;entryX=0.5;entryY=0;entryDx=0;entryDy=434;verticalAlign=bottom;" target="core" value="Outcome or interruption">
+        <mxCell id="msg10" edge="1" parent="1" source="host" style="endArrow=open;dashed=1;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=600;entryDy=600;html=1;" target="core" value="Result or failure">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg11" edge="1" parent="1" source="core" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=block;endFill=1;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=474;entryX=0.5;entryY=0;entryDx=0;entryDy=474;verticalAlign=bottom;" target="store" value="Save decision and release lock">
+        <mxCell id="msg11" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=820;entryDy=820;html=1;" target="store" value="Save outcome and unlock">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="msg12" edge="1" parent="1" source="core" style="strokeColor=#555555;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;endArrow=open;dashed=1;endFill=0;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=514;entryX=0.5;entryY=0;entryDx=0;entryDy=514;verticalAlign=bottom;" target="agent" value="Next, input, ready or blocked">
+        <mxCell id="msg12" edge="1" parent="1" source="core" style="endArrow=open;dashed=1;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=860;entryDy=860;html=1;" target="agent" value="Next stage, ready or blocked">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="outcome" parent="1" style="shape=umlFrame;width=50;height=20;fillColor=none;strokeColor=#555555;fontSize=10;whiteSpace=wrap;html=1;" value="opt" vertex="1">
+          <mxGeometry height="167" width="781" x="232" y="655" as="geometry" />
+        </mxCell>
+        <mxCell id="outcome-guard" parent="1" style="text;align=left;verticalAlign=middle;fontSize=10;fontColor=#333333;whiteSpace=wrap;html=1;" value="[result, no interruption]" vertex="1">
+          <mxGeometry height="20" width="320" x="309" y="655" as="geometry" />
+        </mxCell>
+        <mxCell id="workspace" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="Git workspace" vertex="1">
+          <mxGeometry height="910" width="120" x="553" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="rules" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="Workflow rules" vertex="1">
+          <mxGeometry height="910" width="120" x="900" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="start-load" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=120;entryDy=120;html=1;" target="store" value="Lock and read latest run">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="start-verify" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=160;entryDy=160;html=1;" target="workspace" value="Verify baseline and check entry">
+          <mxGeometry relative="1" x="0.5" as="geometry" />
+        </mxCell>
+        <mxCell id="verify-owner" edge="1" parent="1" source="core" style="endArrow=block;align=left;verticalAlign=middle;spacingLeft=4;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=440;entryDy=460;html=1;" target="core" value="Verify owner and revision">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="307" y="480" />
+              <mxPoint x="307" y="500" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="verify-before" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=480;entryDy=480;html=1;" target="workspace" value="Read the worktree snapshot">
+          <mxGeometry relative="1" x="0.5" as="geometry" />
+        </mxCell>
+        <mxCell id="verify-after" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=680;entryDy=680;html=1;" target="workspace" value="Recheck worktree and writes">
+          <mxGeometry relative="1" x="0.5" as="geometry" />
+        </mxCell>
+        <mxCell id="decide" edge="1" parent="1" source="core" style="endArrow=block;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=720;entryDy=720;html=1;" target="rules" value="Decide from result and snapshot">
+          <mxGeometry relative="1" x="0.25" as="geometry" />
+        </mxCell>
+        <mxCell id="decision" edge="1" parent="1" source="rules" style="endArrow=open;dashed=1;verticalAlign=bottom;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=0;entryX=0.5;entryY=0;exitDy=760;entryDy=760;html=1;" target="core" value="Next stage or blocked">
+          <mxGeometry relative="1" x="-0.25" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
