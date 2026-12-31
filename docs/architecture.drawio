@@ -509,23 +509,23 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="plan" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Plan&lt;/b&gt;&lt;br&gt;tasks, criteria" vertex="1">
-          <mxGeometry height="66" width="152" x="40" y="46" as="geometry" />
+        <mxCell id="plan" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Plan&lt;/b&gt;&lt;br&gt;Tasks, acceptance criteria" vertex="1">
+          <mxGeometry height="66" width="152" x="40" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="run" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Run&lt;/b&gt;&lt;br&gt;id, revision, stage" vertex="1">
-          <mxGeometry height="66" width="152" x="306" y="46" as="geometry" />
+        <mxCell id="run" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Run&lt;/b&gt;&lt;br&gt;Run ID, revision, stage" vertex="1">
+          <mxGeometry height="66" width="152" x="306" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="event" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Event&lt;/b&gt;&lt;br&gt;revision, reason, time" vertex="1">
-          <mxGeometry height="66" width="152" x="572" y="46" as="geometry" />
+        <mxCell id="event" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Event&lt;/b&gt;&lt;br&gt;Revision, reason, time" vertex="1">
+          <mxGeometry height="66" width="152" x="572" y="140" as="geometry" />
         </mxCell>
-        <mxCell id="check" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Check&lt;/b&gt;&lt;br&gt;exitCode, durationMs" vertex="1">
-          <mxGeometry height="66" width="152" x="40" y="252" as="geometry" />
+        <mxCell id="check" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Check&lt;/b&gt;&lt;br&gt;Exit status, duration" vertex="1">
+          <mxGeometry height="66" width="152" x="40" y="317" as="geometry" />
         </mxCell>
-        <mxCell id="candidate" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Candidate&lt;/b&gt;&lt;br&gt;round, fingerprint" vertex="1">
-          <mxGeometry height="66" width="152" x="306" y="252" as="geometry" />
+        <mxCell id="candidate" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Candidate&lt;/b&gt;&lt;br&gt;Round, fingerprint" vertex="1">
+          <mxGeometry height="66" width="152" x="306" y="317" as="geometry" />
         </mxCell>
-        <mxCell id="review" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Review&lt;/b&gt;&lt;br&gt;verdict, evidence" vertex="1">
-          <mxGeometry height="66" width="152" x="572" y="252" as="geometry" />
+        <mxCell id="review" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Review&lt;/b&gt;&lt;br&gt;Verdict, evidence" vertex="1">
+          <mxGeometry height="66" width="152" x="572" y="317" as="geometry" />
         </mxCell>
         <mxCell id="e60" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;startArrow=diamondThin;startFill=1;endArrow=none;strokeColor=#555555;strokeWidth=1.35;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="plan" value="">
           <mxGeometry relative="1" as="geometry" />
@@ -551,7 +551,7 @@
         <mxCell id="k62s" connectable="0" parent="e62" style="edgeLabel;align=center;verticalAlign=middle;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;html=1;" value="1" vertex="1">
           <mxGeometry relative="1" x="-0.53" y="13" as="geometry" />
         </mxCell>
-        <mxCell id="k62t" connectable="0" parent="e62" style="edgeLabel;align=center;verticalAlign=middle;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;html=1;" value="0..*" vertex="1">
+        <mxCell id="k62t" connectable="0" parent="e62" style="edgeLabel;align=center;verticalAlign=middle;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;html=1;" value="0..3" vertex="1">
           <mxGeometry relative="1" x="0.62" y="13" as="geometry" />
         </mxCell>
         <mxCell id="e63" edge="1" parent="1" source="candidate" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;jumpStyle=arc;startArrow=diamondThin;startFill=1;endArrow=none;strokeColor=#555555;strokeWidth=1.35;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="check" value="">
@@ -571,6 +571,20 @@
         </mxCell>
         <mxCell id="k64t" connectable="0" parent="e64" style="edgeLabel;align=center;verticalAlign=middle;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;html=1;" value="0..1" vertex="1">
           <mxGeometry relative="1" x="0.62" y="13" as="geometry" />
+        </mxCell>
+        <mxCell id="worktree" parent="1" style="rounded=1;arcSize=12;fontSize=11;fontColor=#333333;fillColor=#ffffff;strokeColor=#000000;strokeWidth=1.4;whiteSpace=wrap;html=1;" value="&lt;b&gt;Git worktree&lt;/b&gt;&lt;br&gt;Local project checkout" vertex="1">
+          <mxGeometry height="54" width="152" x="306" y="25" as="geometry" />
+        </mxCell>
+        <mxCell id="run-worktree" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;rounded=0;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;startArrow=none;endArrow=none;strokeColor=#555555;strokeWidth=1.35;exitX=0.5;exitY=0;entryX=0.5;entryY=1;html=1;" target="worktree" value="Execution scope">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-48" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="scope-run-multiplicity" connectable="0" parent="run-worktree" style="edgeLabel;align=center;verticalAlign=middle;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;html=1;" value="0..*" vertex="1">
+          <mxGeometry relative="1" x="-0.62" y="14" as="geometry" />
+        </mxCell>
+        <mxCell id="scope-worktree-multiplicity" connectable="0" parent="run-worktree" style="edgeLabel;align=center;verticalAlign=middle;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;html=1;" value="1" vertex="1">
+          <mxGeometry relative="1" x="0.62" y="14" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
