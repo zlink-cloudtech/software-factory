@@ -58,7 +58,21 @@ At runtime, `Agents` represents the selected host. Factory assembles its tool en
 
 #### Host binding
 
-The Factory plugin assembles the binding for the current session. It maps the session and working directory to operations the Run service can call. The binding starts child sessions with role-specific permissions, collects structured results, runs confined checks, and requests clarification or human authorization. It forwards cancellation to the check or child session, then cleans up resources and revokes permissions when the child finishes.
+Host binding adapts the Agent host to the Run service. Factory defines when to start role work or a project check and how to accept the result. Creating child sessions, limiting tool permissions, running sandboxed commands and asking the user questions require the current host's interfaces. Those interfaces and result formats can differ between hosts. The binding keeps these differences in the host integration so each host can use the same stage order and acceptance rules.
+
+The Factory plugin creates an adapter for each tool call from the main session. It holds the current main session, the verified local worktree root and the host call context. The Run service selects the operation for the current stage from the table below.
+
+Before dispatching a child session, `delegate` registers tool permissions for its identity, role and worktree. Cancellation or timeout is forwarded to host execution. Once it has a child session handle, the adapter attempts cleanup before returning. The `finally` block in `delegate` then removes that child's permission registration, even if cleanup fails.
+
+| Run service call | Host binding responsibility and result |
+| --- | --- |
+| `assertLocal` | Verifies that the current session's working directory and its `workspace-write` policy root both match the specified local worktree, and that the file and command executors advertise sandbox support |
+| `delegate` | Starts an isolated child session for the current role, grants role-specific tool permissions, and collects the structured result and relevant access records |
+| `check` | Runs a harmless probe and validates its sandbox enforcement receipt before running the Factory-selected project check in the specified worktree. Returns exit status, the sandbox receipt and interruption flags |
+| `ask` | Shows the saved clarification question in the original main session and returns the user's answer for the Run service to verify and record |
+| `confirm` | Uses the host to request one-time operator authorization to resume or close a run, then returns the response to the Run service for verification |
+
+For example, when implementation begins, the Run service records the stage start and calls `delegate`. The binding starts that stage's child session. Tool guards restrict write paths, and tool results record actual writes. The child submits a structured result. After host cleanup, the Run service verifies that the Git changes match the observed writes, and Workflow rules decide whether the run can advance to checks. If the host lacks a required capability or child cleanup fails, the binding returns an error and the Run service marks the stage as blocked.
 
 #### Run service
 
