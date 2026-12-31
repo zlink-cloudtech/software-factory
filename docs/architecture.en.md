@@ -30,6 +30,7 @@ Factory defines a delivery workflow that can be reused across mainstream agent h
 | Agent host | The agent runtime environment that hosts the Factory plugin, sessions and tool execution. The developer submits requests in a host session. The host selects models, manages the main session and role-specific child sessions, and provides tool permissions, sandboxing and user interaction. The host performs edits and checks in the designated worktree. Factory defines the stage order and acceptance criteria. The host carries out the work and enforces its permissions. |
 | `Agents` | The host abstraction in Figures 01 and 03. It represents the host capabilities that Factory requires. An integrated host provides the main session and role-specific child sessions for a run. |
 | Host binding | The host adapter that the Factory plugin creates for the current tool call. It connects session, permission, constrained execution and user interaction capabilities to the Run service. See [Host binding design](#host-binding). |
+| Git worktree | The local Git checkout selected by the developer, containing project files and candidate changes for the run. Git workspace is the Factory component that observes that directory and its Git state in read-only mode. See [Worktree and candidate consistency](#worktree-evidence). |
 
 ### System boundary
 
@@ -199,6 +200,8 @@ The DSH integration requires the Web tool registry and local `spawn`. DSH `0.3.0
 
 These hosts are awaiting integration. Each needs its own binding to connect sessions, permissions and project checks to Factory.
 
+Factory can also handle project acceptance requirements that target Codex. For example, a repository-scoped Codex skill uses the repository’s `.agents/skills`. An explicitly global-only installation uses the documented `$HOME/.agents/skills`. Acceptance verifies discovery in the target Codex host, for example by checking the skill name and path through App Server `skills/list`.
+
 #### Deployment prerequisites
 
 The current implementation requires Git, Node.js and a local disk. The user works at the project root with dependencies prepared and `workspace-write` permissions. The project must provide an automated check that runs under confinement. Factory does not install project dependencies or escalate privileges.
@@ -250,37 +253,46 @@ For example, the first check passes but the reviewer notices that no test covers
 
 ![Evidence model](images/06-Evidence-model.png)
 
-**Figure 06 · Evidence model**　Green denotes data managed by Factory. The filled diamond marks the owner of a record. Numbers indicate multiplicity. A run can have several candidates, each with its own check and review. Interrupted attempts produce events without occupying the slot for a completed result.
+**Figure 06 · Evidence model**　White denotes Git worktree, a project resource. Green denotes data managed by Factory. A filled diamond marks ownership, and the numbers show how many records can be associated. Each run belongs to one worktree. A worktree can retain the history of several runs and has at most one unfinished run at a time. Each candidate can store at most one check result and one review result.
 
-| Object | Stored data | Invariant |
+| Object | Contents | Invariant |
 | --- | --- | --- |
-| Run | Run ID, main session ID digest, request summary, clarifications, baseline, check entry, stage, revision, pending attempt and blocker | Each durable change increments `revision`. Only `ready` and `closed` release the reservation |
-| Plan | Goal, scope, non-goals, sources and assumptions, verifiable acceptance criteria and tasks referencing criterion IDs | IDs are unique and tasks and criteria cover each other. Clarification retains the draft and answers bound to a field and question ID. The plan freezes on entering implementation |
-| Candidate | Round, writer session ID digest, changed files and fingerprint | The first round is 1. Each valid repair adds a round. Earlier rounds remain for traceability |
-| Check | Check entry, candidate fingerprint, exit code and duration | Only a normal host-reported exit counts. A nonzero exit can inform a repair |
-| Review | Reviewer session ID digest, candidate fingerprint, per-criterion decision and evidence, findings and verdict | Each criterion ID appears exactly once. Review must be independent of the writer. Only a pass for the current candidate counts |
-| Event | Run ID, revision, time, kind, attempted stage, resulting stage, candidate round, reason code, duration and denied tool count. Completed checks and reviews also record an exit code or verdict | Ordered by revision within a run. Each state commit appends one event. A monotonic clock measures stage duration. Timestamps locate events in time |
+| Git worktree | Local project files and actual changes left by stages | Each run belongs to a worktree root, and Factory stores the run records outside that worktree |
+| Run | Run ID, main session ID digest, request, planning draft, pending question and clarification answers, baseline, check entry, stage, revision, unfinished stage and blocker | Each saved state increments `revision`. Only `ready` and `closed` release the reservation |
+| Plan | Finalized goal, scope, non-goals, facts and assumptions, verifiable acceptance criteria and tasks referencing criteria | Criterion IDs are unique. Each task references criteria, and every criterion is covered by at least one task. Run owns the draft and the answers saved by question ID and specification field. Plan is finalized when implementation starts |
+| Candidate | Round, writer session ID digest, changed files and fingerprint | Implementation produces the first round. Each verified repair produces a new round. A run has up to three candidates, with earlier rounds retained for traceability |
+| Check | Check entry, candidate fingerprint, exit code, duration and brief failure hints | Records a check result after sandbox and normal exit verification. A nonzero exit can inform a repair. If no valid result exists, the stage record captures the execution |
+| Review | Reviewer session ID digest, candidate fingerprint, per-criterion judgment and evidence, findings and verdict | The review session is independent of the writer and reads the complete diff. Each criterion ID appears exactly once. Only the pass for the current candidate can support delivery |
+| Event | Run ID, revision, time, kind, attempted stage, resulting stage, candidate round, reason code, duration, executing session ID digest and denied tool count. A valid result adds an exit code or review verdict | Ordered by revision within a run. Each saved state appends one event. A monotonic clock measures stage duration. Timestamps locate events in time |
 
-A finalized specification includes at least one traceable fact from a file read by the planning session, a fact retained from a recorded draft, or a bundled official reference. The host and independent review verify factual accuracy and test quality. Records from the previous version remain queryable, and unfinished runs can still close with authorization. A previous run with no finalized specification can replan under the new contract. An existing plan from the previous version cannot satisfy the new implementation gate.
+A finalized specification includes at least one traceable fact from a file read by the planning session, a fact retained from a recorded draft, or a bundled official reference. The host and independent review verify factual accuracy and test quality. Earlier runs that use the same local storage format remain queryable and can still close with authorization. Earlier runs with no finalized specification can replan under the current contract. Unfinished runs that still carry a legacy plan receive `SPEC_REQUIRED` when trying to advance to implementation or a later execution stage, and can request closure.
 
-Factory stores the planning skill's name, specification contract version and content digest. Where an integration has a bundled official reference, the specification binds the host discovery path, criterion ID and verification method. A repository-scoped Codex skill uses the repository's `.agents/skills`. An explicitly global-only installation uses the documented `$HOME/.agents/skills`. Acceptance verifies skill discovery in the target Codex host, for example by checking the skill name and path through App Server `skills/list`. After recording the specification, Factory requires project check and independent review receipts to establish the result.
+Factory stores the planning skill’s name, version and content digest. Project acceptance that uses a bundled official reference also connects the target host’s discovery path, criterion ID and verification method in the specification. A finalized specification still requires project check and independent review evidence.
 
 Operational queries separate current run states from past attempts. Pending attempts form a subset of active runs. Only attempts with a recorded duration contribute to stage timings. A nonzero exit on the last check still counts as a failed check when it leads to `REPAIR_LIMIT`. This preserves the blocking reason and makes rework visible even after a successful delivery.
 
-### Establishing candidate identity
+<a id="worktree-evidence"></a>
 
-The baseline includes the `HEAD` commit, branch reference and a digest of Git index entries. Factory takes tracked changes and non-ignored new files reported by Git, orders them by relative path and records their type, executable bit and raw byte digest. These details and the baseline form a SHA-256 fingerprint. Recalculation reads file contents so a same-name, same-size edit changes the fingerprint. This version accepts only ordinary text file changes within the permitted scope.
+### Worktree and candidate consistency
 
-The writer’s tool results supply actual paths and post-write contents. Factory compares changes during the stage with the final observed write digests. Factory supplies the fingerprint for checks and reviews. The model cannot set it. Dependency directories, ignored artifacts, external services and environment variables fall outside the fingerprint. Matching fingerprints establish candidate consistency at observation points. They cannot establish a reproducible test environment.
+The Git worktree provides a common local place to execute the run. The host writes files and runs checks there, and the reviewer reads the diffs there. Factory uses the canonical root to locate run records and the lock. The existing Git checkout is sufficient. A candidate is identified by verified local changes and their fingerprint. The files remain in the worktree for maintainer inspection.
+
+| Verification | Basis |
+| --- | --- |
+| Verify the worktree before execution | Host binding checks that the current host directory and sandbox root refer to this worktree. Run service compares the baseline commit, branch, Git index digest and worktree fingerprint with the run record. Drift prevents execution against the recorded state |
+| Reconcile writes after build or repair | Compare the worktree at the beginning and end of the stage. Every file change needs an authorized write record for that stage. Factory checks the actual path reported by the tool against the authorized target, compares the digest of each file’s final write with its contents on disk, and verifies executable permissions. Verification fails if a record is missing, the write was to a different path or an editor changed the file again afterward. Factory preserves the files and declines to record a candidate when verification fails |
+| Tie checks and reviews to the same candidate | Verify the worktree before execution. If the host returns a result and execution has not been interrupted, recheck the worktree before tying valid results to the candidate fingerprint computed by Factory. A passing check and an independent review must refer to the same fingerprint. If a check script changes a candidate file, that check cannot count as a pass for the original candidate even with a zero exit code |
+
+The fingerprint covers the baseline and Git-visible changes, recording content digests and executable bits by relative path. Recalculation reads actual file contents. Dependencies and artifacts ignored by Git, external services and environment variables fall outside the fingerprint. Git-visible changes in restricted directories still fail verification. The comparison covers the points at which Factory reads the worktree. Environment reproducibility depends on project dependencies and execution conditions.
 
 <a id="local-storage"></a>
 
 ### Local persistence
 
-Run store opens the database files in the calling process using Node.js’s built-in `node:sqlite` module. The run directory is `~/.software-factory/v1/<workspaceKey>/`. The key is the SHA-256 digest of the canonical worktree root. The directory and files are private to the current user. Switching branches in the same worktree retains the records. Moving the project or switching OS users selects a different record space.
+Run store opens the local SQLite files in the calling process. The run directory is `~/.software-factory/v1/<workspaceKey>/`. The key is a digest of the canonical worktree root. The directory and files are private to the current user. Switching branches in the same worktree retains the records. Moving the project or switching OS users selects a different record space.
 
-- `lock.sqlite` holds a `BEGIN IMMEDIATE` write lock for one mutation across processes. Closing the connection releases the lock. There is no timeout-based inference that an owner died.
-- In `runs.sqlite`, the `runs` table stores resumable JSON snapshots and `events` appends records by run and revision. Stage start and settlement use separate short transactions. Readers can see the last committed state while a stage holds the worktree lock. Unrecognized formats, versions or integrity failures stop writes and preserve the existing data.
+- `lock.sqlite` holds a write lock for one mutation across processes. The database connection closes and releases the lock when the operation or process ends. Saved run state remains available for queries.
+- `runs.sqlite` stores recoverable run snapshots and events appended by run and revision. Stage start and settlement are saved separately. Readers can see the last saved state while a stage holds the worktree lock. If the format, version or integrity cannot be verified, writes stop and the existing records are preserved.
 - Requests, plans, filenames and review evidence may contain private project details. Factory keeps full model conversations, complete patches, environment variables and raw command output out of the event table. Routine diagnostics expose only identifiers, stages, reason codes and statistics. DSH manages its own session retention.
 
 <a id="interfaces"></a>
@@ -289,31 +301,31 @@ Run store opens the database files in the calling process using Node.js’s buil
 
 ### Main session tools
 
-The preset ID is `software-factory` and its display name is `Factory`. The main session accepts a conversational request. When clarification is pending, Factory calls DSH’s question service using the recorded wording, options and field. These are model-facing contracts. Users describe the outcome they want.
+The developer describes the expected result in the main session, which calls the Factory tools below. [Host binding](#host-binding) provides session identity, the working directory, stop notifications, clarification and one-time authorization. The deployed DSH Web preset ID is `software-factory` and its display name is `Factory`.
 
 | Tool | Parameters | Result and limits |
 | --- | --- | --- |
 | `factory_start` | `request` | Records a request summary and returns the run ID, revision and `plan`. An unfinished run prompts a status lookup |
-| `factory_status` | None | Reads the latest run for this worktree. The owner can retrieve the plan and next step. Other sessions get only a summary to identify the reservation and request closure |
-| `factory_step` | `id` and `revision` | Advances the current stage. Clarification uses the original DSH answer. The main session cannot supply an answer, target stage, check outcome or approval |
-| `factory_resume` | `id`, `revision` | After inspection and one-time DSH authorization, restores a recoverable interruption to its pending stage. Execution requires another step |
-| `factory_close` | `id`, `revision` | Closes an unfinished run after one-time DSH authorization. Another Factory main session in the same worktree can initiate closure. Finished records cannot change |
+| `factory_status` | None | Reads the latest run for the worktree. The owning main session can retrieve the plan and next step. For a ready run, only a query from the owning main session verifies whether the current files still match the accepted candidate. Other sessions receive the summary needed to identify the reservation and request closure |
+| `factory_step` | `id` and `revision` | Only the owning main session can advance the run. The stored stage determines what the call does. A pending clarification uses a valid reply returned by the host. The check outcome and authorization come from their respective interfaces |
+| `factory_resume` | `id`, `revision` | Accepts a request for a recoverable stage only from the original main session. Worktree verification and one-time host authorization make the interrupted stage eligible for execution. The next advance executes it |
+| `factory_close` | `id`, `revision` | A Factory main session in the same worktree may request closure of an unfinished run. One-time host authorization records `closed`, releases the reservation and preserves local files |
 
-Mutating tools reject unknown fields. Stable reason codes distinguish invalid input, stale revisions, busy worktrees, drift, missing capabilities and failed gates. Read the latest revision before retrying. Only DSH supplies session identity, working directory, cancellation signal and `approval.request` outcome.
+Mutating tools accept only the parameters in the table. Stable reason codes distinguish invalid input, stale revisions, busy worktrees, drift, missing capabilities and failed gates. Read the latest revision before retrying.
 
-A clarification answer must match the pending question ID and contain either one offered choice or nonempty free text. Factory binds the original answer to the corresponding specification field. On an empty answer, dismissal or timeout, Factory keeps the pending question, draft and run revision, and stops the current advance. It shows the question again only after the user explicitly asks to continue.
+A clarification answer must match the pending question ID and contain either one offered choice or nonempty free text. Factory binds the original answer to the corresponding specification field. On an empty answer, dismissal or timeout, Factory keeps the pending question, draft and run revision, and stops the current advance. The user can explicitly ask to continue in the owning main session to see the question again.
 
 ### Role and host contracts
 
-DSH bindings obtain the local root from `ctx.workingDirectory` and start native `spawn` children with `ctx.subagents.startActivation`. They set `delivery: 'caller'`, `maxDepth: 1` and a distinct `childId`. Task input contains only the material the role needs. Accepted results require `stopReason === 'completed'`, a match against `outputSchema`, Factory semantic validation and successful handle disposal.
+Host binding creates a separate child session for each role dispatch and supplies the material that role needs. Factory accepts results that complete normally and satisfy structural and business-rule validation. The host must also finish child session cleanup. The table lists tools available in the current [DSH integration](#dsh-host-binding).
 
 | Role | Available operations | Submission via `structured_output` |
 | --- | --- | --- |
 | Planning | `factory_files`, `read` | A draft specification with a clarification question, or a complete specification with an acceptance mapping |
-| Implementation and repair | Planning reads plus `write` and `edit`. Repair also has candidate diffs | A change summary. Factory compares writes observed through `tools/result` with the files |
+| Implementation and repair | Planning reads plus `write` and `edit`. Repair also has candidate diffs | A change summary. Factory uses actual writes reported by the host and the worktree state to verify the candidate |
 | Review | Planning reads and `factory_diff` | A decision and concrete evidence for each criterion ID, plus outstanding findings. Factory verifies that all candidate diffs were read before computing the verdict |
 
-`factory_files` lists permitted project files. `factory_diff` returns a candidate diff one file and page at a time. Reviewers must read every page of every changed file and submit `structured_output` in a later model response. A single response can request multiple tools, so a verdict written alongside a request for more evidence cannot take that evidence into account. Factory uses DSH’s `toolStep` to distinguish responses and rejects a verdict submitted in the response that requested the last page.
+`factory_files` lists permitted project files. `factory_diff` returns the current diff by file and page. Reviewers read every page of every changed file before calling `structured_output` in a later response. Factory rejects a verdict submitted in the response that requested the last page.
 
 Children cannot call main-session controls, use a general shell, request escalation or delegate recursively. Ordinary chat text cannot serve as a role result. A zero-depth `rewind` session created by retracting a message has a new identity and cannot inherit the original session’s right to advance a run.
 
@@ -321,7 +333,7 @@ Children cannot call main-session controls, use a general shell, request escalat
 
 If the baseline tracks `scripts/check`, run it with `sh scripts/check`. If the file is empty or contains only whitespace and full-line comments, return `CHECK_MISSING` and refuse to start. Only when the baseline does not track that file does Factory select `npm run check` or `npm test`, in that order, from a tracked `package.json`. Refuse to start if neither is available. Pin the selected command and protect entry files. Maintainers must verify that the script actually checks project behavior.
 
-DSH’s `ctx.shell.resolve` and `ctx.shell.execute` run the check in the foreground at the local project root, using the session’s workspace-write policy without extra writable roots. Accept an exit only with full sandbox enforcement, no denial, no timeout, no abort and no terminating signal. Both child sessions and checks have deadlines.
+Host binding runs the foreground check at the selected worktree root under the session’s confined write policy. It probes the sandbox before execution and verifies afterward that the receipt shows full confinement, no denial, no timeout, no abort and normal exit. The 2-minute project check stage covers the sandbox probe as well.
 
 ### Maintenance commands
 
@@ -333,17 +345,18 @@ DSH’s `ctx.shell.resolve` and `ctx.shell.execute` run the check in the foregro
 
 ### Risks and protection boundaries
 
-The table distinguishes rules for Factory to enforce, host capabilities and maintainer responsibilities. See [Quality and testing](quality-and-testing.en.md) for coverage and [Operations](operations.en.md) for incident handling.
+The table identifies conditions Factory verifies, confinement the host provides, and prerequisites the maintainer needs to meet. See [Quality and testing](quality-and-testing.en.md) for coverage and [Operations](operations.en.md) for incident handling.
 
 | Risk | Control and residual limits |
 | --- | --- |
 | Duplicate preset, configuration override or version mismatch | Check the DSH version, composed configuration and link ownership before installation. Preserve user configuration on conflict. Static checks cannot establish runtime activation. Exercise the real Web registry and sessions separately |
 | Role escalation, plugin reload or reopened child | Restrict tools by preset scope, parent and child identity and an active binding. Deny unknown children, escalation and out-of-bounds paths. Never transfer permissions from a call still being cleaned up. Other in-process plugins remain trusted |
 | A local executor ignores sandbox parameters | Check executor capability and probe confinement with a harmless command before running project scripts. Verify the sandbox receipt again afterward. Missing or partial enforcement blocks the run. File write restrictions do not isolate the network or hide credentials and readable files. Run only trusted projects |
-| Concurrent user or process edits | Verify the worktree before, between and after stages. Check file boundaries and observed writes. Reject links, out-of-scope and protected paths. The lock coordinates Factory calls only. It cannot prevent a malicious process under the same account or detect every transient edit that is reverted |
-| Crash, full disk or damaged records | Commit the start and settlement separately. A failed commit cannot report success. Preserve the worktree and records and treat the stage as interrupted. Operators stop relevant sessions before backup or restore. Age alone never justifies removing a lock file |
+| Concurrent user or process edits | The worktree lock coordinates mutations by Factory. Factory compares file state at its observation points and reconciles changes during a stage against host write records. Editors and other processes can still change local files. An edit reverted between two observations may go undetected |
+| Evidence for an earlier candidate is used for new changes | Factory ties check and review results to their candidates. It reports ready only after the current candidate passes both its check and independent review. A later `factory status` query can verify whether the files still match the ready candidate. Historical evidence remains with its original candidate. See [Worktree and candidate consistency](#worktree-evidence) |
+| Crash, full disk or damaged records | Save the stage start and outcome separately. A committed start identifies an unfinished stage if saving the outcome fails. Writing stops if record integrity cannot be verified. Before backup or restore, verify that related processes have stopped and follow the operating procedure after inspecting the local state |
 | Wrong review or weak tests | Require the reviewer to read diffs and justify each criterion. Factory can enforce only mechanically verifiable conditions. Independent sessions may use the same model and tests may miss behavior. Maintainers still need to inspect high-risk changes |
-| Log exposure and storage growth | Build routine views from fixed event fields and bound model inputs and results. Keep records private to the user and treat backups as private project data. This version does not automatically purge history |
+| Log exposure and storage growth | Routine CLI queries expose run summaries, stage events and aggregate metrics. Factory limits input and result size. Local records holding requests and review evidence are isolated by OS user. The host manages session retention. History accumulates locally as runs proceed. Treat backups and historical records as private project data |
 
 <a id="orca-run"></a>
 
@@ -353,9 +366,9 @@ Migration starts from `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b
 
 | Baseline implementation | Target owner and treatment |
 | --- | --- |
-| Multiple runners, Orca groups, role presets and command-line dispatch | Remove multi-host installation and group collaboration. DSH bindings adapt the current Web session. Planning, implementation, repair and review are roles within one preset |
-| Queues, pipelines, remote issues, distributed workers, automatic merging and approval backends | Remove scheduling and forge integrations. Run service advances serially within the worktree and requests one-time DSH authorization where needed. This repository’s own PR rules apply independently |
-| Legacy specifications, acceptance, candidate commits and worktree allocation | Workflow rules own planning and evidence. Git workspace observes the selected worktree. Factory creates no additional checkout and makes no commits for the user |
+| Multiple runners, Orca groups, role presets and command-line dispatch | A common Host binding connects host capabilities. DSH Web is the current integration. The four roles execute in separate child sessions and share one Factory preset |
+| Queues, pipelines, remote issues, distributed workers, automatic merging and approval backends | Run service handles advance requests per local worktree and uses one-time host authorization to resume or close a run. This repository’s own PR rules apply independently |
+| Legacy specifications, acceptance, candidate commits and worktree allocation | Workflow rules validate the specification and evidence and decide stage transitions. Run store preserves the records. Git workspace observes the existing worktree selected by the user, and local candidate changes go to the project maintainer for review |
 | Ticket storage, Web dashboards, metrics server and CLI | Run store keeps local events. DSH provides interaction and the CLI provides operational queries. Repository checks, documentation checks and packaging run in development |
 
 ### Limitations and pending review
