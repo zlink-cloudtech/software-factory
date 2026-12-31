@@ -54,7 +54,7 @@ npm run test:dsh
 
 另一场演练让独立评审要求修改，随后在修复未产生改动时进入 `blocked`。通过和阻塞的演练都核对 DSH 收到的验收摘要。阶段结束和随后查询的结果均应显示同一运行 ID、阶段、检查命令和退出码，以及独立评审结论。
 
-GitHub 的 `Check and pack` 在 Ubuntu、macOS 上分别验证 Node.js 22 和 24，检查安装后的手册和 CLI。macOS 的 Node.js 24 任务还运行上述宿主演练。`lint` 独立报告。真实宿主安装需要访问 npm，演练使用隔离的本机数据。
+GitHub CI 按改动文件选择检查。仅改 README、手册、文档图源或配图、决策笔记时，Ubuntu 的 Node.js 24 任务校验双语文档、链接、图源和随包文件。其他矩阵任务在 Ubuntu 上报告省略原因。改动涉及其他文件，或无法确认改动范围时，`Check and pack` 在 Ubuntu 和 macOS 上分别验证 Node.js 22 和 24，检查安装后的手册和 CLI。macOS 的 Node.js 24 任务还运行上述宿主演练。`lint` 独立报告。真实宿主安装需要访问 npm，演练使用隔离的本机数据。
 
 ## 发布前人工抽查与缺口
 
