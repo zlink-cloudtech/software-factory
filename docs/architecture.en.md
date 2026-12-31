@@ -17,26 +17,32 @@
 
 ## Overview
 
-A developer opens a local Git project in DeepSeek Harness (DSH) Web, selects the one added preset, **Factory**, and asks to fix a date filter that drops the last day. The main session clarifies the boundary and calls Factory tools to break the request into tasks and verifiable acceptance criteria. The session initiates development, checks, independent review and any repairs. The developer can ask for progress or stop the work in the same conversation.
+Factory defines a delivery workflow that can be reused across mainstream agent hosts. In Figure 01, `Agents` represents the host capabilities the workflow requires. DeepSeek Harness (DSH) is the current integration. The Factory preset in DSH Web is the entry point. Codex and Claude Code are yet to be integrated.
 
-**Delivery boundary**　A run starts with a clean worktree and leaves local changes for inspection. Factory can report `ready` only when the project check succeeds and an independent review provides supporting evidence for each criterion on the same candidate. For example, the reviewer must explain how the change includes the last day and excludes the next one. The project’s delivery process owns commits, pushes, merges and releases.
+For example, a developer opens a local Git project in DSH Web, selects the **Factory** preset and asks to fix a date filter that drops the last day. The main session calls Factory tools to clarify the date boundary and define implementation tasks and verifiable acceptance criteria. The Factory plugin determines the next stage. DSH creates child sessions as needed and provides the tools for editing files and running checks in the local Git worktree. The developer can ask for progress or stop the run in the same session.
+
+**Delivery boundary**　A run starts with a clean worktree and leaves local changes for inspection. Factory can report `ready` only when the project check succeeds and an independent review provides supporting evidence for each criterion on the same candidate. For example, the reviewer must explain how the change includes the last day and excludes the next one. The project maintainer decides whether to trust the project and its check scripts, prepares dependencies, reviews the local changes and decides whether to merge. The project’s delivery process owns commits, pushes, merges and releases.
 
 ![System boundary](images/01-System-boundary.png)
 
 **Figure 01 · System boundary**　Orange denotes Agent hosts, grey an in-process plugin, green Factory tools and storage, and white the caller and project resources. The hollow UML arrows point to `Agents`, the host abstraction. DSH's solid border marks the implemented Web binding. Dashed borders mark Codex and Claude Code as hosts with no binding yet. Green arrows show calls or writes. Black dashed arrows show the CLI installing the plugin or reading local records for maintenance. The grey dashed line shows that the current plugin runs in the DSH process.
 
-`Local SQLite` represents database files on the same machine. The Factory plugin reads and writes them through `node:sqlite` in DSH's Node.js process. The Factory CLI opens them read-only in its own Node.js process. Files are grouped by worktree under the current user's home directory. No database service is required. See [Local persistence](#local-storage).
-
-| Boundary | Decisions it owns |
+| Node in the diagram | Responsibility |
 | --- | --- |
-| Agents | Selects the model, receives messages, manages parent and child sessions, and provides file access, sandboxing, cancellation and user interaction |
-| Factory plugin | Limits tools by role, determines the next step, verifies candidates and evidence, and records progress and stop reasons |
-| Factory CLI | Adds or removes the Web plugin, diagnoses configuration and reads local records. Developers submit requests in DSH |
-| Project maintainer | Decides whether to trust the project and its checks, prepares dependencies, inspects changes and decides whether to merge |
+| Developer | Submits requests, answers clarifying questions, checks progress or stops a run in the host session |
+| Agents | Receives requests, selects the model, manages parent and child sessions, and uses the host's file and sandbox capabilities to edit and check the project |
+| DSH | The integrated host. DSH Web provides the Factory preset as the entry point, and Cordis loads the Factory plugin in the DSH process |
+| Codex and Claude Code | Hosts awaiting integration. Each requires its own host binding |
+| Git worktree | The project's local worktree. The host edits files and runs project checks here. Candidate changes remain here for checks and review |
+| Factory plugin | Limits tools by role, applies workflow rules to determine the stage, verifies the candidate and acceptance evidence, and records progress and stop reasons |
+| Factory CLI | Installs and removes the DSH Web plugin, diagnoses configuration and queries local run records in read-only mode |
+| Local SQLite | Stores run state, events and lock files by worktree under the current user's home directory |
+
+The Factory plugin reads and writes the database files through `node:sqlite` in DSH's Node.js process. The Factory CLI queries them in read-only mode in its own Node.js process. No database service is required. See [Local persistence](#local-storage).
 
 ### Scope and evidence
 
-This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency. Factory is designed to reuse its workflow across mainstream Agent hosts such as DSH, Codex and Claude Code through a dedicated binding for each host. This version integrates only DSH Web.
+This is the iteration 0 repository-level (L2) target design. The first version supports one machine, one OS user and trusted local Git worktrees. Each worktree admits one active run. Factory has no daemon, agent pool, distributed queue or remote delivery dependency.
 
 The refactoring baseline is `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b`. Host behavior was checked against `deepseek-harness@8b133e3a0462ac41375188a67742def1bd30c9b0` and the source shipped with `@deepseek-ai/dsh@0.3.0-rc.3`. Version `0.3.0-rc.3` defines the runtime contract.
 
