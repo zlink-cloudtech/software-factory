@@ -54,18 +54,39 @@ At runtime, `Agents` represents the selected host. Factory assembles its tool en
 
 `Agents` sends tool calls to the Factory plugin. The plugin assembles the Host binding, which the Run service uses to call host operations. The Run service applies Workflow rules to advance each stage. The host edits the Git worktree and runs project checks. Git workspace reads the worktree to verify its state. The Factory CLI manages plugin registration through the Host profile. Each process loads Git workspace and Run store separately and opens the same worktree’s Local SQLite files through Run store. The host side reads and writes, and the CLI side opens the files read-only.
 
-### Execution and gates
+### Component design
 
-| Unit | Inputs and outputs |
-| --- | --- |
-| Run service (`src/core/run.mjs`) | Checks the worktree, session ownership and revision. Records a stage start, requests one role or check and commits the state determined by the rules. Serializes execution per worktree |
-| Workflow rules (`src/core/`) | Computes the next stage from the stored plan, candidate identity and validated results. Checks acceptance coverage, test outcome, repair budget and terminal states. Pure rules have no access to the host, Git, files or databases |
-| Git workspace (`src/local/workspace.mjs`) | Inspects the Git baseline, index and file changes without writing. Computes candidate fingerprints and provides accessible files and diffs. Edits and checks go through host capabilities |
-| Run store (`src/local/store.mjs`) | Owns local SQLite records and locking outside the worktree. Saves state and events atomically and provides session recovery data and operational views |
+#### Host binding
+
+The Factory plugin assembles the binding for the current session. It maps the session and working directory to operations the Run service can call. The binding starts child sessions with role-specific permissions, collects structured results, runs confined checks, and requests clarification or human authorization. It forwards cancellation to the check or child session, then cleans up resources and revokes permissions when the child finishes.
+
+#### Run service
+
+The Run service (`src/core/run.mjs`) advances the workflow within a tool call. When advancing a run, it verifies session ownership and run revision under the Run store worktree lock. Before dispatching a role or check, it verifies the worktree and records the stage start. After receiving the result, it verifies the worktree again, passes the result to Workflow rules and saves the next state. Separate start and outcome commits let Factory identify an unfinished stage after a process exits.
+
+#### Workflow rules
+
+Workflow rules (`src/core/rules.mjs`) compute the next state from the saved plan, current candidate and validated results. They check acceptance coverage, project check results, review evidence and the repair limit. A run can enter `ready` only when a successful check and an independent review satisfying all acceptance criteria refer to the same candidate. Rules operate on supplied data. The respective modules handle host calls, Git reads and persistence.
+
+#### Git workspace
+
+Git workspace (`src/local/workspace.mjs`) inspects the baseline commit, branch, index and file changes in read-only mode. Its snapshots and fingerprints let the Run service detect workspace drift and verify candidate consistency. It also supplies controlled file lists and diffs to role sessions and worktree diagnostics to the CLI. The host edits files and runs project checks in the Git worktree.
+
+#### Run store
+
+Run store (`src/local/store.mjs`) locates records by the canonical worktree root. Writers acquire the cross-process worktree lock, and each commit atomically saves the recoverable state and its event. The read path supplies current state, history and aggregate metrics. Readers can see the latest committed record while a stage runs. The host and CLI load this module separately.
+
+#### Local SQLite
+
+Each worktree with run records has two local SQLite database files outside the worktree. `runs.sqlite` contains run snapshots and stage events. `lock.sqlite` provides cross-process exclusion for writes. The host process reads and writes through Run store, and the CLI process uses the same module for read-only queries. The calling process opens the database with `node:sqlite`. See [Local persistence](#local-storage) for directory and transaction details.
+
+#### Factory CLI
+
+The CLI (`bin/factory.mjs`, `src/cli/`) runs in a separate process. Installation and removal use the host's plugin manager to update registration in the Host profile. Diagnostics use Git workspace to inspect project state and Run store to query status, history and metrics. The host session initiates workflow advances, role execution and authorization requests.
 
 ### Host integrations
 
-Each host provides its own entry point and binding. The binding provides session identity, tool permissions, isolated child sessions, structured results, clarification, cancellation and confined project checks. The Run service calls these capabilities through the operations it receives. The selected host manages the role sessions for each run. Missing capabilities stop the affected operation with a reason for the main session.
+Each host implements the Host binding in Figure 02 through its own tool entry point and manages role sessions for the current run. Missing capabilities stop the affected operation with a reason for the main session.
 
 #### DSH
 
