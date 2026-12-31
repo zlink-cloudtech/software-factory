@@ -36,6 +36,8 @@ If you see `blocked` or a pending attempt, follow the [recovery procedure](../op
 
 ## Verify and hand off
 
+In the DSH session, expand the Factory tool result that ended the run or queried its status. The acceptance summary shows the run ID and `ready` or `blocked`, plus the command, exit code and independent review verdict for the last recorded candidate. Missing receipts are marked as having no recorded result. A `blocked` summary also shows the stage and reason code. Recorded results may predate further worktree changes.
+
 1. Ask the main session for evidence by criterion ID. For example, ask which test excludes midnight on the following day and what exit code the check returned.
 2. Run `factory status --json` in the same worktree. The historical result applies to the current files only when `run.stage` is `ready` and `matches` is `true`. Inspect `git status --short` and `git diff`, and open new files separately. Manually verify high-risk behavior.
 3. When satisfied, commit and deliver according to your project’s conventions. For further changes, deal with the current local edits first, then start a new request from a clean committed baseline.

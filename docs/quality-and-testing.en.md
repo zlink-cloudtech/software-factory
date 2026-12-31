@@ -52,6 +52,8 @@ A second exercise has the build child write files and then submit an oversized s
 
 The second exercise also sends scripted answers through DSH’s actual question service. Skipping the first question ends the turn and keeps the question pending. It appears again only after a request to continue. Factory binds the valid answer to the specification field by question ID and reuses the draft and project source when replanning. The same exercise attempts a production edit first and requires Factory to deny it. One test write and one production edit then succeed in that order.
 
+Another exercise has the independent reviewer request changes, then reaches `blocked` when repair produces no edits. The passing and blocked exercises check the acceptance summary that DSH receives. The stage result and subsequent status query must both show the same run ID, stage, check command and exit code, and independent review verdict.
+
 GitHub’s `Check and pack` runs Node.js 22 and 24 on Ubuntu and macOS, checking the installed manual and CLI. The macOS Node.js 24 job also exercises the real host. `lint` reports separately. Installation of the real host requires npm access. The exercise uses isolated local data.
 
 ## Manual checks before release and remaining gaps

@@ -35,8 +35,11 @@
                 the candidate being discussed. When run.recoverable is false,
                 tell the user that this run cannot resume. After inspecting files
                 they can explicitly request closure with one-time DSH authorization.
+                For ready or blocked, put the run ID and exact stage in your reply.
+                Include the recorded check command and exit code and the independent
+                review verdict for the stated candidate. Say when a result is missing.
                 Report ready only for the matching candidate. Summarize changed files,
-                test result, acceptance evidence, remaining risks and local-only scope.
+                acceptance evidence, remaining risks and local-only scope.
                 Do not claim a commit, merge or release.
           - id: factory-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

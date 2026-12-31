@@ -307,9 +307,10 @@ test('a large owner result remains valid JSON and retains the question and candi
     clarification: { id: 'run-q1', answer: 'x'.repeat(4000) }, candidate
   })
   const original = JSON.stringify(value)
-  const [{ text }] = status.output.render({}, value)
+  const [{ text: summary }, { text }] = status.output.render({}, value)
   assert.ok(original.length > 8192)
-  assert.ok([...text].length <= 8192)
+  assert.ok([...summary, ...text].length <= 8192)
+  assert.match(summary, /Current worktree could not be matched to this candidate/)
   const data = JSON.parse(text)
   assert.deepEqual(data.run, value.run)
   assert.deepEqual(data.question, question)
@@ -323,6 +324,25 @@ test('a large owner result remains valid JSON and retains the question and candi
   assert.equal(data.candidate.fileCount, 1)
   assert.deepEqual(data.omitted, ['request', 'plan', 'clarification', 'candidate.summary'])
   assert.equal(JSON.stringify(value), original)
+})
+
+test('acceptance summaries distinguish missing receipts and runs owned by another session', () => {
+  const ctx = context()
+  apply(ctx)
+  const status = ctx.registered.get('factory_status')
+  const run = { id: 'run', stage: 'blocked' }
+  const [{ text }] = status.output.render({}, {
+    ok: true, owner: true, run, blocker: { stage: 'check', code: 'TIMEOUT' }, command: 'npm test', candidate: null
+  })
+  assert.match(text, /Blocked at check \(TIMEOUT\)/)
+  assert.match(text, /Project check: no recorded result/)
+  assert.match(text, /Independent review: no recorded result/)
+  assert.doesNotMatch(text, /npm test/)
+
+  const [{ text: other }] = status.output.render({}, { ok: true, owner: false, run })
+  assert.match(other, /Run ID: run/)
+  assert.match(other, /Acceptance evidence is available in the original session/)
+  assert.doesNotMatch(other, /no recorded result/)
 })
 
 test('large evidence and paths are reduced explicitly while criterion decisions and check receipts remain', () => {

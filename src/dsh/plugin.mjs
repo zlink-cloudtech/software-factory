@@ -14,9 +14,9 @@ const maxToolText = 8192
 
 const excerpt = text => Array.from(text).slice(0, 96).join('')
 
-function renderResult(value) {
+function renderResult(value, budget) {
   const full = JSON.stringify(value)
-  if (full.length <= maxToolText || !value.run) return full
+  if (full.length <= budget || !value.run) return full
   // DSH limits the rendered text. Keep the state and decision evidence in a
   // complete JSON object. The structured result still contains the full data.
   const { ok, owner, run, blocker, question, matches, command, planningSkill, candidate } = value
@@ -35,11 +35,11 @@ function renderResult(value) {
   const shown = { round, writer, fingerprint, fileCount: files.length, files, check, review: evidence }
   compact.candidate = shown
   omitted.add('candidate.summary')
-  if (json().length <= maxToolText) return json()
+  if (json().length <= budget) return json()
 
   shown.files = files.map(({ path }) => ({ path }))
   omitted.add('candidate.files.metadata')
-  if (json().length <= maxToolText) return json()
+  if (json().length <= budget) return json()
 
   // Preserve each verdict's ID and Boolean even when its explanation is long.
   if (review) {
@@ -54,7 +54,7 @@ function renderResult(value) {
   }
   shown.files = []
   omitted.add('candidate.files.paths')
-  const fits = () => json().length <= maxToolText
+  const fits = () => json().length <= budget
   function append(items, item) {
     items.push(item)
     if (!fits()) items.pop()
@@ -78,12 +78,38 @@ function renderResult(value) {
   return json()
 }
 
-function renderText(tool, value) {
-  if (tool !== 'factory_diff' || value.ok === false) return renderResult(value)
-  // DSH can trim tool content at 8192 code points. Escape only the header
-  // so every page fits, leaving the structured value intact for tools/result.
-  const { path, offset, next, text } = value
-  return JSON.stringify({ path, offset, next }) + '\n' + text
+function acceptanceSummary({ run, owner, candidate, blocker, matches }) {
+  if (run?.stage !== 'ready' && run?.stage !== 'blocked') return ''
+  const lines = [`Factory acceptance · ${run.stage}`, '', `- Run ID: ${run.id}`]
+  if (owner === false) {
+    lines.push('- Acceptance evidence is available in the original session.')
+    return lines.join('\n')
+  }
+  if (blocker) lines.push(`- Blocked at ${blocker.stage} (${blocker.code})`)
+  if (candidate) lines.push(`- Recorded candidate: #${candidate.round}`)
+  const { check, review } = candidate ?? {}
+  lines.push(`- Project check: ${check ? `${check.command} (exit ${check.exitCode})` : 'no recorded result'}`)
+  if (review) {
+    const met = review.evidence.filter(row => row.satisfied).length
+    lines.push(`- Independent review: ${review.verdict} (${met}/${review.evidence.length} criteria met)`)
+  } else {
+    lines.push('- Independent review: no recorded result')
+  }
+  if (matches === false) lines.push('- Current worktree could not be matched to this candidate.')
+  return lines.join('\n')
+}
+
+function renderContent(tool, value) {
+  if (tool === 'factory_diff' && value.ok !== false) {
+    // Escape only the header so every diff page fits the text limit.
+    const { path, offset, next, text } = value
+    return [{ type: 'text', text: JSON.stringify({ path, offset, next }) + '\n' + text }]
+  }
+  const summary = acceptanceSummary(value)
+  // DSH Web previews the first text block. Keep the JSON evidence available
+  // to the model and leave room for the preview in the combined text budget.
+  const details = { type: 'text', text: renderResult(value, maxToolText - summary.length) }
+  return summary ? [{ type: 'text', text: summary }, details] : [details]
 }
 
 export function apply(ctx) {
@@ -94,7 +120,7 @@ export function apply(ctx) {
       name: tool, description, parameters,
       output: {
         schema: { type: 'object', additionalProperties: true },
-        render: (_, value) => [{ type: 'text', text: renderText(tool, value) }]
+        render: (_, value) => renderContent(tool, value)
       },
       async execute(args, exec) {
         try {

@@ -4,7 +4,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
 const { LlmAdapter, createUserMessage } = await import(process.env.FACTORY_LLM)
-const summaryRetry = process.env.FACTORY_PROBE_SUMMARY_RETRY === '1'
+const scenario = process.env.FACTORY_PROBE_SCENARIO
+const summaryRetry = scenario === 'summary-retry'
+const blocked = scenario === 'blocked'
 const oversizedSummary = 'x'.repeat(4421)
 const preset = 'software-factory'
 const main = ['factory_start', 'factory_status', 'factory_step', 'factory_close', 'factory_resume']
@@ -60,8 +62,17 @@ if (summaryRetry) {
   steps.build.splice(-1, 1, ['structured_output', { summary: oversizedSummary }],
     ['structured_output', { summary: 'Fixed addition and added a negative test.' }])
 }
+if (blocked) {
+  steps.build[1][1].new_string = 'a + b'
+  plan.criteria[1].text = 'Cover negative operands in both positions'
+  steps.review.at(-1)[1] = { evidence: [
+    { id: 'A', satisfied: true, reason: 'sum.js now uses addition.' },
+    { id: 'B', satisfied: false, reason: 'The test omits a negative second operand.' }
+  ], findings: ['Add a test with a negative second operand.'] }
+  steps.repair = [['structured_output', { summary: 'No further changes.' }]]
+}
 let latest, count = 0, refused = false, premature = false
-let closeDenied, rechecked
+let closeDenied, rechecked, finalStep, finalStatus
 const stages = []
 const writes = [], summaries = []
 let reviewSession, extraWriteDenied
@@ -80,7 +91,7 @@ function nextCall(options) {
   if (!closeDenied || rechecked === false) return null
   if (rechecked === undefined) return ['factory_status', {}]
   assert.ok(!waitingForUser || userContinued, 'DSH must end the unanswered turn before calling the model again.')
-  if (stage === 'ready' || stage === 'blocked') return null
+  if (stage === 'ready' || stage === 'blocked') return finalStatus ? null : ['factory_status', {}]
   return ['factory_step', { id, revision }]
 }
 
@@ -163,13 +174,15 @@ export default {
         closeDenied = result.value?.code === 'AUTH_REQUIRED'
       } else if (exec.name === 'factory_status') {
         const run = result.value?.run
-        rechecked = closeDenied && result.value?.owner === true && run?.id === latest.id &&
+        if (run?.stage === 'ready' || run?.stage === 'blocked') finalStatus = result
+        else rechecked = closeDenied && result.value?.owner === true && run?.id === latest.id &&
           run.revision === latest.revision && run.stage === 'plan'
       } else if (result.value?.code === 'CLARIFY_UNANSWERED') {
         waitingForUser = true
       } else if (main.includes(exec.name)) {
         latest = result.value?.run
         stages.push(latest?.stage)
+        if (latest?.stage === 'ready' || latest?.stage === 'blocked') finalStep = result
       }
       console.log('FACTORY_PROBE', exec.name, result.isError, latest?.stage, latest?.reason, result.value?.code)
     })
@@ -206,6 +219,21 @@ export default {
         }
         await handle.dispose()
         assert.ok(closeDenied && rechecked)
+        const expectedStage = blocked ? 'blocked' : 'ready'
+        const expectedVerdict = blocked ? 'changes' : 'pass'
+        for (const result of [finalStep, finalStatus]) {
+          assert.equal(result?.value?.run.id, latest.id)
+          assert.equal(result.value.run.stage, expectedStage)
+          assert.equal(result.value.candidate.check.exitCode, 0)
+          assert.equal(result.value.candidate.review.verdict, expectedVerdict)
+          const [summary, details] = result.content
+          assert.ok(summary?.text.startsWith('Factory acceptance · ' + expectedStage + '\n'))
+          assert.ok(summary.text.includes('Run ID: ' + latest.id))
+          assert.match(summary.text, /Project check: npm test \(exit 0\)/)
+          assert.ok(summary.text.includes('Independent review: ' + expectedVerdict))
+          if (blocked) assert.match(summary.text, /Blocked at repair \(NO_CHANGE\)/)
+          assert.equal(JSON.parse(details.text).candidate.fingerprint, result.value.candidate.fingerprint)
+        }
         if (summaryRetry) {
           assert.deepEqual(stages, ['plan', 'clarify', 'plan', 'build', 'check', 'review', 'ready'])
           assert.equal(questionsAsked, 2)
@@ -226,6 +254,8 @@ export default {
           ])
           assert.ok(reviewSession && reviewSession !== first.actor)
           console.log('FACTORY_PROBE summary retry, single writes, independent review')
+        } else if (blocked) {
+          assert.deepEqual(stages, ['plan', 'build', 'check', 'review', 'repair', 'blocked'])
         } else {
           assert.deepEqual(stages, ['plan', 'build', 'check', 'repair', 'check', 'review', 'ready'])
         }
