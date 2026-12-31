@@ -1,4 +1,4 @@
-<mxfile host="localhost" pages="4">
+<mxfile host="localhost" pages="5">
   <diagram id="zscactsp-arbe" name="01 System boundary">
     <mxGraphModel dx="713" dy="462" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
@@ -79,7 +79,119 @@
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="a6imbo0i-qjvv" name="02 Module dependencies">
+  <diagram id="factory-delivery-domain" name="02 Domain architecture">
+    <mxGraphModel dx="796" dy="516" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="request-clarification" edge="1" parent="1" source="plan" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.89;exitY=0;entryX=0.71;entryY=1;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="clarify" value="[decision needed]">
+          <mxGeometry relative="1" x="0.2" as="geometry">
+            <mxPoint y="10" as="offset" />
+            <Array as="points">
+              <mxPoint x="138.58" y="150" />
+              <mxPoint x="273.62" y="150" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="resume-planning" edge="1" parent="1" source="clarify" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.23;exitY=1;entryX=0.67;entryY=0;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="plan" value="«answer»">
+          <mxGeometry relative="1" x="-0.3" as="geometry">
+            <mxPoint y="-11" as="offset" />
+            <Array as="points">
+              <mxPoint x="215.06" y="117" />
+              <mxPoint x="111.74" y="117" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="handoff-spec" edge="1" parent="1" source="plan" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="build" value="«spec»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-34" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="handoff-work" edge="1" parent="1" source="build" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="check" value="«candidate»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-34" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="handoff-check" edge="1" parent="1" source="check" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="review" value="[check passed]">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-34" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="accept" edge="1" parent="1" source="review" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="ready" value="[accepted]">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint y="-34" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="check-failed" edge="1" parent="1" source="check" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.44;exitY=1;entryX=0;entryY=0.5;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="budget" value="[nonzero exit]">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="36" as="offset" />
+            <Array as="points">
+              <mxPoint x="397.68" y="366" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="review-failed" edge="1" parent="1" source="review" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="budget" value="[changes requested]">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-9" y="-17" as="offset" />
+            <Array as="points">
+              <mxPoint x="562" y="302" />
+              <mxPoint x="474" y="302" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="new-candidate" edge="1" parent="1" source="repair" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=0.13;entryY=1;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="check" value="«new candidate»">
+          <mxGeometry relative="1" x="-0.28" as="geometry">
+            <mxPoint x="-37" as="offset" />
+            <Array as="points">
+              <mxPoint x="359.86" y="499" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="request" parent="1" style="rounded=1;arcSize=15;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#ffffff;strokeColor=#000000;whiteSpace=wrap;html=1;" value="Submit request&lt;br&gt;&lt;span style=&quot;font-size:10px;font-weight:normal;&quot;&gt;Developer&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="122" x="30" y="46" as="geometry" />
+        </mxCell>
+        <mxCell id="clarify" parent="1" style="rounded=1;arcSize=15;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#ffffff;strokeColor=#000000;whiteSpace=wrap;html=1;" value="Clarify request&lt;br&gt;&lt;span style=&quot;font-size:10px;font-weight:normal;&quot;&gt;Developer&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="122" x="187" y="46" as="geometry" />
+        </mxCell>
+        <mxCell id="plan" parent="1" style="rounded=1;arcSize=15;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Plan change&lt;br&gt;&lt;span style=&quot;font-size:10px;font-weight:normal;&quot;&gt;Planning role&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="122" x="30" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="build" parent="1" style="rounded=1;arcSize=15;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Build candidate&lt;br&gt;&lt;span style=&quot;font-size:10px;font-weight:normal;&quot;&gt;Implementation role&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="122" x="187" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="check" parent="1" style="rounded=1;arcSize=15;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#ffe6cc;strokeColor=#d79b00;whiteSpace=wrap;html=1;" value="Run project checks&lt;br&gt;&lt;span style=&quot;font-size:10px;font-weight:normal;&quot;&gt;Agent host&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="122" x="344" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="review" parent="1" style="rounded=1;arcSize=15;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Review candidate&lt;br&gt;&lt;span style=&quot;font-size:10px;font-weight:normal;&quot;&gt;Review role&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="122" x="501" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="ready" parent="1" style="ellipse;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#f5f5f5;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Ready" vertex="1">
+          <mxGeometry height="48" width="122" x="658" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="budget" parent="1" style="rhombus;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#f5f5f5;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Repairs left?" vertex="1">
+          <mxGeometry height="54" width="112" x="418" y="339" as="geometry" />
+        </mxCell>
+        <mxCell id="blocked" parent="1" style="ellipse;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#f5f5f5;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Blocked" vertex="1">
+          <mxGeometry height="48" width="122" x="658" y="342" as="geometry" />
+        </mxCell>
+        <mxCell id="repair" parent="1" style="rounded=1;arcSize=15;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Repair candidate&lt;br&gt;&lt;span style=&quot;font-size:10px;font-weight:normal;&quot;&gt;Repair role&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="122" x="413" y="475" as="geometry" />
+        </mxCell>
+        <mxCell id="enter" edge="1" parent="1" source="request" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="plan" value="«request»">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-34" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="retry" edge="1" parent="1" source="budget" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="repair" value="[available]">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="stop" edge="1" parent="1" source="budget" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeColor=#555555;endArrow=classic;strokeWidth=1.4;html=1;" target="blocked" value="[exhausted]">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="a6imbo0i-qjvv" name="03 Module dependencies">
     <mxGraphModel dx="796" dy="516" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
@@ -225,7 +337,7 @@
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="uvlqp70w-b5b3" name="03 Delivery sequence">
+  <diagram id="uvlqp70w-b5b3" name="04 Delivery sequence">
     <mxGraphModel dx="903" dy="585" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
@@ -284,7 +396,7 @@
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="ng55jpgk-mm0o" name="04 Evidence model">
+  <diagram id="ng55jpgk-mm0o" name="05 Evidence model">
     <mxGraphModel dx="713" dy="462" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
