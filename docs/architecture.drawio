@@ -1,6 +1,6 @@
-<mxfile host="localhost" pages="5">
+<mxfile host="localhost" pages="6">
   <diagram id="zscactsp-arbe" name="01 System boundary">
-    <mxGraphModel dx="713" dy="462" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="712" dy="612" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -80,7 +80,7 @@
     </mxGraphModel>
   </diagram>
   <diagram id="factory-delivery-domain" name="02 Domain architecture">
-    <mxGraphModel dx="796" dy="516" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="801" dy="689" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -192,7 +192,7 @@
     </mxGraphModel>
   </diagram>
   <diagram id="a6imbo0i-qjvv" name="03 Module dependencies">
-    <mxGraphModel dx="796" dy="516" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="801" dy="689" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -208,7 +208,7 @@
         <mxCell id="entry-plugin" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#f5f5f5;strokeColor=#999999;whiteSpace=wrap;html=1;" value="Factory plugin" vertex="1">
           <mxGeometry height="46" width="116" x="171" y="78" as="geometry" />
         </mxCell>
-        <mxCell id="host-binding" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Host binding" vertex="1">
+        <mxCell id="host-binding" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Host adapter" vertex="1">
           <mxGeometry height="46" width="116" x="25" y="210" as="geometry" />
         </mxCell>
         <mxCell id="run-service" parent="1" style="rounded=1;arcSize=14;fontSize=11;fontStyle=1;fontColor=#333333;strokeWidth=1.4;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;" value="Run service" vertex="1">
@@ -246,10 +246,10 @@
             <mxPoint y="-32" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="invoke" edge="1" parent="1" source="entry-plugin" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.62;exitY=1;entryX=0.62;entryY=0;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="run-service" value="«invoke»">
+        <mxCell id="invoke" edge="1" parent="1" source="entry-plugin" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;exitX=0.77;exitY=1;entryX=0.77;entryY=0;html=1;" target="run-service" value="runService({ …, host })">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="compose" edge="1" parent="1" source="entry-plugin" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.2;exitY=1;entryX=0.72;entryY=0;dashed=1;strokeColor=#555555;endArrow=open;html=1;" target="host-binding" value="«compose»">
+        <mxCell id="compose" edge="1" parent="1" source="entry-plugin" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.2;exitY=1;entryX=0.72;entryY=0;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="host-binding" value="«create per call»">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="194.2" y="153" />
@@ -257,7 +257,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="host-operations" edge="1" parent="1" source="run-service" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="host-binding" value="«host operations»">
+        <mxCell id="host-operations" edge="1" parent="1" source="run-service" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="host-binding" value="«call via host»">
           <mxGeometry relative="1" as="geometry">
             <mxPoint y="-33" as="offset" />
           </mxGeometry>
@@ -278,7 +278,8 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="record" edge="1" parent="1" source="run-service" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;exitX=0.31;exitY=1;entryX=0;entryY=0.5;strokeColor=#82b366;endArrow=classic;strokeWidth=1.6;html=1;" target="runtime-store" value="«lock and record»">
-          <mxGeometry relative="1" as="geometry">
+          <mxGeometry relative="1" x="0.68" as="geometry">
+            <mxPoint y="-11" as="offset" />
             <Array as="points">
               <mxPoint x="206.96" y="468" />
             </Array>
@@ -334,10 +335,79 @@
             </Array>
           </mxGeometry>
         </mxCell>
+        <mxCell id="binding-contract" parent="1" style="rounded=1;arcSize=8;spacingLeft=10;spacingRight=8;align=left;verticalAlign=middle;fontSize=11;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=1.4;fontColor=#333333;whiteSpace=wrap;html=1;" value="«interface»&lt;br&gt;&lt;b&gt;Host binding&lt;/b&gt;&lt;hr style=&quot;border:0;border-top:1px solid #82b366;margin:4px 0;&quot;&gt;&lt;span style=&quot;font-family:monospace;font-size:10px;&quot;&gt;assertLocal()&lt;br&gt;delegate({ run, childId,&lt;br&gt;&amp;nbsp;&amp;nbsp;view, signal, stats })&lt;br&gt;check(command, signal)&lt;br&gt;ask(question, signal)&lt;br&gt;confirm(action,&lt;br&gt;&amp;nbsp;&amp;nbsp;runSummary, signal)&lt;/span&gt;" vertex="1">
+          <mxGeometry height="143" width="170" x="25" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="binding-realization" edge="1" parent="1" source="host-binding" style="edgeStyle=orthogonalEdgeStyle;rounded=0;jumpStyle=arc;fontSize=10;fontColor=#333333;labelBackgroundColor=#ffffff;dashed=1;strokeColor=#555555;endArrow=block;endFill=0;endSize=9;exitX=0.5;exitY=1;entryX=0.34117647;entryY=0;html=1;" target="binding-contract" value="«implements»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="uvlqp70w-b5b3" name="04 Delivery sequence">
+  <diagram id="dsh-host-binding" name="04 DSH Host binding">
+    <mxGraphModel dx="855" dy="735" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="loop" parent="1" style="shape=umlFrame;width=50;height=20;fillColor=none;strokeColor=#555555;fontSize=10;whiteSpace=wrap;html=1;" value="loop" vertex="1">
+          <mxGeometry height="276" width="792" x="45" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="loop-guard" parent="1" style="text;align=left;verticalAlign=middle;fontSize=10;fontColor=#333333;whiteSpace=wrap;html=1;" value="[for each main-session Factory tool call]" vertex="1">
+          <mxGeometry height="20" width="709" x="108" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="dsh" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#ffe6cc;whiteSpace=wrap;html=1;" value="DSH Web" vertex="1">
+          <mxGeometry height="486" width="120" x="32" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="plugin" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#f5f5f5;whiteSpace=wrap;html=1;" value="Factory plugin" vertex="1">
+          <mxGeometry height="486" width="120" x="250" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="binding" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="DSH bindings" vertex="1">
+          <mxGeometry height="486" width="120" x="535" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="run" parent="1" style="shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=11;fontStyle=1;fontColor=#333333;strokeColor=#555555;fillColor=#d5e8d4;whiteSpace=wrap;html=1;" value="Run service" vertex="1">
+          <mxGeometry height="486" width="120" x="747" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="apply" edge="1" parent="1" source="dsh" style="endArrow=block;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=80;entryX=0.5;entryY=0;entryDx=0;entryDy=80;verticalAlign=bottom;" target="plugin" value="Cordis loads preset · apply(ctx)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="scope" edge="1" parent="1" source="plugin" style="endArrow=block;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=120;entryX=0.5;entryY=0;entryDx=0;entryDy=140;align=left;verticalAlign=middle;spacingLeft=4;" target="plugin" value="scope = roleScope(ctx)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="340" y="160" />
+              <mxPoint x="340" y="180" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="register" edge="1" parent="1" source="plugin" style="endArrow=block;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=160;entryX=0.5;entryY=0;entryDx=0;entryDy=160;verticalAlign=bottom;" target="dsh" value="ctx.tools.register(…)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="tool" edge="1" parent="1" source="dsh" style="endArrow=block;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=234;entryX=0.5;entryY=0;entryDx=0;entryDy=234;verticalAlign=bottom;" target="plugin" value="Main-session tool call (exec)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="context" edge="1" parent="1" source="plugin" style="endArrow=block;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=274;entryX=0.5;entryY=0;entryDx=0;entryDy=294;align=left;verticalAlign=middle;spacingLeft=4;" target="plugin" value="Read session and verify local worktree">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="340" y="314" />
+              <mxPoint x="340" y="334" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="assemble" edge="1" parent="1" source="plugin" style="endArrow=block;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=314;entryX=0.5;entryY=0;entryDx=0;entryDy=314;verticalAlign=bottom;" target="binding" value="bindHost(ctx, scope, exec, workspace.root)">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="return-host" edge="1" parent="1" source="binding" style="endArrow=open;dashed=1;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=354;entryX=0.5;entryY=0;entryDx=0;entryDy=354;verticalAlign=bottom;" target="plugin" value="host : Host binding">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="inject" edge="1" parent="1" source="plugin" style="endArrow=block;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=394;entryX=0.5;entryY=0;entryDx=0;entryDy=394;verticalAlign=bottom;" target="run" value="runService({ workspace, store, sessionId, host })">
+          <mxGeometry relative="1" x="-0.38" as="geometry" />
+        </mxCell>
+        <mxCell id="return-handler" edge="1" parent="1" source="run" style="endArrow=open;dashed=1;strokeColor=#555555;fontColor=#333333;fontSize=10;labelBackgroundColor=#ffffff;html=1;exitX=0.5;exitY=0;exitDx=0;exitDy=434;entryX=0.5;entryY=0;entryDx=0;entryDy=434;verticalAlign=bottom;" target="plugin" value="call · tool handler">
+          <mxGeometry relative="1" x="0.38" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="uvlqp70w-b5b3" name="05 Delivery sequence">
     <mxGraphModel dx="903" dy="585" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
@@ -396,8 +466,8 @@
       </root>
     </mxGraphModel>
   </diagram>
-  <diagram id="ng55jpgk-mm0o" name="05 Evidence model">
-    <mxGraphModel dx="713" dy="462" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+  <diagram id="ng55jpgk-mm0o" name="06 Evidence model">
+    <mxGraphModel dx="712" dy="612" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
