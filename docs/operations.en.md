@@ -81,6 +81,8 @@ Investigate the host first if `SANDBOX` keeps recurring. If repairs increase, co
 2. **Preserve the worktree.** Stop other writes. Verify the branch, commit, index and working files in the original project. Examine untracked files separately. If a process might remain, identify its owner and wait or stop it through the host. Never delete the lock or roll back files automatically.
 3. **Use the reason code.** `recoverable` only indicates potential eligibility for retry. Recovery also requires the original session, a resolved fault, no residual processes, the original stage input and DSH authorization for this action.
 
+A build or repair child can submit a summary of at most 2,000 UTF-16 code units. After a rejected submission, that child can only correct and resubmit its summary. Existing edits stay in place. A blocked stage can still leave local changes. If the stage produced no new candidate, inspect the worktree and use the recorded receipts to determine whether checks and review ran. When `recoverable` is false, inspect the worktree before requesting closure.
+
 ```sh
 git status --short --branch
 git rev-parse HEAD

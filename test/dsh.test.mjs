@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { limits, mainTools, outputs } from '../src/contract.mjs'
-import { decide } from '../src/core/rules.mjs'
+import { decide, validChangeSummary } from '../src/core/rules.mjs'
 import { bindHost } from '../src/dsh/bindings.mjs'
 import { apply } from '../src/dsh/plugin.mjs'
 import { roleScope } from '../src/dsh/roles.mjs'
@@ -151,6 +151,40 @@ test('guard rechecks the local workspace, sandbox capabilities and policy per ca
     change(ctx)
     assert.throws(host.assertLocal, { code: 'CAPABILITY_MISSING' })
     assert.ok(ctx.guard({ name: 'factory_status', agent: parent }))
+  }
+})
+
+test('invalid writer summaries keep the same child open with only the summary tool', () => {
+  for (const stage of ['build', 'repair']) {
+    const { ctx, scope, names } = fixture()
+    const agent = child(stage)
+    const stats = { denied: 0 }
+    const input = { stage, parent: 'main', root, view, signal, stats }
+    const { release } = scope.bind(stage, input)
+    const other = scope.bind('other', input)
+    const submit = args => ({ agent, name: 'structured_output', arguments: args })
+    const edit = { agent, name: 'edit', arguments: { file_path: 'sum.js' } }
+    const boundary = { summary: '😀'.repeat(limits.summaryUnits / 2) }
+    assert.equal(boundary.summary.length, limits.summaryUnits)
+    assert.ok(validChangeSummary(boundary))
+    assert.equal(ctx.guard(submit(boundary)), undefined)
+    assert.equal(ctx.guard(edit), undefined)
+    const oversized = submit({ summary: boundary.summary + 'a' })
+    assert.match(ctx.guard(oversized), /2001 UTF-16 code units.*2000 UTF-16 code units/s)
+    ctx.result(oversized, { isError: true })
+    assert.equal(stats.denied, 0)
+    assert.deepEqual(names(agent), ['structured_output'])
+    assert.ok(names(child('other')).includes('edit'))
+    assert.ok(ctx.guard(edit))
+    for (const malformed of [{ summary: '  ' }, { summary: 'a\u0000' }, { summary: 'done', other: true }]) {
+      assert.equal(validChangeSummary(malformed), false)
+      assert.match(ctx.guard(submit(malformed)), /corrected summary/)
+    }
+    assert.equal(ctx.guard(submit(boundary)), undefined)
+    assert.deepEqual(names(agent), ['structured_output'])
+    release()
+    other.release()
+    assert.deepEqual(names(agent), [])
   }
 })
 

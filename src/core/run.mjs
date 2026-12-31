@@ -28,11 +28,23 @@ export function summary(run) {
 
 function present(run, owner) {
   if (!run) return { ok: true, run: null }
-  if (run.owner !== owner) return { ok: true, run: summary(run), owner: false }
+  const state = summary(run)
+  if (run.owner !== owner) return { ok: true, run: state, owner: false }
   const candidate = run.candidates.at(-1) ?? null
+  let blocker = null
+  if (run.block) {
+    const { reason, stage } = run.block
+    blocker = { ...failure(reason), stage }
+    if (stage === 'build' || stage === 'repair') {
+      blocker.message += ' 当前阶段可能已修改工作树，且未登记新候选。请保留文件并核对现场。'
+    }
+    blocker.message += state.recoverable
+      ? ' 排除故障、确认没有残留进程且现场与阶段开始时一致后，才可在原会话请求单次恢复授权。'
+      : ' 当前阻塞不支持恢复。人工核对现场后，可以请求单次授权关闭运行。'
+  }
   return {
-    ok: true, owner: true, run: summary(run), request: run.request, question: run.question,
-    plan: run.plan, candidate, command: run.command, blocker: run.block && failure(run.block.reason)
+    ok: true, owner: true, run: state, blocker, request: run.request,
+    question: run.question, plan: run.plan, candidate, command: run.command
   }
 }
 

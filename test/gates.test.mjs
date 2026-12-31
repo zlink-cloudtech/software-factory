@@ -73,6 +73,28 @@ test('empty writes, missing write observations and substituted children leave no
   }
 })
 
+test('blocked implementation reports potential local edits and offers closure only after inspection', async t => {
+  const x = scenario(t)
+  await x.start()
+  await x.step()
+  const delegate = x.host.delegate
+  x.host.delegate = async ctx => {
+    const result = await delegate(ctx)
+    return { ...result, output: { summary: 'x'.repeat(2001) } }
+  }
+  const response = await x.step()
+  assert.equal(response.run.stage, 'blocked')
+  assert.equal(response.run.recoverable, false)
+  assert.equal(response.candidate, null)
+  assert.equal(response.blocker.code, 'BAD_RESULT')
+  assert.equal(response.blocker.stage, 'build')
+  assert.match(response.blocker.message, /可能已修改工作树.*未登记新候选.*不支持恢复.*授权关闭/)
+  assert.equal(x.git('status', '--porcelain'), 'M sum.js')
+  assert.deepEqual((await x.call('factory_status', {}, x.signal)).blocker, response.blocker)
+  await assert.rejects(x.call('factory_resume', x.target(), x.signal), { code: 'NOT_RECOVERABLE' })
+  assert.ok(x.store.history().every(event => event.exitCode === null && event.verdict === null))
+})
+
 test('a project check that changes its own candidate, index or branch cannot pass it', async t => {
   for (const edit of [x => x.write('sum.js', 'changed'), x => x.git('add', 'sum.js'),
     x => x.git('switch', '-q', '-c', 'moved')]) {
