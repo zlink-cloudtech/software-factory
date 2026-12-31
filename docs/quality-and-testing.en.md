@@ -54,7 +54,7 @@ The second exercise also sends scripted answers through DSH’s actual question 
 
 Another exercise has the independent reviewer request changes, then reaches `blocked` when repair produces no edits. The passing and blocked exercises check the acceptance summary that DSH receives. The stage result and subsequent status query must both show the same run ID, stage, check command and exit code, and independent review verdict.
 
-GitHub’s `Check and pack` runs Node.js 22 and 24 on Ubuntu and macOS, checking the installed manual and CLI. The macOS Node.js 24 job also exercises the real host. `lint` reports separately. Installation of the real host requires npm access. The exercise uses isolated local data.
+GitHub CI selects checks based on the changed files. Changes limited to the README, manuals, diagram sources and images, or decision notes use the Ubuntu Node.js 24 job to validate bilingual docs, links, diagram sources and package contents. The remaining matrix jobs report the reason for omitting runtime checks on Ubuntu. For other changes or when the scope cannot be determined, `Check and pack` runs Node.js 22 and 24 on Ubuntu and macOS, checking the installed manual and CLI. The macOS Node.js 24 job also exercises the real host. `lint` reports separately. Installation of the real host requires npm access. The exercise uses isolated local data.
 
 ## Manual checks before release and remaining gaps
 

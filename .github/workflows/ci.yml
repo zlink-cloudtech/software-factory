@@ -14,40 +14,90 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  DOCS_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+
 jobs:
+  scope:
+    name: Classify changed files
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.paths.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect documentation-only changes
+        id: paths
+        shell: bash
+        run: |
+          docs_only=false
+          paths="$RUNNER_TEMP/changed-paths"
+          # Include both sides of renames and keep full checks when the diff is unavailable or empty.
+          if [[ "$DOCS_BASE" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] &&
+             git diff --no-ext-diff --no-textconv --no-renames --name-only -z "$DOCS_BASE" HEAD -- > "$paths" &&
+             [[ -s "$paths" ]]; then
+            docs_only=true
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                README.md|README.en.md|docs/*.md|docs/*.drawio|docs/images/*.png|docs/images/*.svg|.agents/notes/*.md) ;;
+                *) docs_only=false; break ;;
+              esac
+            done < "$paths"
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: scope
+    # A missing scope result falls back to the full matrix.
+    if: ${{ !cancelled() }}
     name: Check and pack (${{ matrix.os }}, Node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [22, 24]
-    # Keep the required check names stable. Retry on a separate hosted pool
-    # when ARM runners are unavailable, with the same macOS and Node versions.
-    runs-on: ${{ matrix.os == 'macos-latest' && github.run_attempt > 1 && 'macos-26-intel' || matrix.os }}
+    # Keep required check names stable. Docs-only jobs report on Ubuntu.
+    # Full checks retry on the Intel pool when macOS ARM is unavailable.
+    runs-on: ${{ needs.scope.outputs.docs_only == 'true' && 'ubuntu-latest' || (matrix.os == 'macos-latest' && github.run_attempt > 1 && 'macos-26-intel') || matrix.os }}
+    env:
+      FULL_CHECK: ${{ needs.scope.outputs.docs_only != 'true' }}
+      DOCS_CHECK: ${{ needs.scope.outputs.docs_only == 'true' && matrix.os == 'ubuntu-latest' && matrix.node == 24 }}
     timeout-minutes: 20
     steps:
       - name: Record runner architecture
+        if: env.FULL_CHECK == 'true'
         run: echo "Attempt $GITHUB_RUN_ATTEMPT · $RUNNER_OS $RUNNER_ARCH · Node ${{ matrix.node }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v6
+        if: env.FULL_CHECK == 'true' || env.DOCS_CHECK == 'true'
         with:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-node@v6
+        if: env.FULL_CHECK == 'true' || env.DOCS_CHECK == 'true'
         with:
           node-version: ${{ matrix.node }}
+      - name: Verify documentation and package contents
+        if: env.DOCS_CHECK == 'true'
+        run: |
+          npm run docs:check
+          npm run build
+      - name: Record why the runtime checks were omitted
+        if: env.FULL_CHECK != 'true' && env.DOCS_CHECK != 'true'
+        run: echo "Documentation-only change. See the Ubuntu Node.js 24 check." >> "$GITHUB_STEP_SUMMARY"
       - name: Verify package, bilingual manuals, lint and local workflow
-        env:
-          DOCS_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        if: env.FULL_CHECK == 'true'
         run: npm run check
       - name: Verify npm package contents
+        if: env.FULL_CHECK == 'true'
         run: |
           tarball="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
           npm install --offline --prefix "$RUNNER_TEMP/client" --ignore-scripts --no-fund --no-audit "$RUNNER_TEMP/$tarball"
           "$RUNNER_TEMP/client/node_modules/.bin/factory" docs check
           "$RUNNER_TEMP/client/node_modules/.bin/factory" help
       - name: Exercise the packaged preset in DSH Web with a local scripted model
-        if: matrix.os == 'macos-latest' && matrix.node == 24
+        if: env.FULL_CHECK == 'true' && matrix.os == 'macos-latest' && matrix.node == 24
         run: |
           arch="$(node -p 'process.arch')"
           npm install --prefix "$RUNNER_TEMP/host" --ignore-scripts --no-fund --no-audit @deepseek-ai/dsh@0.3.0-rc.3 "@pnpm/exe.darwin-$arch@12.23.0"
