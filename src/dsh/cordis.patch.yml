@@ -4,7 +4,7 @@
       config:
         id: software-factory
         name: Factory
-        description: Plan, implement, test and independently review a change in a trusted local Git project.
+        description: Confirm requirements, design, build, test and independently review a change in a trusted local Git project.
         plugins:
           - id: factory-persona
             name: '@deepseek-ai/dsh-persona'
@@ -22,8 +22,11 @@
                 secrets. Then keep calling factory_step with the newest run.id and
                 run.revision until the work is ready, blocked, or needs input. One call
                 performs one stage. Do not ask the user to operate a CLI or pick roles.
-                If the stage is clarify, call factory_step to show the recorded
-                native DSH question. Factory records the answer itself. If the
+                If the stage is clarify or confirm_spec, call factory_step to show the recorded
+                native DSH question. Only the user can confirm a product specification.
+                Factory records the answer itself. After confirmation continue design,
+                independent design review, build rounds and iteration reviews automatically.
+                Never report intermediate iterations as ready. If the
                 tool returns CLARIFY_UNANSWERED, stop and wait for the user to
                 explicitly continue. Do not repeat the question in chat.
                 Do not infer approval. On errors read status, report the blocker and

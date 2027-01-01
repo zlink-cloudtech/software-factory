@@ -1,5 +1,5 @@
-import { limits, roles, specFields, tools } from '../contract.mjs'
-import { FactoryError, ensure } from './errors.mjs'
+import { limits, specFields, tools } from '../contract.mjs'
+import { ensure } from './errors.mjs'
 import { referencesFor, usesOutOfScopeCodexProjectPath } from './references.mjs'
 
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -38,7 +38,13 @@ function testPath(path) {
     /(?:^|\/)(?:tests?|__tests__)\/|(?:\.test|\.spec|_test)\.[a-z0-9]+$|(?:^|\/)test_[^/]+\.[a-z0-9]+$/i.test(path)
 }
 
-function validateSections({ spec, criteria, testPaths }, final) {
+function validateSections({ spec, criteria, testPaths }, final, legacy = false) {
+  if (!legacy) {
+    ensure(exact(spec, specFields.filter(f => f !== 'criteria')) && bounded(spec.background, 600) &&
+      strings(spec.scenarios, 12) && (!final || spec.scenarios.length) && strings(spec.constraints, 8), 'BAD_RESULT')
+    const { background, scenarios, constraints, ...common } = spec
+    spec = common
+  }
   ensure(exact(spec, ['goal', 'scope', 'nonGoals', 'facts', 'assumptions', 'hostChecks']) &&
     bounded(spec.goal, 500) && strings(spec.scope, 8) && (!final || spec.scope.length > 0) &&
     strings(spec.nonGoals, 8) && (!final || spec.nonGoals.length > 0) &&
@@ -52,12 +58,12 @@ function validateSections({ spec, criteria, testPaths }, final) {
     criteria.every(c => exact(c, ['id', 'text', 'verify']) && typeof c.id === 'string' &&
       idPattern.test(c.id) && bounded(c.text, 600) && bounded(c.verify, 400)) &&
     new Set(criteria.map(c => c.id)).size === criteria.length, 'BAD_RESULT')
-  ensure(Array.isArray(testPaths) && testPaths.length <= limits.maxFiles && testPaths.every(testPath) &&
+  if (legacy) ensure(Array.isArray(testPaths) && testPaths.length <= limits.maxFiles && testPaths.every(testPath) &&
     new Set(testPaths).size === testPaths.length, 'BAD_RESULT')
 }
 
 function validatePlan(plan) {
-  validateSections(plan, true)
+  validateSections(plan, true, true)
   const remaining = new Set(plan.criteria.map(c => c.id))
   const known = new Set(remaining)
   ensure(Array.isArray(plan.tasks) && plan.tasks.length > 0 && plan.tasks.length <= 24 &&
@@ -68,8 +74,8 @@ function validatePlan(plan) {
   ensure(remaining.size === 0 && plan.spec.hostChecks.every(check => known.has(check.criterion)), 'BAD_RESULT')
 }
 
-export function validateQuestion(q) {
-  ensure(exact(q, ['field', 'header', 'text', 'options']) && specFields.includes(q.field) &&
+export function validateQuestion(q, legacy = false) {
+  ensure(exact(q, ['field', 'header', 'text', 'options']) && (specFields.includes(q.field) || legacy && q.field === 'testPaths') &&
     bounded(q.header, 40) && bounded(q.text, 400) && Array.isArray(q.options) && q.options.length <= 4 &&
     q.options.every(option => exact(option, ['label', 'reason']) && bounded(option.label, 80) &&
       bounded(option.reason, 240)) && new Set(q.options.map(option => option.label.trim())).size === q.options.length,
@@ -84,18 +90,16 @@ export function questionOptions(question) {
 }
 
 export function validatePlanning(run, output, readPaths) {
-  ensure(exact(output, ['questions', 'spec', 'tasks', 'criteria', 'testPaths']) &&
+  ensure(exact(output, ['questions', 'spec', 'criteria']) &&
     Array.isArray(output.questions) && output.questions.length <= 1, 'BAD_RESULT')
   const { questions, ...plan } = output
   if (questions.length) {
     validateSections(plan, false)
     validateQuestion(questions[0])
-    ensure(Array.isArray(plan.tasks) && plan.tasks.length === 0, 'BAD_RESULT')
     ensure(!run.clarifications.some(({ question }) => question?.field === questions[0].field), 'CLARIFY_LIMIT')
     ensure(run.clarifications.length < limits.questions, 'CLARIFY_LIMIT')
   } else {
-    validatePlan(plan)
-    ensure(!run.testsFirst || plan.testPaths.length > 0, 'BAD_RESULT')
+    validateSections(plan, true)
   }
   // A cited path must have a successful read in this planning session, or
   // the exact fact must have been carried forward from the approved draft.
@@ -115,7 +119,7 @@ export function validatePlanning(run, output, readPaths) {
     }
     const codex = references.find(ref => ref.id === 'official:codex-skills')
     if (codex) {
-      const operativeText = [plan.spec.goal, ...plan.spec.scope, ...plan.tasks.map(task => task.text),
+      const operativeText = [plan.spec.goal, ...plan.spec.scope, ...plan.spec.scenarios, ...plan.spec.constraints,
         ...plan.criteria.flatMap(criterion => [criterion.text, criterion.verify])]
       ensure(!operativeText.some(text => usesOutOfScopeCodexProjectPath(codex, text)), 'BAD_RESULT')
     }
@@ -126,14 +130,6 @@ export function validatePlanning(run, output, readPaths) {
 
 export function validChangeSummary(output) {
   return exact(output, ['summary']) && bounded(output.summary, limits.summaryUnits)
-}
-
-function planned(run, result) {
-  const plan = validatePlanning(run, result.output, result.readPaths)
-  const [question] = result.output.questions
-  const next = result.planningSkill ? { ...run, planningSkill: result.planningSkill } : run
-  if (question) return { ...next, stage: 'clarify', question, draft: plan }
-  return { ...next, stage: 'build', plan, draft: null }
 }
 
 export function verdict(plan, response) {
@@ -149,15 +145,15 @@ export function verdict(plan, response) {
 }
 
 export function blocked(run, reason) {
-  return { ...run, stage: 'blocked', pending: null, block: { reason, stage: run.stage } }
+  return { ...run, stage: 'blocked', pending: null, block: { reason, stage: run.stage, jobs: run.pending?.jobs } }
 }
 
-export const recoverable = new Set(['INTERRUPTED', 'TIMEOUT', 'CANCELLED', 'HOST_FAILURE', 'SANDBOX', 'CAPABILITY_MISSING'])
+export const recoverable = new Set(['CAPACITY', 'INTERRUPTED', 'TIMEOUT', 'CANCELLED', 'HOST_FAILURE', 'SANDBOX', 'CAPABILITY_MISSING'])
 
 export function prepareStep(run) {
   ensure(!run.pending, 'INTERRUPTED')
   ensure(run.stage !== 'blocked', 'BLOCKED')
-  ensure(!['build', 'repair', 'check', 'review'].includes(run.stage) || run.plan?.spec, 'SPEC_REQUIRED')
+  ensure(run.schema === 2, 'SPEC_REQUIRED')
   return run
 }
 
@@ -172,12 +168,6 @@ export function clarificationAnswer(id, options, result) {
   return item.selected[0]
 }
 
-function retryOrStop(run) {
-  return run.candidates.length <= limits.repairs
-    ? { ...run, stage: 'repair' }
-    : blocked(run, 'REPAIR_LIMIT')
-}
-
 // The probe, the project check and the final gate require the same proof.
 // Missing booleans cannot establish that the command finished normally.
 export function validateCheck(result) {
@@ -190,45 +180,4 @@ export function validateCheck(result) {
   ensure(result.signal === null && Number.isSafeInteger(result.exitCode) && result.exitCode >= 0, 'HOST_FAILURE')
 }
 
-// Decisions consume facts supplied by the host and the workspace independently.
-// Nothing a role says about passing a test changes an exit code or fingerprint.
-export function decide(input, result, snapshot, durationMs) {
-  const { stage, plan, pending } = input
-  const run = { ...input, pending: null }
-  const { fingerprint, files } = snapshot
-  const child = pending.child
-  const prior = run.candidates.at(-1)
-  if (Object.hasOwn(roles, stage)) ensure(child && child === result.child, 'BAD_RESULT')
-  if (stage === 'build' || stage === 'repair') {
-    ensure(validChangeSummary(result.output), 'BAD_RESULT')
-    ensure(files.length && fingerprint !== run.fingerprint, 'NO_CHANGE')
-    if (stage === 'build' && run.testsFirst) {
-      ensure(files.some(file => plan.testPaths.includes(file.path)), 'TESTS_FIRST')
-    }
-    const candidate = {
-      round: run.candidates.length + 1, writer: child, summary: result.output.summary,
-      fingerprint, files, check: null, review: null
-    }
-    return { ...run, stage: 'check', fingerprint, candidates: [...run.candidates, candidate] }
-  }
-  ensure(run.fingerprint === fingerprint, 'DRIFT')
-  if (stage === 'plan') return planned(run, result)
-  ensure(prior && prior.fingerprint === fingerprint, 'DRIFT')
-  const candidate = { ...prior }
-  run.candidates = [...run.candidates.slice(0, -1), candidate]
-  if (stage === 'check') {
-    validateCheck(result)
-    const { exitCode } = result
-    candidate.check = { command: run.command, fingerprint, exitCode, durationMs, hints: result.hints ?? [] }
-    return exitCode === 0 ? { ...run, stage: 'review' } : retryOrStop(run)
-  }
-  if (stage === 'review') {
-    ensure(prior.check?.fingerprint === fingerprint && prior.check.exitCode === 0, 'BAD_RESULT')
-    ensure(run.candidates.every(c => c.writer !== child && c.review?.reviewer !== child), 'BAD_RESULT')
-    ensure(files.every(file => result.inspected?.has(file.path)), 'REVIEW_INCOMPLETE')
-    const decision = verdict(plan, result.output)
-    candidate.review = { reviewer: child, fingerprint, ...result.output, verdict: decision }
-    return decision === 'pass' ? { ...run, stage: 'ready' } : retryOrStop(run)
-  }
-  throw new FactoryError('BAD_RESULT')
-}
+export { bounded, exact, strings, idPattern, testPath }

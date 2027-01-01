@@ -34,7 +34,7 @@ async function crash(t, x, stage) {
 test('a killed host cannot roll back a start or replay it without fresh human consent', async t => {
   const x = scenario(t)
   await x.start()
-  await crash(t, x, 'plan')
+  await crash(t, x, 'product')
   const blocked = await x.step()
   assert.equal(blocked.run.reason, 'INTERRUPTED')
   assert.equal(x.children.length, 0)
@@ -53,10 +53,10 @@ test('a killed host cannot roll back a start or replay it without fresh human co
     assert.ok(!('request' in run))
     return 'allowed-once'
   }
-  assert.equal((await resume()).run.stage, 'plan')
+  assert.equal((await resume()).run.stage, 'product')
   assert.equal(x.children.length, 0)
   await assert.rejects(resume(), { code: 'STALE' })
-  assert.equal((await x.step()).run.stage, 'build')
+  assert.equal((await x.step()).run.stage, 'confirm_spec')
   assert.equal(x.children.length, 1)
   assert.deepEqual(x.store.history().map(e => e.kind), ['created', 'started', 'blocked', 'resumed', 'started', 'finished'])
 })
@@ -64,7 +64,7 @@ test('a killed host cannot roll back a start or replay it without fresh human co
 test('a crash after a partial write preserves the files and prevents automatic or approved replay', async t => {
   const x = scenario(t)
   await x.start()
-  await x.step()
+  await x.toBuild()
   await crash(t, x, 'build')
   const actions = []
   x.host.confirm = async action => { actions.push(action); return 'allowed-once' }
@@ -98,7 +98,7 @@ test('resume rechecks files after authorization and cancellation never becomes c
 test('failed final persistence leaves a pending record and never returns ready', async t => {
   const x = scenario(t)
   await x.start()
-  for (const stage of ['build', 'check', 'review']) assert.equal((await x.step()).run.stage, stage)
+  for (const stage of ['confirm_spec', 'architect', 'design_review', 'build', 'check', 'review']) assert.equal((await x.step()).run.stage, stage)
   const exclusive = x.store.exclusive
   const failure = Error('simulated disk fault')
   x.store.exclusive = fn => exclusive(tx => fn({

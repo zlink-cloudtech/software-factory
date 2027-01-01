@@ -50,7 +50,7 @@ factory uninstall dsh
   - 项目指令包括 `AGENTS.md`、`AGENTS.<tag>.md`、`CLAUDE.md` 和 `CLAUDE.local.md`。`<tag>` 为一段非空的 ASCII 字母、数字、下划线或连字符组合。
   - 包清单和锁文件包括 `package.json`、`package-lock.json`、`npm-shrinkwrap.json`、`pnpm-lock.yaml`、`yarn.lock`、`bun.lock` 和 `bun.lockb`。
 - `scripts/check` 仅在工作树根目录下按此相对路径受保护。`Cargo.toml`、`pyproject.toml` 等其他清单不会自动受保护。检查脚本仍可能依赖可修改的源码和测试，维护者应检查测试有没有被削弱。
-- 每次岗位执行上限 10 分钟，项目检查阶段和单次授权各 2 分钟。超时后仍需等宿主完成清理。运行最多澄清三次、修复两轮。
+- 每个岗位阶段上限 10 分钟，同轮多个实现任务共享时限。项目检查、提问和单次授权各 2 分钟。清理可能需要额外时间。每个澄清周期最多回答三个问题，每版规格最多修订两次技术方案，每个实现轮次最多修复两次。
 
 <a id="observe"></a>
 
@@ -70,6 +70,7 @@ factory metrics --json
 | `history` | 可在命令后加运行 ID。按时间顺序返回最近 100 条事件。同一运行按版本定位。`stage` 是本次操作阶段，`nextStage` 是提交后的阶段，`round` 是已保存的候选数。`started` 后没有收尾事件时，先查进程 |
 | `metrics` | `runs` 等于 `ready`、`closed`、`blocked`、`active` 之和。`pending` 是 `active` 中已有开始记录、待收尾的数量。`blocked` 仍占用工作树 |
 | 尝试与耗时 | `repairs` 统计修复启动次数，`checkFailures` 只统计历史中已记录的检查非零退出码，`reviewChanges` 统计评审要求修改。`denied` 是岗位执行中观测到的工具权限或评审门禁拒绝次数。`stages` 中的 `attempts`、`meanMs`、`maxMs` 只统计有耗时的尝试。`reasons` 汇总事件原因码 |
+| 编排 | `designReturns` 统计独立方案评审退回次数，`iterations` 统计通过的迭代。`buildRounds` 和 `tasks` 统计形成候选的实现轮次和任务数，`peakParallelism` 是已登记候选中的最大批次人数 |
 
 例如，记录一次非零退出后修复成功，最终可以同时看到 `ready = 1` 和 `checkFailures = 1`。若检查改动了候选并以 `1` 退出，工厂会记录 `DRIFT`，没有有效检查回执，计数不会增加。因此，计数为零不能证明检查从未失败。
 
@@ -101,7 +102,9 @@ git diff
 | `DRIFT`、`WRITE_MISMATCH`、`NO_CHANGE`、`BAD_RESULT`、`REVIEW_INCOMPLETE`、`CLEANUP_FAILED`、`REPAIR_LIMIT`、`CLARIFY_LIMIT` | 保留文件，复核冲突、证据或清理状态。这些阻塞不能直接重试。确认现场后可请求关闭 |
 | `AUTH_REQUIRED`、`NOT_RECOVERABLE` | 未获得单次授权或该状态不支持恢复。不要让模型推断同意。核对 DSH 的授权策略和实际运行状态 |
 | `CLARIFY_UNANSWERED` | 问题和规格草稿保持待答。需要重新显示原问题时，在原会话明确要求继续 |
-| `SPEC_REQUIRED` | 旧版已成形的计划缺少新版规格。检查保留的文件后，可以请求授权关闭旧运行 |
+| `SPEC_REQUIRED` | 旧版未完成运行只支持查询与授权关闭。先核对现场，再申请关闭 |
+| `DESIGN_LIMIT` | 方案修订额度已用尽。核对需求、影响面与评审问题，保留文件并申请关闭 |
+| `CAPACITY` | 没有空闲子会话。等待释放并核对现场。若已部分写入，保留文件并申请关闭 |
 | `TESTS_FIRST` | 当前实现没有保留计划中的回归测试改动。核对测试先行要求和工作树，保留文件后按阻塞流程处理 |
 | `STORAGE` | 停止相关操作，核对磁盘、权限、数据库对和备份。不要新建空库替换原文件 |
 

@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import pkg from '../package.json' with { type: 'json' }
 import bundle from '../src/dsh/package.json' with { type: 'json' }
-import { BUNDLE, PACKAGE, DSH_VERSION, PRESET, roles, outputs } from '../src/contract.mjs'
+import { BUNDLE, PACKAGE, DSH_VERSION, PRESET, roles, outputs, roleFor } from '../src/contract.mjs'
 import { apply } from '../src/dsh/plugin.mjs'
 import '../src/cli/diagnostics.mjs'
 
@@ -31,7 +31,8 @@ assert.equal(typeof apply, 'function')
 const patch = readFileSync(root + 'src/dsh/' + bundle.dsh.bundle.patch, 'utf8')
 assert.equal((patch.match(/@deepseek-ai\/dsh-agent-preset'/g) ?? []).length, 1)
 assert.ok(patch.includes('id: ' + PRESET + '\n') && patch.includes("name: '" + BUNDLE + "'"))
-assert.deepEqual(Object.keys(roles).sort(), Object.keys(outputs).sort())
+assert.ok(outputs.design_review)
+assert.deepEqual(Object.keys(roles).sort(), [...new Set(Object.keys(outputs).map(roleFor))].sort())
 for (const [role, { tools, task }] of Object.entries(roles)) {
   assert.ok(task.trim() && tools.includes('structured_output'))
   const allowed = ['read', 'factory_files', 'structured_output']

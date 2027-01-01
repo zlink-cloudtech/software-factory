@@ -10,7 +10,7 @@ Iteration 0 helps a developer on one machine determine whether a change is relia
 | --- | --- | --- |
 | Correct delivery | The project check exits normally with `0`. A fresh review session reads the full diff and provides passing evidence for each criterion on the same fingerprint | Change a file after the check, switch branches, omit a criterion ID or submit a verdict in the response requesting the diff. None may yield `ready` |
 | Worktree control | A worktree reserves at most one unfinished run. The program does not commit, push or clean user files | Start four writers together. Only one may acquire the lock. A stale request cannot repeat a committed stage |
-| Recoverability | Record the start before execution. Confirm completion only after a successful final commit to storage. Recovery requires matching files, the original session and authorization | Kill the process during planning or writing. Inspect the pending record and original files. Automatic replay is prohibited. Failure to persist the final state must prevent a pass |
+| Recoverability | Record the start before execution. Confirm completion only after a successful final commit to storage. Recovery requires matching files, the original session and authorization | Kill the process during product analysis or writing. Inspect the pending record and original files. Automatic replay is prohibited. Failure to persist the final state must prevent a pass |
 | Role boundaries | Permissions follow host sessions and observed writes match the actual files | Reject writes by reviewers, step requests by children, calls after permission release and incomplete check receipts |
 | Diagnosis | Use the run ID and revision to reconstruct transitions, failure categories, timing and repairs | Earlier failures must remain visible after a successful repair. `checkFailures` counts only recorded nonzero exit codes. Make the check change the candidate and exit with `1`. Expect `DRIFT` and no increase in the count. A zero count cannot prove that no check ever failed. Routine queries must omit requests, file names, raw output and model text |
 
@@ -28,6 +28,7 @@ npm run test:coverage
 | Area | Repository tests | Dependencies and test doubles |
 | --- | --- | --- |
 | Rules, clarification, repair and review | `test/run.test.mjs`, `test/gates.test.mjs` | Deterministic role results and check receipts drive the actual run service, Git and SQLite |
+| Design and scheduling | `test/delivery.test.mjs` | Exercises confirmation, design returns, dependency conflicts, parallel isolation, per-round checks and cumulative acceptance |
 | Check selection, file boundaries and diff pagination | `test/check-entry.test.mjs`, `test/workspace.test.mjs` | Temporary Git projects cover command precedence, empty scripts, tracked and new files, executable bits, links, filters, raw bytes and Unicode |
 | Exclusion, failures and recovery | `test/store.test.mjs`, `test/recovery.test.mjs` | Separate processes, real SQLite files and controlled faults. Terminate test children with `SIGKILL` to simulate interrupted writes |
 | Tool and sandbox enforcement | `test/dsh.test.mjs` | Host doubles control permissions, cancellation, teardown, pagination and receipt ordering, including multiple calls in a single response |
@@ -46,7 +47,7 @@ npm run test:dsh
 
 The exercise uses DSH’s `never` approval policy in the temporary session. When the model requests closure, it must receive `AUTH_REQUIRED`. A subsequent query must confirm that the original session still owns the run and that its ID, revision and stage are unchanged.
 
-The exercise intentionally implements the wrong operation first and adds a negative operand test. The first check must fail, followed by repair, a fresh check and independent review. The reviewer’s write attempt and premature verdict must both be refused. The original commit and index stay intact, both edits remain in the project, and `ready` and `matches` must agree with the expected outcome. The run ID remains visible after removal.
+The first exercise confirms requirements through native DSH questions and validates and independently reviews a design. Two builders change addition and its negative test separately. Both must start before either can proceed. The first check must fail. After repair, check and review again. Verify reviewers cannot write or submit prematurely, the commit and index remain unchanged, and `ready` and `matches` are correct. The run ID remains available after uninstall.
 
 A second exercise has the build child write files and then submit an oversized summary. DSH must reject the summary and the following write attempt before ending the child session. The same child resubmits only its summary, with exactly one successful write per file. Factory records a single candidate, the check passes and a separate child reviews it. The run reaches `ready` with `matches=true`.
 
@@ -60,7 +61,7 @@ GitHub CI selects checks based on the changed files. Changes limited to the READ
 
 Choose a trusted project that you can restore. Exercise the boundary case in the [user guide](guide/README.en.md) in DSH Web with a real tool-capable model. Keep original code and user data local.
 
-1. Prepare a request requiring clarification and a known boundary defect. Write down the expected outcome first. Check that the model asks for missing information, incorporates the answer into the plan and provides an executable regression test.
+1. Prepare a request requiring clarification and a known boundary defect. Write down the expected outcome first. Check that the model asks for missing information, incorporates the answer into the specification and waits for the user to explicitly confirm it before designing tasks and regression tests.
 2. **Interrupt before the first write.** In a separate run, interrupt a stage after it starts but before it writes any files. Follow the [recovery procedure](operations.en.md#recovery) to confirm that no processes remain and the worktree still matches the start of the stage. Request a resume in the original session and deny authorization. Expect `AUTH_REQUIRED` and an unchanged revision. Request a resume again, grant fresh one-time authorization and confirm the stage is ready to execute.
 3. **Handle a partial write or a lost session.** Interrupt another run after a partial write. Check the preserved files and confirm that no processes remain. Request a resume in the original session. Expect `DRIFT` before any authorization prompt appears. If the original session is lost, skip the resume request. In either case, request closure in a Factory main session in the same worktree. Grant one-time authorization and verify that the run is `closed` and the files remain in place.
 4. Verify the successful run’s final diff against each criterion and look for weakened tests. Record anonymized outcomes, durations and error categories. Keep raw conversations, paths and authorization content out of the report.

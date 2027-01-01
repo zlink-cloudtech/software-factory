@@ -61,17 +61,18 @@ The Factory plugin reads and writes SQLite in the agent host process. The Factor
 
 ### Domain architecture view
 
-A run starts with a developer request. Factory turns it into a specification with acceptance criteria and implementation tasks. Implementation or repair produces a local candidate change. Project checks and independent review each provide acceptance evidence for the same candidate. The deliverable is the local change and its evidence for the project maintainer to inspect.
+The product manager translates a request into a verifiable specification. The architect turns the confirmed specification into ordered tasks. The maintainer receives cumulative local changes with a project check receipt and independent review evidence for the same candidate.
 
 #### Roles
 
-A role defines the work to perform in a stage, the worktree permissions it needs, and the result it hands off. The main session collects the request, asks Factory to advance the run, and reports the result. Factory assigns a role based on the current stage, and each role execution uses a separate child session. The four roles share a single Factory preset. At runtime, Factory reads each role’s task prompt and allowed tools from the [bundled role definitions](../teams/factory.json).
+A role defines the work to perform in a stage, the worktree permissions it needs, and the result it hands off. The main session collects the request, asks Factory to advance the run, and reports the result. Factory assigns a role based on the current stage, and each role execution uses a separate child session. The five roles share a single Factory preset. At runtime, Factory reads each role’s task prompt and allowed tools from the [bundled role definitions](../teams/factory.json).
 
 | Role | Worktree access | Output |
 | --- | --- | --- |
-| Planning `plan` | Read-only | Verifies project facts and defines the specification, acceptance criteria and corresponding implementation tasks. Submits a draft and a clarifying question when the developer must make a decision |
-| Implementation `build` | Authorized writes | Changes the code and tests according to the specification to produce a candidate change |
-| Review `review` | Read-only | Independently inspects the candidate diff and reports a verdict and evidence for each criterion, along with actionable findings |
+| Product manager `product` | Read-only | Investigates user needs and system constraints. Defines scenarios, scope, exclusions, facts, assumptions and verifiable requirements. Requests clarification or proposes a specification for confirmation |
+| Architect `architect` | Read-only | Analyzes the impact of the confirmed specification and designs the solution, iterations, dependencies and dispatch order |
+| Implementation `build` | Task-scoped writes | Each child implements one task and hands off its changes and summary |
+| Review `review` | Read-only | A fresh session independently assesses a design or evaluates cumulative outcomes at an iteration boundary |
 | Repair `repair` | Authorized writes | Addresses a failed check or review finding to produce the next candidate for checks |
 
 The host runs the project checks and supplies the actual check receipts. The developer answers clarification questions, and the project maintainer decides whether to merge the local changes.
@@ -82,9 +83,9 @@ The host runs the project checks and supplies the actual check receipts. The dev
 
 **Figure 02 · Domain architecture**　Green activities are performed by roles, orange marks the project checks run by the host, white marks activities involving the developer, and grey marks workflow decisions or states. Solid arrows show the handoff order. Square brackets indicate branch conditions, and guillemets label what is handed off.
 
-Implementation starts after the specification passes validation. When planning raises a decision, the developer answers before planning resumes. The candidate goes through project checks first and proceeds to independent review after the checks pass. Factory reports `ready` only when a successful check receipt and an independent review that confirms every acceptance criterion is met refer to the same candidate.
+The developer confirms the product specification. The architect designs the solution. Factory validates task coverage and dependencies before independent design review. After approval, Factory dispatches tasks automatically, checks every round and independently reviews cumulative results at each iteration boundary.
 
-When a project check completes normally with a nonzero exit code or a completed independent review requests changes, Factory assigns repair while attempts remain. The repaired candidate goes through project checks again and proceeds to a new independent review after the checks pass. A run allows at most two repairs and enters `blocked` if another repair is needed after the allowance is exhausted. See [Key flows](#flows) for interruptions and manual recovery.
+Each specification allows an initial design and two revisions. Each build round has a separate allowance of two repairs. Exhaustion leads to `blocked`. The diagram shows the main handoffs and repair path. See [Key flows](#flows) for revisions and recovery.
 
 <a id="technical-view"></a>
 
@@ -113,7 +114,8 @@ Host binding adapts the Agent host to the Run service. Factory defines when to s
 | Operation | Input constraints and result |
 | --- | --- |
 | `assertLocal` | Verifies that the current session’s working directory and its `workspace-write` policy root match the bound local worktree, and that file and command executors advertise sandbox support. Reports `CAPABILITY_MISSING` if verification fails |
-| `delegate` | Dispatches role work for the run stage and child session identity. The worktree view restricts access and verifies writes. Denials are counted separately. Returns a result that matches the role contract and a digest of the child session identity. Planning returns paths read and may identify a planning skill. Review returns inspected paths |
+| `capacity` | Reports free child slots in the main session tree. Without a capacity API, start one child at a time |
+| `delegate` | Dispatches a role by stage and child identity. The worktree view restricts access and verifies writes. Returns role output, identity digest, paths read and inspected diff paths |
 | `check` | Runs the Factory-selected check command in the worktree sandbox. Verifies sandbox enforcement before execution. Returns a receipt with the exit code, sandbox status, whether the command timed out or was cancelled, and any system signal that terminated it. The receipt may include failure hints. A normal nonzero exit still produces a receipt |
 | `ask` | Shows the Factory-provided question and options in the original main session and returns one response. The Run service checks the question identity and accepts one choice or free text when no choice was selected |
 | `confirm` | Asks an operator through the current host for one-time authorization to resume or close. The request is tied to the current call and the run identity and revision in the summary. The Run service verifies that the host grants one-time authorization |
@@ -132,7 +134,7 @@ The Run service (`src/core/run.mjs`) advances the workflow within a tool call. W
 
 ##### Workflow rules
 
-Workflow rules (`src/core/rules.mjs`) compute the next state from the saved plan, current candidate and validated results. They check acceptance coverage, project check results, review evidence and the repair limit. A run can enter `ready` only when a successful check and an independent review satisfying all acceptance criteria refer to the same candidate. Rules operate on supplied data. The respective modules handle host calls, Git reads and persistence.
+Workflow rules (`src/core/rules.mjs`, `src/core/design.mjs`, `src/core/delivery.mjs`) validate specifications, designs, check receipts and review evidence, then select the next stage. `src/core/dispatch.mjs` schedules child sessions according to permissions and host capacity. Reaching `ready` requires a passing check and independent review of every criterion on the same final cumulative candidate.
 
 ##### Git workspace
 
@@ -166,7 +168,7 @@ DSH looks for bundles in its own installation first. An older package with the s
 | --- | --- |
 | Factory CLI (`bin/factory.mjs`, `src/cli/`) | Uses DSH’s plugin manager for installation and removal. Checks for conflicts in a temporary profile before installation and verifies registration and link ownership. Diagnostics read configuration. Run queries use Run store |
 | Factory plugin (`src/dsh/cordis.patch.yml`, `src/dsh/plugin.mjs`) | Declares one `@deepseek-ai/dsh-agent-preset` combining project instructions, file tools, questions and Factory tools. Registration stays in the preset scope and preserves the default preset, model and permissions |
-| DSH bindings (`src/dsh/bindings.mjs`, `src/dsh/roles.mjs`) | Implements the five Host binding operations and maintains role child session permissions and execution records |
+| DSH bindings (`src/dsh/bindings.mjs`, `src/dsh/roles.mjs`) | Implements the six Host binding operations and maintains role child session permissions and execution records |
 
 <a id="dsh-host-binding"></a>
 
@@ -183,10 +185,11 @@ When Cordis loads the Factory preset, `apply(ctx)` creates `scope = roleScope(ct
 | `assertLocal` | `scope.local` uses `ctx.workingDirectory` and `ctx.sandboxPolicy.resolve` to verify the local root, policy and executor capabilities |
 | `delegate` | Checks capabilities such as structured results and delegation depth limits through `ctx.subagents.getProvider('spawn')` and starts a child with an output schema through `ctx.subagents.startActivation`. Waits for the result, cleans up the handle and releases the child session’s permissions |
 | `check` | Uses `ctx.shell.resolve` and `ctx.shell.execute` to run the sandbox probe and confined project check in the worktree. Verifies and converts the receipt |
-| `ask` | Calls `ctx.userQuestions.ask` to display one clarification question in the original main session |
+| `capacity` | Reads the slot limit and occupancy from `ctx.subagents.capacityOf` |
+| `ask` | Uses `ctx.userQuestions.ask` for clarification or specification confirmation in the original main session |
 | `confirm` | Calls `ctx.approval.request` to request one-time authorization using the current tool name and `callId` |
 
-The DSH registry loads the plugin tree eagerly. Multiple sessions share a preset generation. The plugin distinguishes callers by host-assigned or host-confirmed session identity. A single plugin-wide role variable would mix those sessions. The main session sees only workflow and question tools. Planning, implementation, review and repair each use a fresh native `spawn` child that inherits the parent’s preset generation. Children share project files and have separate contexts. Only implementation and repair have native `write` and `edit`.
+The DSH registry loads the plugin tree eagerly. Multiple sessions share a preset generation. The plugin distinguishes callers by host-assigned or host-confirmed session identity. A single plugin-wide role variable would mix those sessions. The main session sees only workflow and question tools. Product management, architecture, implementation, review and repair each use a fresh native `spawn` child that inherits the parent’s preset generation. Children share project files and have separate contexts. Only implementation and repair have native `write` and `edit`.
 
 The plugin filters tools by session with `ctx.tools.setRoot` and checks identity, paths and permissions before dispatch with `ctx.tools.guard`. Prompts alone cannot enforce permissions. Unregistered children, expired bindings and remote working directories cannot operate on the project. Tool result events supply observations. Factory rules decide workflow outcomes.
 
@@ -214,7 +217,7 @@ The current implementation requires Git, Node.js and a local disk. The user work
 
 ### From request to local changes
 
-The developer describes the request in the Agent host’s main session. The Factory plugin creates a Host adapter for each tool call and hands the request to the Run service. Starting a run records it and returns the run ID, revision and pending planning stage. The main session advances using the latest run ID and revision. Factory selects the next action from stored state. Each advance dispatches one role, runs one project check or handles one clarification. If the main session pauses between stages, the developer can ask to continue in the original session.
+The main session advances one stage per call using the run ID and latest revision. One build stage may dispatch multiple children. The host displays any questions for the developer. Between stages the developer can ask to continue in the original session.
 
 ![Delivery sequence](images/05-Delivery-sequence.png)
 
@@ -222,16 +225,23 @@ The developer describes the request in the Agent host’s main session. The Fact
 
 | Stage | Output and next step |
 | --- | --- |
-| Start | Under the worktree lock, confirm that there is no unfinished run and that the local worktree is clean, has a baseline commit and offers a check entry. Bind the originating main session, save the baseline, worktree fingerprint and selected check entry, and enter `plan` |
-| Plan `plan` | A read-only role child inspects the project and prepares a specification with traceable facts, acceptance criteria and a task mapping. A validated specification advances to `build`. An open decision saves a specification draft and one question, and enters `clarify` |
-| Clarify `clarify` | The next advance shows the stored question in the original main session. A valid answer is saved and returns the run to `plan`. The following call dispatches the planning role with the draft and clarification history. No answer, dismissal or timeout ends the current call and retains the question, draft and run revision. The question can be shown again after the developer asks to continue in the original session |
-| Build `build` | A fresh role child changes the project and tests against the acceptance criteria. If the baseline worktree root’s `AGENTS.md` requires tests first, it writes at least one planned regression test file before other files. Verified changes are recorded as a candidate and advance to `check` |
-| Check `check` | The host runs the check selected from the baseline in the sandbox. A normal passing exit records the receipt against the current candidate and advances to `review`. A normal failing exit can advance to `repair` if a repair round remains |
-| Review `review` | A fresh read-only role child reads the entire candidate diff and supplies a judgment and evidence per criterion ID. Reaching `ready` requires every criterion to be satisfied, no open findings and a review for the same candidate as the passing check. A request for changes can advance to `repair` if a repair round remains |
-| Repair `repair` | A fresh role child addresses check failures or review findings. Verified changes form a new candidate that goes through `check` and, on success, a fresh independent review. Factory retains evidence for earlier candidates for traceability. A run allows up to two repair rounds and enters `blocked` if changes are still needed after they are exhausted |
+| Start | Under the worktree lock, confirm that there is no unfinished run and that the local worktree is clean, has a baseline commit and offers a check entry. Bind the originating main session, save the baseline, worktree fingerprint and selected check entry, and enter `product` |
+| Product manager `product` | Verifies sources and drafts requirements with numbered acceptance criteria. Enters `clarify` for a blocking decision or `confirm_spec` otherwise |
+| Clarify `clarify` | Collects an answer in the original session and returns to `product` with the question, draft and answer |
+| Confirm specification `confirm_spec` | DSH shows the complete specification. Only selecting confirmation advances to `architect`. Revision requests and free text return to the product manager. No answer or a timeout preserves the version |
+| Architect `architect` | Maps requirements to a design. Factory checks impact sources, acceptance coverage, scheduling and write permissions. Unresolved product behavior returns to the product manager |
+| Design review `design_review` | A fresh read-only reviewer checks impact, technical solution, iterations, dependencies and verification. Issues return to the architect or product manager. Passing starts implementation automatically |
+| Build `build` | Assigns tasks in one round to separate children. If the root `AGENTS.md` requires tests first, each task must change a planned regression test first. Verified writes produce a cumulative candidate |
+| Check `check` | Runs the baseline sandbox check after each round or repair. Success advances to the next round or to `review` after the last round of an iteration. A normal nonzero exit triggers repair |
+| Iteration review `review` | A fresh child reads all cumulative diffs and verifies the criteria due now and previously. Findings trigger repair. A pass advances to the next iteration, or to `ready` after the final iteration |
+| Repair `repair` | Addresses a failed check or findings within the file scope authorized through this round. Records a new candidate and returns to `check`. Previous evidence remains historical |
 | Ready `ready` | The main session reports changed files, check results and review evidence. Factory releases the worktree reservation. The project maintainer reviews the local changes and decides whether to merge them. Later edits need acceptance against the new content |
 
-The tests-first gate checks write order. Check receipts and independent review establish whether the test ran and reproduced the original defect.
+The architect analyzes composite systems by subsystem, microservices by service and single services by module. The analysis can drill down into dependencies, compatibility and regression scope. The first iteration delivers a verifiable MVP. Add iterations as needed to cover every confirmed requirement. Assign each criterion to one due iteration and at least one task in that iteration.
+
+Each design permits up to 24 tasks and 32 distinct write paths. The cumulative candidate remains subject to the run file limit. Number rounds consecutively from 1 per iteration. Dependencies must precede a task in the same iteration or belong to an earlier iteration. Separate shared writers and consumers of sibling outputs into different rounds. Each round should leave a checkable project. Tests first proves write order only. Verify the check receipt and independent review.
+
+Factory registers the round under one worktree lock and batches children according to host capacity. Sibling write paths are inaccessible throughout the round. After all children settle, Factory reconciles changes with observed writes. Before writing, a builder or repairer may return a design or product issue to the responsible role. Preserve prior candidates and task records, redesign remaining work and repeat design review. Changed requirements require renewed confirmation. Partial writes block progress and remain on disk.
 
 Before executing a role or check, the Run service compares the baseline commit, branch, index and worktree fingerprint under the worktree lock. Drift puts the run in `blocked` and preserves files and history. If the host returns a result and execution has not been interrupted, the Run service rechecks the worktree before deciding whether to accept that result. The baseline commit, branch and index must still match the saved record. Only build and repair may change the fingerprint, and both must produce actual changes. The Run service compares each Git change with actual writes recorded by the host during that stage. A change can enter the candidate only if that stage permits it and a write record supports it. Sandbox failures, timeouts, candidate drift or incomplete review evidence put the execution stage in `blocked`. Factory checks the worktree before showing a clarification question and again before saving a valid answer. Drift rejects that clarification call and preserves the prior record.
 
@@ -258,16 +268,18 @@ For example, the first check passes but the reviewer notices that no test covers
 | Object | Contents | Invariant |
 | --- | --- | --- |
 | Git worktree | Local project files and actual changes left by stages | Each run belongs to a worktree root, and Factory stores the run records outside that worktree |
-| Run | Run ID, main session ID digest, request, planning draft, pending question and clarification answers, baseline, check entry, stage, revision, unfinished stage and blocker | Each saved state increments `revision`. Only `ready` and `closed` release the reservation |
-| Plan | Finalized goal, scope, non-goals, facts and assumptions, verifiable acceptance criteria and tasks referencing criteria | Criterion IDs are unique. Each task references criteria, and every criterion is covered by at least one task. Run owns the draft and the answers saved by question ID and specification field. Plan is finalized when implementation starts |
-| Candidate | Round, writer session ID digest, changed files and fingerprint | Implementation produces the first round. Each verified repair produces a new round. A run has up to three candidates, with earlier rounds retained for traceability |
+| Run | Run ID, main session ID digest, request, product draft, pending question and clarification answers, baseline, check entry, stage, revision, unfinished stage and blocker | Each saved state increments `revision`. Only `ready` and `closed` release the reservation |
+| Product spec | Version, goals, scenarios, scope, constraints, sources, assumptions, criteria and confirmation | Confirmation is tied to the run, version and exact content |
+| Technical design | Specification version, impacts, solution, iterations, tasks and independent review | Only a reviewed and accepted version may dispatch |
+| Candidate | Design version, iteration, build round, repair count, cumulative files and fingerprint | Every build round and repair creates a candidate |
+| Task execution | Task ID, child identity digest, changed paths and handoff summary | Each candidate records one or more independent writers |
 | Check | Check entry, candidate fingerprint, exit code, duration and brief failure hints | Records a check result after sandbox and normal exit verification. A nonzero exit can inform a repair. If no valid result exists, the stage record captures the execution |
 | Review | Reviewer session ID digest, candidate fingerprint, per-criterion judgment and evidence, findings and verdict | The review session is independent of the writer and reads the complete diff. Each criterion ID appears exactly once. Only the pass for the current candidate can support delivery |
 | Event | Run ID, revision, time, kind, attempted stage, resulting stage, candidate round, reason code, duration, executing session ID digest and denied tool count. A valid result adds an exit code or review verdict | Ordered by revision within a run. Each saved state appends one event. A monotonic clock measures stage duration. Timestamps locate events in time |
 
-A finalized specification includes at least one traceable fact from a file read by the planning session, a fact retained from a recorded draft, or a bundled official reference. The host and independent review verify factual accuracy and test quality. Earlier runs that use the same local storage format remain queryable and can still close with authorization. Earlier runs with no finalized specification can replan under the current contract. Unfinished runs that still carry a legacy plan receive `SPEC_REQUIRED` when trying to advance to implementation or a later execution stage, and can request closure.
+Final specifications cite files actually read, facts retained in drafts or supplied official references. Older runs remain queryable. Unfinished legacy runs allow authorized closure only. Advancing or resuming returns `SPEC_REQUIRED`.
 
-Factory stores the planning skill’s name, version and content digest. Project acceptance that uses a bundled official reference also connects the target host’s discovery path, criterion ID and verification method in the specification. A finalized specification still requires project check and independent review evidence.
+Factory stores the delivery skill’s name, version and content digest. Project acceptance that uses a bundled official reference also connects the target host’s discovery path, criterion ID and verification method in the specification. A finalized specification still requires project check and independent review evidence.
 
 Operational queries separate current run states from past attempts. Pending attempts form a subset of active runs. Only attempts with a recorded duration contribute to stage timings. A nonzero exit on the last check still counts as a failed check when it leads to `REPAIR_LIMIT`. This preserves the blocking reason and makes rework visible even after a successful delivery.
 
@@ -305,9 +317,9 @@ The developer describes the expected result in the main session, which calls the
 
 | Tool | Parameters | Result and limits |
 | --- | --- | --- |
-| `factory_start` | `request` | Records a request summary and returns the run ID, revision and `plan`. An unfinished run prompts a status lookup |
-| `factory_status` | None | Reads the latest run for the worktree. The owning main session can retrieve the plan and next step. For a ready run, only a query from the owning main session verifies whether the current files still match the accepted candidate. Other sessions receive the summary needed to identify the reservation and request closure |
-| `factory_step` | `id` and `revision` | Only the owning main session can advance the run. The stored stage determines what the call does. A pending clarification uses a valid reply returned by the host. The check outcome and authorization come from their respective interfaces |
+| `factory_start` | `request` | Records a request summary and returns the run ID, revision and `product`. An unfinished run prompts a status lookup |
+| `factory_status` | None | Returns specification and design versions, confirmation state, iteration, build round, task progress, last parallelism and next action. The owner can also see the specification, design and latest candidate and check the worktree after readiness |
+| `factory_step` | `id`, `revision` | Only the original main session can advance. Each call handles one stage, including a whole task round or one user interaction. Clarification and confirmation require an actual host response |
 | `factory_resume` | `id`, `revision` | Accepts a request for a recoverable stage only from the original main session. Worktree verification and one-time host authorization make the interrupted stage eligible for execution. The next advance executes it |
 | `factory_close` | `id`, `revision` | A Factory main session in the same worktree may request closure of an unfinished run. One-time host authorization records `closed`, releases the reservation and preserves local files |
 
@@ -321,11 +333,12 @@ Host binding creates a separate child session for each role dispatch and supplie
 
 | Role | Available operations | Submission via `structured_output` |
 | --- | --- | --- |
-| Planning | `factory_files`, `read` | A draft specification with a clarification question, or a complete specification with an acceptance mapping |
-| Implementation and repair | Planning reads plus `write` and `edit`. Repair also has candidate diffs | A change summary. Factory uses actual writes reported by the host and the worktree state to verify the candidate |
-| Review | Planning reads and `factory_diff` | A decision and concrete evidence for each criterion ID, plus outstanding findings. Factory verifies that all candidate diffs were read before computing the verdict |
+| Product manager and architect | `factory_files`, `read` | Specification or design, with blocking questions when needed |
+| Design review | `factory_files`, `read` | Evidence and findings for the five design checks |
+| Implementation and repair | Product manager reads plus `write` and `edit`. Repair also has candidate diffs | A change summary. Factory uses actual writes reported by the host and the worktree state to verify the candidate |
+| Iteration review | Product manager reads and `factory_diff` | A decision and concrete evidence for each criterion ID, plus outstanding findings. Factory verifies that all candidate diffs were read before computing the verdict |
 
-`factory_files` lists permitted project files. `factory_diff` returns the current diff by file and page. Reviewers read every page of every changed file before calling `structured_output` in a later response. Factory rejects a verdict submitted in the response that requested the last page.
+`factory_files` lists permitted project files. During design review (`design_review`), the reviewer must use `read` in a fresh session to inspect each source listed in the design’s impact analysis. During iteration review (`review`), the reviewer must use `factory_diff` to read every page of the cumulative diff for each file in the candidate. Both reviewers must wait for all results and submit their findings via `structured_output` in a later response.
 
 Children cannot call main-session controls, use a general shell, request escalation or delegate recursively. Ordinary chat text cannot serve as a role result. A zero-depth `rewind` session created by retracting a message has a new identity and cannot inherit the original session’s right to advance a run.
 
@@ -366,7 +379,7 @@ Migration starts from `software-factory@223a44ba2d5940697844ca72edc350cfc70d3e0b
 
 | Baseline implementation | Target owner and treatment |
 | --- | --- |
-| Multiple runners, Orca groups, role presets and command-line dispatch | A common Host binding connects host capabilities. DSH Web is the current integration. The four roles execute in separate child sessions and share one Factory preset |
+| Multiple runners, Orca groups, role presets and command-line dispatch | A common Host binding connects host capabilities. DSH Web is the current integration. The five roles execute in separate child sessions and share one Factory preset |
 | Queues, pipelines, remote issues, distributed workers, automatic merging and approval backends | Run service handles advance requests per local worktree and uses one-time host authorization to resume or close a run. This repository’s own PR rules apply independently |
 | Legacy specifications, acceptance, candidate commits and worktree allocation | Workflow rules validate the specification and evidence and decide stage transitions. Run store preserves the records. Git workspace observes the existing worktree selected by the user, and local candidate changes go to the project maintainer for review |
 | Ticket storage, Web dashboards, metrics server and CLI | Run store keeps local events. DSH provides interaction and the CLI provides operational queries. Repository checks, documentation checks and packaging run in development |

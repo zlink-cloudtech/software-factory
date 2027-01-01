@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { limits, terminal } from '../contract.mjs'
 import { digest } from '../identity.mjs'
 import { abortIfNeeded, codeOf, ensure, failure, FactoryError } from './errors.mjs'
-import { blocked, clarificationAnswer, decide, prepareStep, questionOptions, recoverable, validateInput } from './rules.mjs'
+import { blocked, clarificationAnswer, prepareStep, questionOptions, recoverable, validateInput } from './rules.mjs'
+import { decide, confirmationId } from './delivery.mjs'
+import { designOf, productOf, roundTasks } from './design.mjs'
+import { assignments, dispatch, reconcileRound } from './dispatch.mjs'
 
 function baselineMatches(run, current) {
   const { head, branch, index } = run.baseline
@@ -22,7 +25,18 @@ export function summary(run) {
   return {
     id, revision, stage, updatedAt, rounds: candidates.length,
     pendingSince: pending?.at ?? null, reason: block?.reason ?? null,
-    recoverable: Boolean(pending || recoverable.has(block?.reason))
+    recoverable: run.schema === 2 && Boolean(pending || recoverable.has(block?.reason)),
+    ...(run.schema === 2 ? {
+      specVersion: run.specs.length, confirmed: Boolean(run.specs.at(-1)?.confirmation) && !['product', 'clarify'].includes(stage),
+      designVersion: run.designs.length, iterations: designOf(run)?.iterations.length ?? 0,
+      iteration: run.cursor?.iteration ?? null, buildRound: run.cursor?.round ?? null,
+      tasks: designOf(run)?.tasks.length ?? 0,
+      completed: candidates.filter(c => !c.repairs && c.designVersion === run.designs.length)
+        .reduce((n, c) => n + c.executions.length, 0),
+      roundSize: run.cursor ? roundTasks(run).length : 0,
+      parallelism: candidates.at(-1)?.parallelism ?? 0,
+      nextAction: terminal(stage) ? null : block || pending ? 'inspect' : 'factory_step'
+    } : {})
   }
 }
 
@@ -44,18 +58,18 @@ function present(run, owner) {
   }
   return {
     ok: true, owner: true, run: state, blocker, question: run.question,
-    ...(run.stage === 'plan' && run.clarifications.length ? { clarification: run.clarifications.at(-1) } : {}),
+    ...(run.stage === 'product' && run.clarifications.length ? { clarification: run.clarifications.at(-1) } : {}),
     ...(run.planningSkill ? { planningSkill: run.planningSkill } : {}),
-    request: run.request, plan: run.plan, candidate, command: run.command
+    request: run.request, product: productOf(run) ?? null, plan: designOf(run) ?? run.plan ?? null, candidate, command: run.command
   }
 }
 
 function newRun(owner, request, workspace, before) {
   return {
-    schema: 1, id: randomUUID(), owner, revision: 0, createdAt: new Date().toISOString(),
-    request, stage: 'plan', baseline: before.baseline, fingerprint: before.fingerprint,
+    schema: 2, id: randomUUID(), owner, revision: 0, createdAt: new Date().toISOString(),
+    request, stage: 'product', baseline: before.baseline, fingerprint: before.fingerprint,
     command: workspace.start(before), testsFirst: workspace.requiresTestsFirst(before),
-    plan: null, draft: null, question: null, clarifications: [],
+    specs: [], designs: [], cursor: null, draft: null, question: null, clarifications: [],
     candidates: [], pending: null, block: null
   }
 }
@@ -83,7 +97,7 @@ async function clarify(run, host, workspace, signal, tx) {
   const question = typeof run.question === 'string'
     ? { field: 'scope', header: 'Clarify scope', text: run.question, options: [] }
     : run.question
-  const id = run.id + '-q' + (run.clarifications.length + 1)
+  const id = run.id + (run.specs.length ? '-v' + run.specs.length : '') + '-q' + (run.clarifications.length + 1)
   const options = questionOptions(question)
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(limits.approvalMs)])
   const reply = await host.ask({
@@ -97,9 +111,39 @@ async function clarify(run, host, workspace, signal, tx) {
   host.assertLocal()
   abortIfNeeded(signal)
   return tx.commit({
-    ...run, stage: 'plan', question: null,
+    ...run, stage: 'product', question: null,
     clarifications: [...run.clarifications, { id, question, answer }]
   }, { kind: 'clarified', stage: 'clarify' })
+}
+
+async function confirmProduct(run, host, workspace, signal, tx) {
+  ensure(await matches(workspace, run, signal), 'DRIFT')
+  const id = confirmationId(run)
+  const { spec, criteria } = productOf(run)
+  const detail = [
+    '背景 / Background', spec.background, '目标 / Goal', spec.goal, '场景 / Scenarios', ...spec.scenarios, '范围 / Scope', ...spec.scope,
+    '排除 / Exclusions', ...spec.nonGoals, '约束 / Constraints', ...spec.constraints,
+    '事实 / Facts', ...spec.facts.map(f => f.source + ' — ' + f.text),
+    '假设 / Assumptions', ...spec.assumptions, '验收 / Acceptance',
+    ...criteria.map(c => c.id + ' · ' + c.text + ' — ' + c.verify),
+    ...spec.hostChecks.map(c => c.criterion + ' · ' + c.reference + ' · ' + c.path)
+  ].join('\n')
+  const options = [{ label: '确认需求 / Confirm', description: '进入技术设计和自动实现 / Start design and delivery' },
+    { label: '修改需求 / Revise', description: '返回产品经理，或直接填写修改意见 / Provide feedback instead' }]
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(limits.approvalMs)])
+  const reply = await host.ask({ id, question: '确认这份需求？ / Confirm specification v' + run.specs.length + '?',
+    header: '需求确认 / Specification', detail, options, multiSelect: false }, deadline)
+  abortIfNeeded(signal)
+  ensure(!deadline.aborted, 'CLARIFY_UNANSWERED')
+  const answer = clarificationAnswer(id, options, reply)
+  ensure(await matches(workspace, run, signal), 'DRIFT')
+  abortIfNeeded(signal)
+  host.assertLocal()
+  const confirmed = reply.answers[0].selected[0] === options[0].label
+  const record = { ...run.specs.at(-1), confirmation: confirmed ? id : null, feedback: confirmed ? null : answer }
+  return tx.commit({ ...run, specs: [...run.specs.slice(0, -1), record],
+    stage: confirmed ? 'architect' : 'product', draft: confirmed ? null : record.product, feedback: record.feedback },
+  { kind: confirmed ? 'confirmed' : 'revision_requested', stage: 'confirm_spec' })
 }
 
 async function executeStage(current, signal, tx, workspace, host) {
@@ -112,9 +156,11 @@ async function executeStage(current, signal, tx, workspace, host) {
   if (!before || !baselineMatches(current, before) || current.fingerprint !== before.fingerprint) {
     return tx.commit(blocked(current, 'DRIFT'), { kind: 'blocked', stage, reason: 'DRIFT' })
   }
-  const childId = stage === 'check' ? null : randomUUID()
-  const child = childId && digest(childId)
-  const pending = { stage, child, at: new Date().toISOString() }
+  const jobs = ['build', 'repair'].includes(stage) ? assignments(current) : null
+  const childId = jobs || stage === 'check' ? null : randomUUID()
+  const child = jobs ? jobs[0].child : childId && digest(childId)
+  const pending = { stage, child, at: new Date().toISOString(),
+    jobs: jobs?.map(j => ({ child: j.child, task: j.task?.id ?? null })) }
   abortIfNeeded(signal)
   host.assertLocal()
   const run = tx.commit({ ...current, testsFirst: current.testsFirst ?? workspace.requiresTestsFirst(before), pending },
@@ -126,17 +172,21 @@ async function executeStage(current, signal, tx, workspace, host) {
   let next, reason
   try {
     const view = workspace.view(before)
+    const context = { run, childId, view, signal: execution, stats }
     const result = stage === 'check'
       ? await host.check(run.command, execution)
-      : await host.delegate({ run, childId, view, signal: execution, stats })
+      : jobs ? await dispatch(context, host, jobs) : await host.delegate(context)
     abortIfNeeded(execution)
     host.assertLocal()
     const after = await workspace.snapshot(execution)
     ensure(baselineMatches(run, after), 'DRIFT')
-    if (stage === 'build' || stage === 'repair') view.reconcile(after)
-    next = decide(run, result, after, elapsed())
+    if (jobs) {
+      view.reconcile(after)
+      reconcileRound(run, result, before, after)
+    }
+    next = decide(run, result, after, elapsed(), view.canWrite)
     if (stage === 'check' && result.exitCode !== 0) reason = 'CHECK_FAILED'
-    if (stage === 'review' && next.stage !== 'ready') reason = 'FINDINGS'
+    if (stage === 'review' && next.candidates.at(-1).review.verdict !== 'pass') reason = 'FINDINGS'
     abortIfNeeded(execution)
   } catch (e) {
     reason = codeOf(e, 'HOST_FAILURE')
@@ -149,7 +199,7 @@ async function executeStage(current, signal, tx, workspace, host) {
   // A storage error here leaves the committed start pending. Never replay on
   // the assumption that a failed response means the work did not happen.
   return tx.commit(next, { kind: next.block ? 'blocked' : 'finished', stage, child,
-    durationMs: elapsed(), reason: next.block?.reason ?? reason, denied: stats.denied })
+    cursor: current.cursor, durationMs: elapsed(), reason: next.block?.reason ?? reason, denied: stats.denied })
 }
 
 export function runService({ workspace, store, sessionId, host }) {
@@ -172,7 +222,7 @@ export function runService({ workspace, store, sessionId, host }) {
         const before = await workspace.snapshot(signal)
         host.assertLocal()
         abortIfNeeded(signal)
-        return tx.commit(newRun(owner, args.request, workspace, before), { kind: 'created', stage: 'plan' })
+        return tx.commit(newRun(owner, args.request, workspace, before), { kind: 'created', stage: 'product' })
       }
       ensure(run && run.id === args.id, 'NOT_FOUND')
       ensure(run.revision === args.revision, 'STALE')
@@ -182,11 +232,13 @@ export function runService({ workspace, store, sessionId, host }) {
         return tx.commit({ ...run, stage: 'closed', pending: null, block: null }, { kind: 'closed', stage: run.stage })
       }
       ensure(run.owner === owner, 'NOT_OWNER')
+      ensure(run.schema === 2, 'SPEC_REQUIRED')
       if (name === 'factory_resume') return restore(run, host, workspace, signal, tx)
       if (name !== 'factory_step') throw new FactoryError('INVALID_INPUT')
       if (run.pending) {
         return tx.commit(blocked(run, 'INTERRUPTED'), { kind: 'blocked', stage: run.stage, reason: 'INTERRUPTED' })
       }
+      if (run.stage === 'confirm_spec') return confirmProduct(run, host, workspace, signal, tx)
       if (run.stage === 'clarify') return clarify(run, host, workspace, signal, tx)
       const current = prepareStep(run)
       return executeStage(current, signal, tx, workspace, host)

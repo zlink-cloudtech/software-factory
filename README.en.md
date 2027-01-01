@@ -12,7 +12,7 @@
 
 **Make a local change, run the project check and get an independent review in DeepSeek Harness (DSH) Web.**
 
-Describe what you need in a **Factory** session. The main session clarifies your expectations and assigns implementation, review and repair to child sessions. A run reaches `ready` only when the project check and independent review pass for the same set of changes. The changes stay in your local Git worktree for you to inspect and commit.
+Describe what you need in a **Factory** session. Confirm the specification with the product manager. The architect designs a solution. After independent design review, Factory schedules work in dependency order and can run independent tasks in parallel. A run reaches `ready` only when the project check and independent review pass for the same set of changes. The changes stay in your local Git worktree for you to inspect and commit.
 
 [Get started](#start) · [Try a change](#example) · [Check the result](#result) · [User guide](docs/guide/README.en.md)
 
@@ -98,7 +98,7 @@ factory status --json
 
 Both addition cases should pass. When `run.stage` is `ready` and `matches` is `true`, the acceptance record corresponds to the current changes. Use `git status` to identify new files, inspect their contents separately and decide whether to commit.
 
-Answer clarification questions in the original session. If the run is `blocked`, preserve the files and check [stop reasons and recovery](docs/operations.en.md#recovery).
+Answer questions in the original session. Read the specification and select “Confirm” or type revision feedback. If the run is `blocked`, preserve the files and check [stop reasons and recovery](docs/operations.en.md#recovery).
 
 ## Learn more
 

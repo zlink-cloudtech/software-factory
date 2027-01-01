@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { limits, mainTools, outputs } from '../src/contract.mjs'
-import { decide, validChangeSummary } from '../src/core/rules.mjs'
+import { decide } from '../src/core/delivery.mjs'
+import { validChangeSummary } from '../src/core/rules.mjs'
 import { bindHost } from '../src/dsh/bindings.mjs'
 import { apply } from '../src/dsh/plugin.mjs'
 import { planningSkill, roleScope } from '../src/dsh/roles.mjs'
 import { digest } from '../src/identity.mjs'
-import { checked, plan, review } from './fixture.mjs'
+import { checked, design, designReview, plan, review } from './fixture.mjs'
 
 const root = '/project'
 const actor = (id, header = {}, depth) => ({
@@ -73,7 +74,9 @@ function task(stage, abort = signal) {
 test('preset isolates simultaneous roles, parent identities and released child sessions', () => {
   const { ctx, parent, scope, names } = fixture()
   const expected = {
-    plan: ['factory_files', 'read', 'structured_output'],
+    architect: ['factory_files', 'read', 'structured_output'],
+    design_review: ['factory_files', 'read', 'structured_output'],
+    product: ['factory_files', 'read', 'structured_output'],
     build: ['edit', 'factory_files', 'read', 'structured_output', 'write'],
     review: ['factory_diff', 'factory_files', 'read', 'structured_output'],
     repair: ['edit', 'factory_diff', 'factory_files', 'read', 'structured_output', 'write']
@@ -87,7 +90,7 @@ test('preset isolates simultaneous roles, parent identities and released child s
     assert.deepEqual(names(actor(stage)), [])
     for (const name of ['read', 'edit', 'bash', 'subagent', 'run_code', 'factory_step']) {
       assert.equal(Boolean(ctx.registry.get(name, agent)), allowed.includes(name))
-      assert.equal(ctx.guard({ agent, name, arguments: { file_path: 'sum.js' } }) === undefined, allowed.includes(name))
+      assert.equal(ctx.guard({ agent, name, arguments: { file_path: 'sum.js' }, toolStep: { agent } }) === undefined, allowed.includes(name))
     }
     for (const input of [{ file_path: '../outside' }, { sandbox_permissions: 'require_escalated' }, { justification: 'reason' }]) {
       assert.ok(ctx.guard({ agent, name: 'read', arguments: { file_path: 'sum.js', ...input } }))
@@ -176,7 +179,7 @@ test('only successful native planning attaches the skill the host supplied', asy
     result: Promise.resolve({ stopReason: 'completed', structured: plan }),
     dispose() {}
   })
-  const planned = await host.delegate(task('plan'))
+  const planned = await host.delegate(task('product'))
   assert.deepEqual(planned.planningSkill, planningSkill)
   assert.equal(Object.hasOwn(await host.delegate(task('build')), 'planningSkill'), false)
 })
@@ -574,10 +577,10 @@ test('a successful role result cannot bypass failed disposal, and failed activat
     ['stop', 'HOST_FAILURE'], ['aborted', 'CANCELLED']
   ]) {
     const { host, ctx, names } = fixture()
-    const agent = child('plan')
+    const agent = child('product')
     let disposals = 0
     ctx.subagents.startActivation = async () => ({
-      childId: fault === 'childId' ? 'other' : 'plan',
+      childId: fault === 'childId' ? 'other' : 'product',
       result: {
         stopReason: fault === 'aborted' ? 'aborted' : fault === 'stop' ? 'error' : 'completed',
         structured: fault === 'text only' ? undefined : plan
@@ -588,14 +591,14 @@ test('a successful role result cannot bypass failed disposal, and failed activat
         if (fault === 'dispose') throw Error('private teardown diagnostic')
       }
     })
-    await assert.rejects(host.delegate(task('plan')), { code })
+    await assert.rejects(host.delegate(task('product')), { code })
     assert.equal(disposals, 1)
     assert.deepEqual(names(agent), [])
   }
   const { host, ctx, names } = fixture()
   ctx.subagents.startActivation = async () => { throw Error('startup failure') }
-  await assert.rejects(host.delegate(task('plan')))
-  assert.deepEqual(names(child('plan')), [])
+  await assert.rejects(host.delegate(task('product')))
+  assert.deepEqual(names(child('product')), [])
 })
 
 test('cancellation during startup or execution disposes once and waits for both result and teardown', async () => {
@@ -631,5 +634,43 @@ test('cancellation during startup or execution disposes once and waits for both 
     else teardown.resolve()
     await rejected
     assert.equal(disposals, 1)
+  }
+})
+
+test('design review requires all impact reads and a bound submission from a later model response', async () => {
+  for (const fault of [null, 'same step', 'missing read step', 'failed read', 'wrong path', 'missing submission', 'mismatched output']) {
+    const { ctx, host } = fixture()
+    const agent = child('design_review')
+    const request = task('design_review')
+    const sources = ['sum.js', 'sum.test.js']
+    request.run.designs = [{ plan: { ...design, impacts: sources.map(source => ({ ...design.impacts[0], source })) } }]
+    request.view = { allow(path) { assert.ok(sources.includes(path)) } }
+    const last = { agent }
+    const submit = toolStep => ({ agent, name: 'structured_output', arguments: designReview, toolStep })
+    ctx.subagents.startActivation = async options => {
+      for (const path of sources) {
+        if (!fault) assert.match(ctx.guard(submit({ agent })), /impact source/)
+        const toolStep = path === 'sum.js' ? { agent } : fault === 'missing read step' ? undefined : last
+        const read = { agent, name: 'read', arguments: { file_path: path }, toolStep }
+        if (!fault) assert.equal(ctx.guard(read), undefined)
+        const value = { path: root + '/' + path, offset: 1, lines: [{ number: 1, text: 'source' }], totalLines: 1 }
+        if (fault === 'wrong path') value.path = root + '/other.js'
+        ctx.result(read, { value, isError: fault === 'failed read' })
+      }
+      const exec = submit(fault === 'same step' ? last : { agent })
+      if (!fault) {
+        assert.match(ctx.guard(submit(last)), /next model response/)
+        assert.ok(ctx.guard(submit(undefined)))
+        assert.ok(ctx.guard(submit({ agent: child('other') })))
+        assert.equal(ctx.guard(exec), undefined)
+      }
+      if (fault !== 'missing submission') {
+        ctx.result(exec, { isError: false, value: { recorded: true }, concludesTurn: true })
+      }
+      const structured = fault === 'mismatched output' ? { ...designReview, findings: ['different'] } : designReview
+      return { childId: options.childId, result: { stopReason: 'completed', structured }, dispose() {} }
+    }
+    if (fault) await assert.rejects(host.delegate(request), { code: 'REVIEW_INCOMPLETE' }, fault)
+    else assert.deepEqual((await host.delegate(request)).readPaths, new Set(sources))
   }
 })

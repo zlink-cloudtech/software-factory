@@ -19,7 +19,9 @@ Include the problem, expected result, boundary cases and behavior to preserve in
 
 > When filtering orders by start and end dates, orders from the last evening disappear. Include the whole day in the store’s time zone. Preserve the current behavior for empty dates. Add regression tests for 23:59 on the end date and 00:00 the following day. Make the change, run the check and get a review.
 
-If the time zone source is unclear, Factory presents a DSH question tied to a specification field. You can reply “Use the time zone of the store that owns the order. If it’s missing, keep the project default.” Factory carries the original answer and draft back into planning. Dismissing or skipping the question pauses work at that question. Say “continue with clarification” in the original session to answer it later. A run accepts up to three clarification answers.
+If the time zone source is unclear, the product manager asks through DSH. You can answer “Use the time zone of the store that owns the order. If it’s missing, keep the project default.” Each clarification cycle allows three answers. After skipping a question, ask to continue in the original session to reopen it.
+
+Check the goals, scope and acceptance criteria in the specification card. Select “Confirm” to start technical design. Select “Revise” or type feedback to return to the product manager. Once independent design review passes, Factory advances through all iterations automatically.
 
 ## Follow progress
 
@@ -30,7 +32,7 @@ If the time zone source is unclear, Factory presents a DSH question tied to a sp
 | The model paused between stages | “Check the current run and continue if nothing is blocking it.” |
 | You want to stop | Use DSH’s stop action. Then ask “Keep the files and tell me where we stopped and whether any operation is still pending.” |
 
-A failed check or a review finding can trigger up to two repair rounds. Every repair needs another check. A fresh read-only child reviews the result after a successful check. Review and writing use separate sessions which can share the same model.
+Independent tasks can run in parallel. Every round ends with a project check. A fresh reviewer evaluates cumulative results after each iteration. A failed check or review can trigger up to two repairs per round, each followed by a new check. Factory delivers once all confirmed requirements pass.
 
 If you see `blocked` or a pending attempt, follow the [recovery procedure](../operations.en.md#recovery). A new session cannot take over an existing run. Factory resumes or closes a run only on an explicit request with one-time authorization through DSH.
 

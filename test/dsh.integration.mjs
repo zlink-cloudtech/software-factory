@@ -76,15 +76,19 @@ function exerciseWeb(t, scenario) {
   assert.equal(metrics.repairs, summaryRetry ? 0 : 1)
   assert.equal(metrics.denied, summaryRetry ? 4 : 2)
   const { events } = cli(['history', status.run.id])
-  const { clarifications, plan, planningSkill } = storeFor(root, home).latest()
+  const { clarifications, specs, designs, planningSkill } = storeFor(root, home).latest()
   assert.deepEqual(events.filter(e => e.kind === 'clarified').map(e => [e.stage, e.nextStage]),
-    summaryRetry ? [['clarify', 'plan']] : [])
+    summaryRetry ? [['clarify', 'product']] : [])
   assert.deepEqual(clarifications.map(c => [c.id, c.question.field, c.answer]), summaryRetry
     ? [[status.run.id + '-q1', 'scope', 'Cover negative operands (Recommended)']] : [])
-  assert.deepEqual(plan.tasks[0].criteria, ['A', 'B'])
-  assert.equal(plan.spec.facts[0].source, 'sum.js')
+  assert.deepEqual(designs[0].plan.tasks.flatMap(t => t.criteria), ['A', 'B'])
+  assert.equal(metrics.peakParallelism, scenario === 'ready' ? 2 : 1)
+  assert.equal(metrics.tasks, scenario === 'ready' ? 2 : 1)
+  assert.equal(designs[0].review.verdict, 'pass')
+  assert.ok(specs[0].confirmation)
+  assert.equal(specs[0].product.spec.facts[0].source, 'sum.js')
   assert.equal(planningSkill.name, 'factory-delivery')
-  assert.equal(planningSkill.revision, 1)
+  assert.equal(planningSkill.revision, 2)
   assert.match(planningSkill.digest, /^[a-f0-9]{64}$/)
   assert.deepEqual(events.filter(e => e.exitCode !== null).map(e => [e.exitCode, e.nextStage, e.round]),
     summaryRetry || blocked ? [[0, 'review', 1]] : [[1, 'repair', 1], [0, 'review', 2]])
@@ -93,13 +97,13 @@ function exerciseWeb(t, scenario) {
   assert.deepEqual(events.filter(e => e.stage === 'build' && e.kind === 'finished').map(e => [e.nextStage, e.round]),
     [['check', 1]])
   const expectedStages = {
-    ready: ['plan', 'build', 'check', 'repair', 'check', 'review'],
-    'summary-retry': ['plan', 'plan', 'build', 'check', 'review'],
-    blocked: ['plan', 'build', 'check', 'review', 'repair']
+    ready: ['product', 'architect', 'design_review', 'build', 'check', 'repair', 'check', 'review'],
+    'summary-retry': ['product', 'product', 'architect', 'design_review', 'build', 'check', 'review'],
+    blocked: ['product', 'architect', 'design_review', 'build', 'check', 'review', 'repair']
   }
   assert.deepEqual(events.filter(e => e.kind === 'started').map(e => e.stage), expectedStages[scenario])
   const children = events.filter(e => e.kind === 'started' && e.child)
-  assert.equal(new Set(children.map(e => e.child)).size, 4)
+  assert.equal(new Set(children.map(e => e.child)).size, 6)
   assert.equal(cli([...uninstall, '--dry-run']).wouldChange, true)
   assert.equal(cli(uninstall).changed, true)
   assert.equal(cli(uninstall).changed, false)
