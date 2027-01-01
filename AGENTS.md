@@ -24,6 +24,6 @@ Factory 是装载到宿主的单机开发流程。当前只装配 DSH Web 的一
 ## 验证与交付
 
 - 先运行相关的定向测试，例如 `node --test test/gates.test.mjs`，改源码后运行 `npm run check`。涉及 DSH 预设、原生交互或插件装配时，加跑 `npm run test:dsh`。该测试使用临时项目和脚本模型，无需真实模型额度。[测试入口与覆盖](docs/quality-and-testing.md)
-- 排查运行问题时，从原工作树读取 `factory status`、`factory history` 和 `factory metrics`。记录运行 ID、阶段、原因码和实际证据。用独立临时项目复现，保留原会话与工作树现场。恢复或关闭按[运行手册](docs/operations.md#recovery)执行。
+- 排查运行问题时，从原工作树读取 `factory status`、`factory history` 和 `factory metrics`。记录运行 ID、阶段、原因码和实际证据。用独立临时项目复现，保留原会话与工作树现场。恢复或关闭按[用户手册](docs/guide/README.md#recovery)执行。
 - 实现、评审和修复独立分工。评审查看实际差异、验收依据与未覆盖项。修复后复验。仓库改动通过 GitHub PR 交付，禁止直推 `main`。本地与必需的远端检查通过后，待 PR 合并并同步基线才算完成。发布标签只能指向已合入 `main` 的 PR 合并结果。
 - 行为变化在同一 PR 更新相关说明与现有译本，遵循[文档规则](docs/AGENTS.md)和[文档 Skill](skills/factory-docs/SKILL.md)。过程笔记放在 [`.agents/notes/`](.agents/notes/README.md)，长期可复用的已验证知识写入 `docs/`。禁止记录密钥、原始模型对话或外部知识库正文。

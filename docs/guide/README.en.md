@@ -2,7 +2,7 @@
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
-This guide assumes the preset is installed. First-time users can follow [Get started](../../README.en.md#start) to install Factory and try it in a sample repository.
+Follow [Get started](../../README.en.md#start) to install the preset. You can use your own project or [try it in a temporary repository](#demo).
 
 ## Select a project
 
@@ -34,7 +34,7 @@ Check the goals, scope and acceptance criteria in the specification card. Select
 
 Independent tasks can run in parallel. Every round ends with a project check. A fresh reviewer evaluates cumulative results after each iteration. A failed check or review can trigger up to two repairs per round, each followed by a new check. Factory delivers once all confirmed requirements pass.
 
-If you see `blocked` or a pending attempt, follow the [recovery procedure](../operations.en.md#recovery). A new session cannot take over an existing run. Factory resumes or closes a run only on an explicit request with one-time authorization through DSH.
+If you see `blocked` or a pending attempt, follow [Handle a blocked or interrupted run](#recovery).
 
 ## Verify and hand off
 
@@ -44,4 +44,48 @@ In the DSH session, expand the Factory tool result that ended the run or queried
 2. Run `factory status --json` in the same worktree. The historical result applies to the current files only when `run.stage` is `ready` and `matches` is `true`. Inspect `git status --short` and `git diff`, and open new files separately. Manually verify high-risk behavior.
 3. When satisfied, commit and deliver according to your project’s conventions. For further changes, deal with the current local edits first, then start a new request from a clean committed baseline.
 
-Factory leaves the files in place and makes no commits or pushes. This version handles supported regular text files only. Write protection covers specific file names for project instructions, package manifests and lockfiles, plus `scripts/check` at the worktree root. Other manifests such as `Cargo.toml` and `pyproject.toml` receive no automatic protection. Check the [scope and limits](../operations.en.md#limits) for the exact names and restrictions on hidden paths, deletions and renames.
+Factory leaves the files in place for you to inspect and commit. See [Candidate limits](../architecture.en.md#limits) for supported text changes and protected paths.
+
+<a id="recovery"></a>
+
+## Handle a blocked or interrupted run
+
+1. **Identify the run.** In the original project, use [the CLI's run queries](../operations.en.md#observe) to record the run ID, revision, stage, reason code, and `pendingSince`. Check in DSH whether the main session, child sessions, or project checks are still running.
+2. **Inspect the worktree.** Pause other writes and check the branch, commit, index, and local changes, including untracked files. Wait for remaining work or stop it through DSH. Keep the files and local records available for inspection.
+3. **Decide how to proceed.** After addressing the cause and confirming the processes have stopped, check `recoverable` and whether the worktree still matches the state at the start of the interrupted stage.
+
+- **Resume.** If the record permits recovery and the worktree still matches, ask to resume in the original Factory session. Check the operation, run ID, and revision in DSH before authorizing it once. A successful resume makes the stage eligible to run again.
+- **Close.** If recovery is unavailable, the original session is gone, or partial edits remain, ask a Factory session in the same worktree to close the unfinished run and keep the changes. Authorizing closure sets the state to `closed` and frees the worktree for a future run. Inspect and handle the remaining changes before starting again from a clean baseline.
+- **Continue clarification or confirmation.** If the DSH session's tool result shows `CLARIFY_UNANSWERED`, Factory is waiting for a valid response to a clarification question or a specification confirmation prompt. Ask to continue in the original session to see the prompt again.
+
+If you encounter `STORAGE`, stop related operations. If `factory status --json` returns `STORAGE` in the top-level `code` field, use `factory doctor --json` to read `workspaceKey` and `checks.storage.code`. Before attempting recovery, check disk space, permissions, and the [record files](../architecture.en.md#local-storage).
+
+<a id="demo"></a>
+
+## Try it in a temporary repository
+
+Use a temporary Git repository to try Factory on a failing test. Install the preset and configure DSH Web first.
+
+```sh
+demo="$(mktemp -d)"
+cd "$demo"
+git init -q
+printf '%s\n' '{"name":"demo","scripts":{"test":"node --test"}}' > package.json
+printf '%s\n' 'module.exports = (a, b) => a - b' > sum.js
+printf '%s\n' 'require("node:assert/strict").equal(require("./sum")(2, 1), 3)' > sum.test.js
+git add package.json sum.js sum.test.js
+git -c user.name=Demo -c user.email=demo@example.invalid -c commit.gpgSign=false commit -qm "Add failing example"
+npm test
+```
+
+The example function subtracts. At this point, `npm test` should fail with an actual value of 1 and an expected value of 3. Confirm that failure before starting the project session.
+
+```sh
+factory doctor && dsh web
+```
+
+For the sample project, the diagnostic should confirm the DSH installation, show `npm test` as the project check and report that local records are available. Open a new session for the project in DSH Web, select **Factory**, confirm that permissions are set to `workspace-write` and send the following request.
+
+> Fix addition. Two plus one currently gives one and should give three. Keep the existing test and add a case verifying that -2 plus 1 gives -1. Run the check and get an independent review.
+
+When Factory reports `ready`, run `npm test` in the same repository. Both addition cases should pass. Check the local diff and inspect any new files before committing.

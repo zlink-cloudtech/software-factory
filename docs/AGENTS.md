@@ -8,8 +8,8 @@
 |---|---|---|
 | [architecture.md](architecture.md) | 参考 | 总体架构、关键流程、数据模型、接口设计、风险与措施 |
 | [quality-and-testing.md](quality-and-testing.md) | 参考 | 质量目标、测试设计、现有验证依据与覆盖缺口 |
-| [operations.md](operations.md) | 参考 | 运行手册（占位） |
-| [guide/README.md](guide/README.md) | 教程 | 用户手册入口（占位） |
+| [operations.md](operations.md) | 参考 | Factory CLI 装卸、诊断和查询 |
+| [guide/README.md](guide/README.md) | 教程 | 发起运行、跟进进度、复核结果和处理中断 |
 
 首次接入的上手路径属于根 [README](../README.md)。决策理由属于 [.agents/notes/](../.agents/notes/README.md)，不写进 `docs/`。
 

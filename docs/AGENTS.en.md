@@ -8,8 +8,8 @@ Use `docs/` for verified, current facts that will remain useful. See [factory-do
 |---|---|---|
 | [architecture.en.md](architecture.en.md) | Reference | System architecture, key workflows, data model, interface design, risks and mitigations |
 | [quality-and-testing.en.md](quality-and-testing.en.md) | Reference | Quality goals, test design, existing evidence and coverage gaps |
-| [operations.en.md](operations.en.md) | Reference | Operations guide (placeholder) |
-| [guide/README.en.md](guide/README.en.md) | Tutorial | User guide (placeholder) |
+| [operations.en.md](operations.en.md) | Reference | Factory CLI installation and removal, diagnostics, and queries |
+| [guide/README.en.md](guide/README.en.md) | Tutorial | Start a run, follow progress, inspect results, and handle interruptions |
 
 Keep first-time setup in the root [README](../README.en.md). Record the reasons for decisions in [.agents/notes/](../.agents/notes/README.en.md) and keep them out of `docs/`.
 
