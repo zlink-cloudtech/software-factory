@@ -2,7 +2,7 @@
 
 <a href="README.md">简体中文</a> · <a href="README.en.md">English</a>
 
-本页从已经装好预设的项目开始。首次使用请先按[快速开始](../../README.md#start)装配 Factory，并在示例仓库走通一遍。
+请先按[快速开始](../../README.md#start)装配预设。可以使用自己的项目，也可以[在临时仓库试跑](#demo)。
 
 ## 选择项目
 
@@ -34,7 +34,7 @@
 
 同一轮可以并行执行多个独立任务。每轮结束执行项目检查，每次迭代结束由新会话评审累计成果。检查失败或评审发现问题时，本轮最多安排两次修复，每次修复后重新检查。只有全部需求验收通过才统一交付。
 
-如果显示 `blocked` 或有未收尾记录，先按[恢复流程](../operations.md#recovery)处理。重新打开另一个会话无法接管原运行。只有明确请求恢复或关闭且 DSH 收到单次授权，工厂才会执行相应操作。
+如果显示 `blocked` 或有未收尾记录，参见[处理阻塞或中断](#recovery)。
 
 ## 验收并交接
 
@@ -44,4 +44,48 @@
 2. 在同一工作树运行 `factory status --json`。只有 `run.stage` 为 `ready` 且 `matches` 为 `true` 时，历史结论才对应当前现场。查看 `git status --short`、`git diff`，单独打开新增文件。高风险行为还需要人工复核。
 3. 如果满意，按项目约定自行提交和交付。如果还要改，先处理当前本地改动，再从干净的已提交基线提出新需求。
 
-工厂保留本地文件，不替你提交或推送。首版只处理受支持的普通文本文件。写入保护按特定的项目指令、包清单和锁文件名匹配，另保护工作树根目录下的 `scripts/check`。`Cargo.toml`、`pyproject.toml` 等其他清单不会自动受保护。请按[适用范围](../operations.md#limits)核对文件名，以及隐藏路径、删除和重命名的限制。
+工厂保留本地文件供你复核和提交。支持的文本改动和受保护的路径见[候选限制](../architecture.md#limits)。
+
+<a id="recovery"></a>
+
+## 处理阻塞或中断
+
+1. **查运行记录。** 在原项目用 [CLI 查询](../operations.md#observe)记下运行 ID、版本、阶段、原因码和 `pendingSince`。在 DSH 中确认主会话、子会话或项目检查是否仍在运行。
+2. **核对工作树。** 暂停其他写入，核对分支、提交、暂存区和本地改动，包括未跟踪文件。仍有任务在运行时，先等待或通过 DSH 停止。保留文件和本地记录供核对。
+3. **决定下一步。** 排除故障并确认进程已停止后，查看 `recoverable`，并核对当前工作树是否仍与中断阶段开始时一致。
+
+- **恢复。** 记录允许恢复且工作树一致时，在原 Factory 会话请求恢复。核对 DSH 弹窗中的操作、运行 ID 和版本，再单次授权。恢复成功后，该阶段可以重新执行。
+- **关闭。** 无法恢复、原会话已丢失或已留下部分改动时，可在同一工作树的 Factory 会话请求关闭未完成的运行并保留改动。授权关闭后，运行进入 `closed` 并释放运行名额。先复核和处理已有改动，再从干净基线开始下一次运行。
+- **继续澄清或确认。** DSH 会话的工具结果显示 `CLARIFY_UNANSWERED` 时，Factory 仍在等待对澄清问题或需求确认提示的有效答复。在原会话要求继续，即可重新显示待答提示。
+
+遇到 `STORAGE` 时，先停止相关操作。如果 `factory status --json` 返回的顶层 `code` 为 `STORAGE`，用 `factory doctor --json` 查看 `workspaceKey` 和 `checks.storage.code`。恢复前核对磁盘空间、权限和[本地记录文件](../architecture.md#local-storage)。
+
+<a id="demo"></a>
+
+## 在临时仓库试跑
+
+用一个临时 Git 仓库体验如何修复失败的测试。请先安装预设并配置 DSH Web。
+
+```sh
+demo="$(mktemp -d)"
+cd "$demo"
+git init -q
+printf '%s\n' '{"name":"demo","scripts":{"test":"node --test"}}' > package.json
+printf '%s\n' 'module.exports = (a, b) => a - b' > sum.js
+printf '%s\n' 'require("node:assert/strict").equal(require("./sum")(2, 1), 3)' > sum.test.js
+git add package.json sum.js sum.test.js
+git -c user.name=Demo -c user.email=demo@example.invalid -c commit.gpgSign=false commit -qm "Add failing example"
+npm test
+```
+
+示例里的加法函数误用了减号。此时 `npm test` 应失败，报告实际值为 1、预期值为 3。确认后继续启动项目会话。
+
+```sh
+factory doctor && dsh web
+```
+
+示例项目的诊断应显示 DSH 已装配、检查入口为 `npm test`、本地记录可用。在 DSH Web 中为该项目新建会话，选择 **Factory**，确认权限为 `workspace-write`，然后发送以下需求。
+
+> 修好加法。现在 2 加 1 得到 1，应该得到 3。保留原有测试，再加一个用例验证 -2 加 1 得到 -1。请完成检查和独立评审。
+
+Factory 显示 `ready` 后，在同一仓库运行 `npm test`。两条加法用例都应通过。提交前核对本地差异和新增文件。

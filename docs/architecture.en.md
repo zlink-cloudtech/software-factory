@@ -252,7 +252,7 @@ For example, the first check passes but the reviewer notices that no test covers
 - **Cancellation, timeout or cleanup failure**　Once a role or check has started, the Run service asks the host through the Host adapter to stop cancelled or timed-out work and waits for the host to finish cleanup. When Factory can save the outcome, the run enters `blocked` and worktree files are preserved. Cleanup failure also blocks the run even if the child returned a valid result. See [Host binding](#host-binding) for revocation of role permissions.
 - **Unfinished stage**　The stage start and outcome are saved separately. If the host exits or saving the outcome fails, a recorded stage with no outcome retains its worktree reservation. If a later ordinary advance acquires the lock and finds this record, it marks the run interrupted and blocked. Inspect processes and the worktree before deciding to resume or close.
 - **Resume**　Only the original main session can request to resume a recoverable stage. The operator resolves the fault, confirms that no processes remain, inspects the worktree and grants one-time authorization through the host. The Run service verifies that the worktree still matches the saved record both before and after approval. Resuming makes the interrupted stage eligible for execution on the next advance.
-- **Close**　If partial writes remain, the blocker is unrecoverable or the original session is gone, the operator can request closure from a Factory session in the same worktree. After inspecting processes and files, authorize the action once in the host. Recording `closed` releases the reservation and preserves local files. A new run still needs a clean baseline. See [Recovery](operations.en.md#recovery) for the procedure.
+- **Close**　If partial writes remain, the blocker is unrecoverable or the original session is gone, the operator can request closure from a Factory session in the same worktree. After inspecting processes and files, authorize the action once in the host. Recording `closed` releases the reservation and preserves local files. A new run still needs a clean baseline. See [Handle a blocked or interrupted run](guide/README.en.md#recovery) for the procedure.
 
 <a id="data"></a>
 
@@ -296,6 +296,14 @@ The Git worktree provides a common local place to execute the run. The host writ
 
 The fingerprint covers the baseline and Git-visible changes, recording content digests and executable bits by relative path. Recalculation reads actual file contents. Dependencies and artifacts ignored by Git, external services and environment variables fall outside the fingerprint. Git-visible changes in restricted directories still fail verification. The comparison covers the points at which Factory reads the worktree. Environment reproducibility depends on project dependencies and execution conditions.
 
+<a id="limits"></a>
+
+#### Candidate limits
+
+A candidate may add or edit up to 32 Git-visible regular UTF-8 text files and must preserve existing executable bits. The limits are 512 KiB per file and 2 MiB of diff per file. Links, deletions, renames, binary files, hidden paths, dependency directories, and paths that match credential patterns fall outside the supported scope.
+
+Write protection matches names without regard to case. It covers project instructions (`AGENTS.md`, `AGENTS.<tag>.md`, `CLAUDE.md`, and `CLAUDE.local.md`) and package manifests and lockfiles (`package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, and `bun.lockb`) at any depth. The `<tag>` is one or more ASCII letters, digits, underscores, or hyphens. The `scripts/check` rule applies at the worktree root. Other manifests such as `Cargo.toml` and `pyproject.toml` are subject to the ordinary path and file checks.
+
 <a id="local-storage"></a>
 
 ### Local persistence
@@ -305,6 +313,8 @@ Run store opens the local SQLite files in the calling process. The run directory
 - `lock.sqlite` holds a write lock for one mutation across processes. The database connection closes and releases the lock when the operation or process ends. Saved run state remains available for queries.
 - `runs.sqlite` stores recoverable run snapshots and events appended by run and revision. Stage start and settlement are saved separately. Readers can see the last saved state while a stage holds the worktree lock. If the format, version or integrity cannot be verified, writes stop and the existing records are preserved.
 - Requests, plans, filenames and review evidence may contain private project details. Factory keeps full model conversations, complete patches, environment variables and raw command output out of the event table. Routine diagnostics expose only identifiers, stages, reason codes and statistics. DSH manages its own session retention.
+
+Use `workspaceKey` from `factory status --json` or `factory doctor --json` to locate the record directory for backup. Before copying or restoring files, stop the related DSH processes, confirm that all child sessions and project checks have stopped, and create a private destination directory with mode `0700`. Back up the entire record directory, including both databases and any companion files. Restore a matching set of files under the same OS user and project path after preserving the failed state. After copying or restoring, verify that the current user owns the destination directory and its files and that their modes are `0700` and `0600`, respectively. After restoring, compare the run record with the worktree. DSH session records require a separate backup.
 
 <a id="interfaces"></a>
 
@@ -349,7 +359,7 @@ Host binding runs the foreground check at the selected worktree root under the s
 
 ### Maintenance commands
 
-`factory install dsh` and `factory uninstall dsh` manage only this package’s Web registration and support `--dry-run`. Keep the package location available and remove its link before moving it. `factory doctor` diagnoses the host, installation ownership and project prerequisites. `factory status`, `factory history` and `factory metrics` read the latest run, stage events and project aggregates respectively. They support `--json`. Diagnostics and queries cannot advance stages or grant authorization. See `factory help` for other read-only utilities.
+See the [Factory CLI guide](operations.en.md) for how to install and remove the DSH Web preset, check prerequisites, and query local run records.
 
 <a id="risks"></a>
 
@@ -357,7 +367,7 @@ Host binding runs the foreground check at the selected worktree root under the s
 
 ### Risks and protection boundaries
 
-The table identifies conditions Factory verifies, confinement the host provides, and prerequisites the maintainer needs to meet. See [Quality and testing](quality-and-testing.en.md) for coverage and [Operations](operations.en.md) for incident handling.
+The table identifies conditions Factory verifies, confinement the host provides, and prerequisites the maintainer needs to meet. See [Quality and testing](quality-and-testing.en.md) for coverage and the [user guide](guide/README.en.md#recovery) for handling interruptions.
 
 | Risk | Control and residual limits |
 | --- | --- |
@@ -366,7 +376,7 @@ The table identifies conditions Factory verifies, confinement the host provides,
 | A local executor ignores sandbox parameters | Check executor capability and probe confinement with a harmless command before running project scripts. Verify the sandbox receipt again afterward. Missing or partial enforcement blocks the run. File write restrictions do not isolate the network or hide credentials and readable files. Run only trusted projects |
 | Concurrent user or process edits | The worktree lock coordinates mutations by Factory. Factory compares file state at its observation points and reconciles changes during a stage against host write records. Editors and other processes can still change local files. An edit reverted between two observations may go undetected |
 | Evidence for an earlier candidate is used for new changes | Factory ties check and review results to their candidates. It reports ready only after the current candidate passes both its check and independent review. A later `factory status` query can verify whether the files still match the ready candidate. Historical evidence remains with its original candidate. See [Worktree and candidate consistency](#worktree-evidence) |
-| Crash, full disk or damaged records | Save the stage start and outcome separately. A committed start identifies an unfinished stage if saving the outcome fails. Writing stops if record integrity cannot be verified. Before backup or restore, verify that related processes have stopped and follow the operating procedure after inspecting the local state |
+| Crash, full disk or damaged records | Save the stage start and outcome separately. A committed start identifies an unfinished stage if saving the outcome fails. Writing stops if record integrity cannot be verified. Follow [Local persistence](#local-storage) when backing up or restoring record files |
 | Wrong review or weak tests | Require the reviewer to read diffs and justify each criterion. Factory can enforce only mechanically verifiable conditions. Independent sessions may use the same model and tests may miss behavior. Maintainers still need to inspect high-risk changes |
 | Log exposure and storage growth | Routine CLI queries expose run summaries, stage events and aggregate metrics. Factory limits input and result size. Local records holding requests and review evidence are isolated by OS user. The host manages session retention. History accumulates locally as runs proceed. Treat backups and historical records as private project data |
 
