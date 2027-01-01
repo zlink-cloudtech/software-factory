@@ -10,11 +10,21 @@ import { digest } from '../src/identity.mjs'
 export const planReadPaths = new Set(['sum.js'])
 export const plan = {
   questions: [],
-  spec: { goal: 'Fix addition', scope: ['Arithmetic'], nonGoals: ['Other operators'],
+  spec: { background: 'Wrong result', scenarios: ['Add integers'], constraints: [], goal: 'Fix addition', scope: ['Arithmetic'], nonGoals: ['Other operators'],
     facts: [{ source: 'sum.js', text: 'The function currently subtracts.' }], assumptions: [], hostChecks: [] },
-  tasks: [{ text: 'Fix addition and test it', criteria: ['A'] }],
   criteria: [{ id: 'A', text: 'Add both operands', verify: 'The project test verifies the sum' }],
-  testPaths: ['sum.test.js']
+}
+export const design = {
+  impacts: [{ level: 'module', name: 'sum', source: 'sum.js', change: 'Fix sum', risk: 'Sign', regression: 'sum.test.js' }],
+  solution: 'Add both operands',
+  iterations: [{ goal: 'MVP', criteria: ['A'], completion: 'Sum works' }],
+  tasks: [{ id: 'T1', iteration: 1, round: 1, objective: 'Fix sum', criteria: ['A'], dependsOn: [],
+    writePaths: ['sum.js', 'sum.test.js'], deliverables: ['sum'], testPaths: ['sum.test.js'], verification: 'Run tests' }]
+}
+export const designReview = {
+  evidence: ['impact', 'solution', 'iterations', 'dependencies', 'verification']
+    .map(id => ({ id, satisfied: true, reason: 'Checked sum.js' })),
+  findings: [], productIssues: []
 }
 export const review = { evidence: [{ id: 'A', satisfied: true, reason: 'sum.js adds a and b.' }], findings: [] }
 export function checked(exitCode = 0) {
@@ -56,13 +66,16 @@ export function scenario(t, changes = {}) {
   const children = []
   const host = {
     assertLocal() {},
+    ask: async q => ({ answers: [{ id: q.id, selected: [q.options[0].label] }] }),
+    capacity: () => 4,
     confirm: async () => 'rejected',
     check: async () => checked(),
     async delegate(ctx) {
       const { run, view, childId } = ctx
       const child = digest(childId)
       children.push({ stage: run.stage, child })
-      if (run.stage === 'plan') return { child, output: structuredClone(plan), readPaths: planReadPaths }
+      const output = { product: plan, architect: design, design_review: designReview }[run.stage]
+      if (output) return { child, output: structuredClone(output), readPaths: planReadPaths }
       if (run.stage === 'review') return { child, output: structuredClone(review), inspected: new Set(['sum.js']) }
       const after = 'module.exports = (a, b) => a + b\n' + '\n'.repeat(run.candidates.length)
       view.allow('sum.js', true)
@@ -81,5 +94,11 @@ export function scenario(t, changes = {}) {
   }
   const start = (request = 'Fix addition') => call('factory_start', { request }, signal)
   const step = (args = {}, abort = signal) => call('factory_step', { ...target(), ...args }, abort)
-  return { ...projectFiles, store, workspace, host, children, start, step, service, call, signal, target }
+  async function toBuild() {
+    for (const stage of ['confirm_spec', 'architect', 'design_review', 'build']) {
+      const result = await step()
+      if (result.run.stage !== stage) throw Error('Expected ' + stage + ', got ' + JSON.stringify(result.run))
+    }
+  }
+  return { toBuild, ...projectFiles, store, workspace, host, children, start, step, service, call, signal, target }
 }

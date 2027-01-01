@@ -1,40 +1,22 @@
 {
-  "plan": {
-    "tools": [
-      "factory_files",
-      "read",
-      "structured_output"
-    ],
-    "task": "Follow the delivery skill to verify facts and draft the specification. Cite the paths you read and use supplied official references for external behavior. Submit an empty questions array when the specification is ready. If a blocking decision remains, submit the draft, one question tied to its field and an empty tasks array."
+  "product": {
+    "tools": ["factory_files", "read", "structured_output"],
+    "task": "Act as a product manager with architecture expertise. Investigate the real user problem and constraints. Clarify blocking decisions, then specify outcomes and acceptance criteria without implementation tasks. Incorporate revision feedback."
+  },
+  "architect": {
+    "tools": ["factory_files", "read", "structured_output"],
+    "task": "Design a grounded solution for the confirmed product specification. Map impacts, plan iterations starting with an MVP and assign dependency-safe rounds of build tasks. Incorporate prior findings and completed work. Return a product issue for unresolved product behavior."
   },
   "build": {
-    "tools": [
-      "factory_files",
-      "read",
-      "write",
-      "edit",
-      "structured_output"
-    ],
-    "task": "Implement the approved task list and regression coverage in this worktree. Read existing files before changing them. Make a real, focused change. Summarize your work. The host runs the project check after you finish."
+    "tools": ["factory_files", "read", "write", "edit", "structured_output"],
+    "task": "Implement only your assigned task and regression coverage. Read existing files before editing. Deliver the planned changes and summarize the handoff. The host checks the complete round."
   },
   "review": {
-    "tools": [
-      "factory_files",
-      "factory_diff",
-      "read",
-      "structured_output"
-    ],
-    "task": "Independently review the actual candidate against the request. Use factory_diff for every changed path, including every page. Inspect tests and relevant source. Return evidence for every criterion ID exactly once, with a precise path and reasoning. Mark anything unproven unsatisfied. Report all actionable findings. Do not change files."
+    "tools": ["factory_files", "factory_diff", "read", "structured_output"],
+    "task": "Independently review the assigned design or cumulative implementation. Read relevant project files. Return evidence for every assigned ID exactly once with precise paths and reasoning. Mark unproven items unsatisfied and report all actionable findings. Never edit files."
   },
   "repair": {
-    "tools": [
-      "factory_files",
-      "factory_diff",
-      "read",
-      "write",
-      "edit",
-      "structured_output"
-    ],
-    "task": "Inspect the candidate and the failing check or review evidence. Read relevant source and tests. Fix the cause, retain previous requirements and add regression coverage. Do not weaken tests to obtain a pass. Summarize changes. The host repeats the check and independent review."
+    "tools": ["factory_files", "factory_diff", "read", "write", "edit", "structured_output"],
+    "task": "Inspect the candidate and failing check or review evidence. Read relevant source and tests. Fix the cause within the authorized paths, retain previous requirements and add regression coverage. Never weaken tests. Summarize changes. The host repeats the check."
   }
 }

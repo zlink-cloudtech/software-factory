@@ -30,7 +30,7 @@ function gitContext(root) {
     timeout: 10_000, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' }
 }
 
-function permitted(path, write = false) {
+export function permitted(path, write = false) {
   // DSH expands a leading ~ before resolving a path against the project.
   if (typeof path !== 'string' || !path || path.length > 512 || isAbsolute(path) ||
     /^~(?:\/|$)/.test(path) || /[\\:\u0000-\u001f\u007f]/u.test(path) || !path.isWellFormed()) return false
@@ -250,7 +250,13 @@ export function workspaceAt(directory) {
       const boundary = i => /[\udc00-\udfff]/u.test(patch[i]) ? i - 1 : i
       return { path, offset, text: patch.slice(boundary(offset), boundary(end)), next: end < patch.length ? end : null }
     }
-    return { allow, list, diff, record, reconcile }
+    // Preflight the same restrictions as the write guard, without granting
+    // any writer a receipt. Each build gets a fresh view and rechecks them.
+    function canWrite(path) {
+      try { return allow(path, true) }
+      catch { return false }
+    }
+    return { allow, list, diff, record, reconcile, canWrite }
   }
 
   function start(snapshot) {

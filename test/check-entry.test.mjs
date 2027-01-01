@@ -22,7 +22,7 @@ test('a tracked shell check takes precedence and stays fixed through repair', as
   x.write('package.json', '{"scripts":{"check":"node --check sum.js","test":"node --test"}}')
   x.commit()
   assert.equal((await x.start()).command, 'sh scripts/check')
-  for (const stage of ['build', 'check', 'repair', 'check', 'review']) {
+  for (const stage of ['confirm_spec', 'architect', 'design_review', 'build', 'check', 'repair', 'check', 'review']) {
     assert.equal((await x.step()).run.stage, stage)
   }
   assert.deepEqual(commands, ['sh scripts/check', 'sh scripts/check'])

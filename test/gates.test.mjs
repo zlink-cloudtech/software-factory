@@ -13,7 +13,7 @@ test('only a response to an outstanding question can enter the next planning att
   const question = { field: 'scope', header: 'Scope', text: 'Should negative operands be included?',
     options: [{ label: 'Include negative operands', reason: 'Keep general addition behavior' }] }
   x.host.delegate = async ({ childId }) => ({
-    child: digest(childId), output: { ...plan, questions: [question], tasks: [], criteria: [] },
+    child: digest(childId), output: { ...plan, questions: [question], criteria: [] },
     readPaths: planReadPaths
   })
   const waiting = await x.step()
@@ -46,14 +46,14 @@ test('only a response to an outstanding question can enter the next planning att
   const answer = 'Yes, include negative operands.'
   x.host.ask = async q => ({ answers: [{ id: q.id, selected: [], custom: answer }] })
   const answered = await x.step()
-  assert.equal(answered.run.stage, 'plan')
+  assert.equal(answered.run.stage, 'product')
   x.host.delegate = ctx => {
     assert.deepEqual(ctx.run.clarifications, [{ id, question, answer }])
     assert.deepEqual(ctx.run.draft.spec, plan.spec)
     return original(ctx)
   }
   const response = await x.step()
-  assert.equal(response.run.stage, 'build')
+  assert.equal(response.run.stage, 'confirm_spec')
   assert.equal(response.question, null)
   await assert.rejects(x.step({ answer }), { code: 'INVALID_INPUT' })
 })
@@ -62,7 +62,7 @@ test('repeated clarification is bounded and never enables an unplanned write', a
   let turn = 0
   const x = scenario(t, {
     delegate: async ({ childId }) => ({ child: digest(childId), readPaths: planReadPaths, output: {
-      ...plan, tasks: [], criteria: [],
+      ...plan, criteria: [],
       questions: [{ field: ['scope', 'goal', 'nonGoals', 'assumptions'][turn++],
         header: 'Details', text: 'Which choice should we use?', options: [] }]
     } }),
@@ -71,10 +71,10 @@ test('repeated clarification is bounded and never enables an unplanned write', a
   await x.start()
   await x.step()
   for (let i = 0; i < 2; i++) {
-    assert.equal((await x.step()).run.stage, 'plan')
+    assert.equal((await x.step()).run.stage, 'product')
     assert.equal((await x.step()).run.stage, 'clarify')
   }
-  assert.equal((await x.step()).run.stage, 'plan')
+  assert.equal((await x.step()).run.stage, 'product')
   const result = await x.step()
   assert.equal(result.run.reason, 'CLARIFY_LIMIT')
   assert.equal(result.run.recoverable, false)
@@ -84,7 +84,7 @@ test('repeated clarification is bounded and never enables an unplanned write', a
 test('rewording an answered field cannot reopen a clarification', () => {
   const original = { field: 'scope', header: 'Scope', text: 'Should we support aliases?', options: [] }
   const run = { request: 'Add skill installation', clarifications: [{ question: original, answer: 'No aliases' }] }
-  const draft = { ...plan, tasks: [], questions: [{ ...original, text: 'Which aliases do you want?' }] }
+  const draft = { ...plan, questions: [{ ...original, text: 'Which aliases do you want?' }] }
   assert.throws(() => validatePlanning(run, draft), { code: 'CLARIFY_LIMIT' })
   const anotherField = { ...draft, questions: [{ ...draft.questions[0], field: 'nonGoals' }] }
   assert.doesNotThrow(() => validatePlanning(run, anotherField, planReadPaths))
@@ -94,16 +94,16 @@ test('malformed or conflicting plan output is never used', async t => {
   for (const output of [
     { ...plan, question: 'one more?' }, { ...plan, criteria: [...plan.criteria, ...plan.criteria] },
     { ...plan, tasks: [{ text: 'Do it', criteria: ['unmapped'] }] },
-    { ...plan, criteria: [...plan.criteria, { id: 'B', text: 'More', verify: 'Inspect it' }] },
+    { ...plan, criteria: [] },
     { ...plan, spec: { ...plan.spec, facts: [{ source: 'some-file.md', text: 'An unobserved claim' }] } },
     { ...plan, spec: { ...plan.spec, facts: [] } },
     { ...plan, spec: { ...plan.spec, nonGoals: [] } },
-    { ...plan, tasks: [] }, { ...plan, stage: 'ready' }, 'done'
+    { ...plan, tasks: [] }, { ...plan, testPaths: [] }, { ...plan, stage: 'ready' }, 'done'
   ]) {
     const x = scenario(t, { delegate: async ({ childId }) => ({ child: digest(childId), output, readPaths: planReadPaths }) })
     await x.start()
     assert.equal((await x.step()).run.reason, 'BAD_RESULT')
-    assert.equal(x.store.latest().plan, null)
+    assert.equal(x.store.latest().specs.length, 0)
     await assert.rejects(x.step(), { code: 'BLOCKED' })
     await assert.rejects(x.call('factory_resume', x.target(), x.signal), { code: 'NOT_RECOVERABLE' })
   }
@@ -118,7 +118,6 @@ test('Codex skill integration requires mapped host discovery at the documented p
   assert.throws(() => validatePlanning(run, plan), { code: 'BAD_RESULT' })
   const output = structuredClone(plan)
   output.spec.hostChecks = [{ reference: reference.id, path: reference.discoveryPath, criterion: 'A' }]
-  output.tasks[0].text = 'Install the skill under .agents/skills'
   output.criteria[0] = { id: 'A', text: 'Codex discovers the installed repo skill',
     verify: reference.discoveryMethod }
   output.spec.facts = [{ source: reference.id, text: '.codex/skills is the documented repository path' }]
@@ -131,13 +130,11 @@ test('Codex skill integration requires mapped host discovery at the documented p
     candidate => { candidate.spec.hostChecks[0].reference = 'unknown' },
     candidate => { candidate.spec.goal = 'Support Codex via .codex/skills' },
     candidate => { candidate.spec.scope = ['Write to .codex/skills'] },
-    candidate => { candidate.tasks[0].text = 'Install into repo/.codex/skills' },
     candidate => { candidate.criteria[0].text = 'Codex reads .codex/skills/<name>' },
     candidate => { candidate.criteria[0].verify = 'Check only that the installation directory exists' },
     candidate => { candidate.criteria[0].verify = 'Ask Codex to list the files in the directory and confirm that SKILL.md exists.' },
     candidate => {
       candidate.spec.scope = ['Write only to .codex/skills']
-      candidate.tasks[0].text = 'Create .codex/skills'
       candidate.criteria[0].verify = 'Verify the directory exists'
     }
   ]) {
@@ -147,7 +144,6 @@ test('Codex skill integration requires mapped host discovery at the documented p
   }
   output.spec.nonGoals.push('Support for the historical project path .codex/skills')
   output.spec.scope.push('Keep optional user installation via `~/.codex/skills`, `$HOME/.codex/skills` and `$HOME/.agents/skills`')
-  output.tasks[0].text += ' and keep compatibility with `${HOME}/.codex/skills` where documented'
   assert.equal(validatePlanning(run, output).spec.facts[0].source, reference.id)
   assert.deepEqual(referencesFor('Fix arithmetic'), [])
 })
@@ -165,13 +161,11 @@ test('global-only Codex requests use user discovery without requiring project in
   output.spec.nonGoals = ['Repository installation under .agents/skills']
   output.spec.facts = [{ source: reference.id, text: reference.text }]
   output.spec.hostChecks = [{ reference: reference.id, path: reference.discoveryPath, criterion: 'A' }]
-  output.tasks[0].text = 'Install under $HOME/.agents/skills'
   output.criteria[0] = { id: 'A', text: 'The skill is available globally', verify: reference.discoveryMethod }
   const run = { request, clarifications: [] }
   assert.equal(validatePlanning(run, output).spec.hostChecks[0].path, reference.discoveryPath)
   const wrongProjectScope = structuredClone(output)
   wrongProjectScope.spec.scope = ['Write the skill inside the current repo at .agents/skills']
-  wrongProjectScope.tasks[0].text = 'Install under .agents/skills'
   assert.throws(() => validatePlanning(run, wrongProjectScope), { code: 'BAD_RESULT' })
   output.spec.hostChecks[0].path = '.agents/skills'
   assert.throws(() => validatePlanning(run, output), { code: 'BAD_RESULT' })
@@ -181,14 +175,14 @@ test('legacy plans remain readable but cannot proceed as a validated new specifi
   const legacy = { tasks: ['Fix addition'], criteria: [{ id: 'A', text: 'Add operands' }] }
   assert.doesNotThrow(() => validateStoredPlan(legacy))
   assert.throws(() => prepareStep({ stage: 'build', plan: legacy }), { code: 'SPEC_REQUIRED' })
-  assert.doesNotThrow(() => prepareStep({ stage: 'plan', plan: null }))
+  assert.throws(() => prepareStep({ schema: 1, stage: 'plan', plan: null }), { code: 'SPEC_REQUIRED' })
 })
 
 test('empty writes, missing write observations and substituted children leave no candidate', async t => {
   for (const fault of ['NO_CHANGE', 'WRITE_MISMATCH', 'BAD_RESULT']) {
     const x = scenario(t)
     await x.start()
-    await x.step()
+    await x.toBuild()
     const original = x.host.delegate
     x.host.delegate = async ctx => {
       if (fault === 'BAD_RESULT') return { ...await original(ctx), child: digest('wrong child') }
@@ -204,7 +198,7 @@ test('empty writes, missing write observations and substituted children leave no
 test('blocked implementation reports potential local edits and offers closure only after inspection', async t => {
   const x = scenario(t)
   await x.start()
-  await x.step()
+  await x.toBuild()
   const delegate = x.host.delegate
   x.host.delegate = async ctx => {
     const result = await delegate(ctx)
@@ -228,7 +222,7 @@ test('a project check that changes its own candidate, index or branch cannot pas
     x => x.git('switch', '-q', '-c', 'moved')]) {
     const x = scenario(t)
     await x.start()
-    await x.step()
+    await x.toBuild()
     await x.step()
     x.host.check = async () => { edit(x); return checked() }
     const result = await x.step()
@@ -254,7 +248,7 @@ test('an incomplete, duplicate, invented or non-boolean review cannot pass', () 
 test('a positive review without all candidate files stays blocked', async t => {
   const x = scenario(t)
   await x.start()
-  await x.step()
+  await x.toBuild()
   await x.step()
   await x.step()
   const original = x.host.delegate
@@ -273,7 +267,7 @@ test('a finding requires a new write, a fresh check and an independent re-review
     if (ctx.run.stage === 'review' && ctx.run.candidates.length === 1) response.output.findings.push('Add a case')
     return response
   }
-  for (const stage of ['build', 'check', 'review', 'repair', 'check', 'review', 'ready']) {
+  for (const stage of ['confirm_spec', 'architect', 'design_review', 'build', 'check', 'review', 'repair', 'check', 'review', 'ready']) {
     assert.equal((await x.step()).run.stage, stage)
   }
   const [a, b] = x.store.latest().candidates
@@ -290,7 +284,7 @@ test('a finding requires a new write, a fresh check and an independent re-review
 test('the final non-zero check counts as a failed check even when repair is exhausted', async t => {
   const x = scenario(t, { check: async () => checked(2) })
   await x.start()
-  for (const stage of ['build', 'check', 'repair', 'check', 'repair', 'check', 'blocked']) {
+  for (const stage of ['confirm_spec', 'architect', 'design_review', 'build', 'check', 'repair', 'check', 'repair', 'check', 'blocked']) {
     assert.equal((await x.step()).run.stage, stage)
   }
   const last = x.store.history().at(-1)

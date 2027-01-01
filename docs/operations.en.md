@@ -50,7 +50,7 @@ Removal asks DSH to remove only this package’s Web registration. Project files
   - Project instructions include `AGENTS.md`, `AGENTS.<tag>.md`, `CLAUDE.md` and `CLAUDE.local.md`. The `<tag>` segment consists of one or more ASCII letters, digits, underscores or hyphens.
   - Package manifests and lockfiles include `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock` and `bun.lockb`.
 - The `scripts/check` rule applies only to that path relative to the worktree root. Other manifests such as `Cargo.toml` and `pyproject.toml` receive no automatic protection. Check scripts may still depend on editable code and tests. Maintainers should look for weakened tests.
-- Each role has a 10-minute deadline. The check stage and each authorization have separate two-minute deadlines. Host cleanup may still take time afterwards. One run permits up to three clarifications and two repairs.
+- A role stage has a ten-minute deadline shared by all tasks in a build round. Each check, question and authorization has two minutes. Cleanup can take longer. Allow up to three answers per clarification cycle, two design revisions per specification and two repairs per build round.
 
 <a id="observe"></a>
 
@@ -70,6 +70,7 @@ Successful commands exit with `0`. Invalid arguments, failed operations and unsu
 | `history` | Append a run ID to filter. Returns the most recent 100 events in chronological order. Use revision within each run. `stage` is the attempted stage, `nextStage` the committed stage and `round` the number of saved candidates. If `started` has no completion event, check processes first |
 | `metrics` | `runs` is the sum of `ready`, `closed`, `blocked` and `active`. `pending` counts runs within `active` with a committed start awaiting completion. A `blocked` run still reserves its worktree |
 | Attempts and timings | `repairs` counts repair starts, `checkFailures` counts only nonzero check exit codes recorded in history and `reviewChanges` counts reviews requesting edits. `denied` counts observed tool permission or review gate refusals during role execution. Under `stages`, `attempts`, `meanMs` and `maxMs` cover attempts with recorded durations only. `reasons` aggregates event reason codes |
+| Scheduling | `designReturns` counts returns from design review and `iterations` counts passed iterations. `buildRounds` and `tasks` count builds and tasks producing candidates. `peakParallelism` is the largest batch in recorded candidates |
 
 For example, a recorded nonzero exit followed by a successful repair can produce both `ready = 1` and `checkFailures = 1`. If a check changes the candidate and exits with `1`, Factory records `DRIFT` without a valid check receipt. The count stays unchanged. A zero count therefore cannot prove that no check ever failed.
 
@@ -101,7 +102,9 @@ git diff
 | `DRIFT`, `WRITE_MISMATCH`, `NO_CHANGE`, `BAD_RESULT`, `REVIEW_INCOMPLETE`, `CLEANUP_FAILED`, `REPAIR_LIMIT`, `CLARIFY_LIMIT` | Preserve files and inspect conflicts, evidence or cleanup. These blocks cannot be retried directly. Request closure once the worktree is understood |
 | `AUTH_REQUIRED`, `NOT_RECOVERABLE` | One-time authorization is missing or the state cannot be resumed. Never ask a model to infer consent. Check DSH approval policy and the actual run state |
 | `CLARIFY_UNANSWERED` | The question and draft still await an answer. Explicitly ask to continue in the original session to see the same question again |
-| `SPEC_REQUIRED` | A finalized plan from an older version lacks the new specification. Inspect the preserved files before requesting authorization to close the run |
+| `SPEC_REQUIRED` | Unfinished legacy runs support inspection and authorized closure only. Check the workspace before requesting closure |
+| `DESIGN_LIMIT` | Design revisions exhausted. Inspect requirements, impact and findings, preserve files and request closure |
+| `CAPACITY` | No child slots available. Wait for capacity and inspect the worktree. Preserve partial edits and request closure if any writes remain |
 | `TESTS_FIRST` | This implementation did not retain a change to a planned regression test. Verify the tests-first rule and the worktree, preserve files and follow the blocked-run procedure |
 | `STORAGE` | Stop related work. Check disk space, permissions, the database pair and backups. Do not substitute an empty database |
 

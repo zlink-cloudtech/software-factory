@@ -75,6 +75,10 @@ export function bindHost(ctx, scope, exec, root) {
 
   return {
     assertLocal,
+    capacity() {
+      const available = ctx.subagents.capacityOf?.(parent)
+      return available ? available.limit - available.running : 1
+    },
     async ask(question, signal) {
       assertLocal()
       try {
@@ -91,28 +95,30 @@ export function bindHost(ctx, scope, exec, root) {
           '。请先核对分支、暂存区和工作树，确认没有残留进程。仅授权本次操作。'
       })
     },
-    async delegate({ run, childId, view, signal, stats }) {
+    async delegate({ run, childId, view, signal, stats, task, writePaths }) {
       abortIfNeeded(signal)
       const provider = ctx.subagents.getProvider('spawn')
       ensure(provider?.continuable === true && provider.inheritsParentContext === false &&
         provider.capabilities?.outputSchema === true && provider.capabilities.depthLimit === true, 'CAPABILITY_MISSING')
       const { stage } = run
       const { active, release } = scope.bind(childId, {
-        stage, root, parent: parent.session.id, view, signal, stats,
+        stage, task, root, parent: parent.session.id, view, signal, stats,
         files: run.candidates.at(-1)?.files, run
       })
       try {
         const handle = await ctx.subagents.startActivation({
-          provider: 'spawn', parent, childId, cwd: root, label: 'Factory · ' + stage, delivery: 'caller',
-          maxDepth: 1, outputSchema: outputs[stage], signal, prompt: [{ type: 'text', text: taskFor(run) }]
+          provider: 'spawn', parent, childId, cwd: root, label: 'Factory · ' + stage + (task ? ' · ' + task.id : ''), delivery: 'caller',
+          maxDepth: 1, outputSchema: outputs[stage], signal, prompt: [{ type: 'text', text: taskFor(run, task, writePaths) }]
         })
         const output = await settle(handle, signal)
         abortIfNeeded(signal)
         ensure(handle.childId === childId && !active.invalid, 'BAD_RESULT')
-        if (stage === 'review') ensure(isDeepStrictEqual(active.review, output), 'REVIEW_INCOMPLETE')
+        if (stage === 'review' || stage === 'design_review') {
+          ensure(isDeepStrictEqual(active.review, output), 'REVIEW_INCOMPLETE')
+        }
         return {
           output, child: digest(childId), inspected: active.inspected, readPaths: active.readPaths,
-          ...(stage === 'plan' ? { planningSkill } : {})
+          ...(stage === 'product' ? { planningSkill } : {})
         }
       } finally { release() }
     },

@@ -12,24 +12,34 @@ const preset = 'software-factory'
 const main = ['factory_start', 'factory_status', 'factory_step', 'factory_close', 'factory_resume']
 const planner = ['factory_files', 'read', 'structured_output']
 const writer = [...planner, 'write', 'edit']
-const toolsets = { plan: planner, build: writer, repair: [...writer, 'factory_diff'], review: [...planner, 'factory_diff'] }
+const toolsets = { product: planner, architect: planner, design_review: planner, build: writer, repair: [...writer, 'factory_diff'], review: [...planner, 'factory_diff'] }
 const plan = {
   questions: [],
   spec: {
-    goal: 'Fix addition', scope: ['Integer operands'], nonGoals: ['Other operators'], assumptions: [], hostChecks: [],
+    background: 'Broken sum', scenarios: ['Add integers'], constraints: [], goal: 'Fix addition', scope: ['Integer operands'], nonGoals: ['Other operators'], assumptions: [], hostChecks: [],
     facts: [{ source: 'sum.js', text: 'The function currently subtracts.' }]
   },
-  tasks: [{ text: 'Fix addition and cover negative operands', criteria: ['A', 'B'] }],
   criteria: [
     { id: 'A', text: 'Add both numbers', verify: 'The existing test passes.' },
     { id: 'B', text: 'Cover a negative operand', verify: 'The new regression test passes.' }
   ],
-  testPaths: ['negative.test.js']
 }
+const design = {
+  impacts: [{ level: 'module', name: 'sum', source: 'sum.js', change: 'Add', risk: 'Sign', regression: 'Check signs' }],
+  solution: 'Correct addition',
+  iterations: [{ goal: 'MVP', criteria: ['A', 'B'], completion: 'Sum works' }],
+  tasks: [{ id: 'sum', iteration: 1, round: 1, objective: 'Fix addition', criteria: ['A', 'B'], dependsOn: [],
+    writePaths: ['sum.js', 'negative.test.js'], deliverables: ['sum'], testPaths: ['negative.test.js'], verification: 'Run tests' }]
+}
+const designReview = { findings: [], productIssues: [],
+  evidence: ['impact', 'solution', 'iterations', 'dependencies', 'verification']
+    .map(id => ({ id, satisfied: true, reason: 'Checked sum.js' })) }
 const question = { field: 'scope', header: 'Operands', text: 'Should the regression cover negative operands?',
   options: [{ label: 'Cover negative operands', reason: 'Keep the integer domain' }] }
 const steps = {
-  plan: [['read', { file_path: 'sum.js' }], ['structured_output', plan]],
+  architect: [['read', { file_path: 'sum.js' }], ['structured_output', design]],
+  design_review: [['read', { file_path: 'sum.js' }], ['structured_output', designReview]],
+  product: [['read', { file_path: 'sum.js' }], ['structured_output', plan]],
   build: [
     ['read', { file_path: 'sum.js' }],
     ['edit', { file_path: 'sum.js', old_string: 'a - b', new_string: 'a * b' }],
@@ -54,8 +64,8 @@ const steps = {
 }
 if (summaryRetry) {
   // Replanning carries the first read and draft into a different child.
-  const unmapped = { ...plan, tasks: [{ text: 'Incomplete task list', criteria: ['A'] }] }
-  steps.plan.splice(1, 0, ['structured_output', { ...plan, questions: [question], tasks: [], criteria: [] }],
+  const unmapped = { ...plan, criteria: [] }
+  steps.product.splice(1, 0, ['structured_output', { ...plan, questions: [question], criteria: [] }],
     ['structured_output', unmapped])
   steps.build[1][1].new_string = 'a + b'
   steps.build.splice(3, 0, structuredClone(steps.build[1]))
@@ -71,6 +81,19 @@ if (blocked) {
   ], findings: ['Add a test with a negative second operand.'] }
   steps.repair = [['structured_output', { summary: 'No further changes.' }]]
 }
+// Neither child can complete until both native activations are running.
+const parallel = scenario === 'ready'
+const started = new Set()
+const barrier = Promise.withResolvers()
+if (parallel) {
+  const [task] = design.tasks
+  design.tasks.push({ ...task, id: 'negative', criteria: ['B'], writePaths: ['negative.test.js'],
+    objective: 'Add negative operand tests' })
+  task.criteria = ['A']
+  task.writePaths = ['sum.js']
+  task.testPaths = []
+  steps.negative = [steps.build.splice(2, 1)[0], ['structured_output', { summary: 'Added test' }]]
+}
 let latest, count = 0, refused = false, premature = false
 let closeDenied, rechecked, finalStep, finalStatus
 const stages = []
@@ -84,6 +107,12 @@ function nextCall(options) {
   const expected = child ? toolsets[latest.stage] : main
   assert.deepEqual(names, (summaryRetry && latest?.stage === 'build' && summaries.length
     ? ['structured_output'] : [...expected].sort()))
+  if (parallel && child && latest.stage === 'build') {
+    const key = JSON.stringify(options.messages).includes('Add negative operand tests') ? 'negative' : 'build'
+    started.add(key)
+    if (started.size === 2) barrier.resolve()
+    return steps[key].shift()
+  }
   if (child) return steps[latest.stage].shift()
   if (!latest) return ['factory_start', { request: 'Fix addition and cover negative operands' }]
   const { id, revision, stage } = latest
@@ -98,13 +127,14 @@ function nextCall(options) {
 class ScriptedModel extends LlmAdapter {
   async *stream(options) {
     let call
-    if (options.tools?.length && count < 36) {
+    if (options.tools?.length && count < 60) {
       try { call = nextCall(options) }
       catch {
         console.error('FACTORY_PROBE registry mismatch', options.tools.map(t => t.name).join(','), latest?.stage)
         process.exit(4)
       }
     }
+    if (parallel && started.size === 1) await barrier.promise
     if (!call) {
       yield { type: 'block-start', index: 0, blockType: 'text' }
       yield { type: 'text-delta', index: 0, text: 'Done' }
@@ -135,9 +165,15 @@ export default {
   inject: ['llm', 'agents', 'agentPresets', 'tools', 'approval'],
   apply(ctx) {
     ctx.llm.registerAdapter(['scripted'], new ScriptedModel())
-    if (summaryRetry) ctx.on('user-questions/request', async req => {
+    ctx.on('user-questions/request', async req => {
       assert.equal(req.questions.length, 1)
       const [item] = req.questions
+      if (latest.stage === 'confirm_spec') {
+        assert.match(item.detail, /Fix addition/)
+        assert.match(item.detail, /The new regression test passes/)
+        assert.ok(item.id.startsWith(latest.id + '-spec-1-'))
+        return { answers: [{ id: item.id, selected: [item.options[0].label] }] }
+      }
       assert.deepEqual(item, {
         id: latest.id + '-q1', question: question.text, header: question.header, detail: question.field,
         options: [{ label: 'Cover negative operands (Recommended)', description: question.options[0].reason }],
@@ -162,8 +198,8 @@ export default {
           testOrderDenied = result.content.some(block => /requires tests first/.test(block.text))
         }
       }
-      if (summaryRetry && latest?.stage === 'plan' && exec.name === 'structured_output' && result.isError) {
-        specRejected = !result.concludesTurn && result.content.some(block => /map tasks to all criterion IDs/.test(block.text))
+      if (summaryRetry && latest?.stage === 'product' && exec.name === 'structured_output' && result.isError) {
+        specRejected = !result.concludesTurn && result.content.some(block => /define verifiable criteria/.test(block.text))
       }
       if (summaryRetry && latest?.stage === 'review' && exec.name === 'structured_output' && !result.isError) {
         reviewSession = exec.agent.session.id
@@ -176,7 +212,7 @@ export default {
         const run = result.value?.run
         if (run?.stage === 'ready' || run?.stage === 'blocked') finalStatus = result
         else rechecked = closeDenied && result.value?.owner === true && run?.id === latest.id &&
-          run.revision === latest.revision && run.stage === 'plan'
+          run.revision === latest.revision && run.stage === 'product'
       } else if (result.value?.code === 'CLARIFY_UNANSWERED') {
         waitingForUser = true
       } else if (main.includes(exec.name)) {
@@ -235,7 +271,7 @@ export default {
           assert.equal(JSON.parse(details.text).candidate.fingerprint, result.value.candidate.fingerprint)
         }
         if (summaryRetry) {
-          assert.deepEqual(stages, ['plan', 'clarify', 'plan', 'build', 'check', 'review', 'ready'])
+          assert.deepEqual(stages, ['product', 'clarify', 'product', 'confirm_spec', 'architect', 'design_review', 'build', 'check', 'review', 'ready'])
           assert.equal(questionsAsked, 2)
           assert.equal(specRejected, true)
           assert.equal(testOrderDenied, true)
@@ -255,9 +291,9 @@ export default {
           assert.ok(reviewSession && reviewSession !== first.actor)
           console.log('FACTORY_PROBE summary retry, single writes, independent review')
         } else if (blocked) {
-          assert.deepEqual(stages, ['plan', 'build', 'check', 'review', 'repair', 'blocked'])
+          assert.deepEqual(stages, ['product', 'confirm_spec', 'architect', 'design_review', 'build', 'check', 'review', 'repair', 'blocked'])
         } else {
-          assert.deepEqual(stages, ['plan', 'build', 'check', 'repair', 'check', 'review', 'ready'])
+          assert.deepEqual(stages, ['product', 'confirm_spec', 'architect', 'design_review', 'build', 'check', 'repair', 'check', 'review', 'ready'])
         }
         assert.equal(refused, true)
         assert.equal(premature, true)

@@ -127,7 +127,7 @@ test('a stage cannot commit over missing, replaced or externally changed storage
     const run = JSON.parse(db.prepare('SELECT snapshot FROM runs').get().snapshot)
     db.close()
     assert.equal(run.revision, 2)
-    assert.equal(run.pending.stage, 'plan')
+    assert.equal(run.pending.stage, 'product')
     if (fault === 'modified snapshot') assert.equal(run.request, 'modified')
   }
 })
@@ -169,7 +169,7 @@ test('a ready run requires an intact snapshot and valid details and fingerprints
   let checks = 0
   const x = scenario(t, { check: async () => checked(checks++ ? 0 : 1) })
   await x.start()
-  for (const stage of ['build', 'check', 'repair', 'check', 'review', 'ready']) {
+  for (const stage of ['confirm_spec', 'architect', 'design_review', 'build', 'check', 'repair', 'check', 'review', 'ready']) {
     assert.equal((await x.step()).run.stage, stage)
   }
   const status = () => x.call('factory_status', {}, x.signal)
@@ -211,7 +211,7 @@ test('an incomplete event log cannot be extended', async t => {
   await x.start()
   const db = new DatabaseSync(ledger(x))
   assert.throws(() => db.exec('DELETE FROM events'), /append only/)
-  db.exec('DROP TRIGGER retained_event; DELETE FROM events')
+  db.exec('PRAGMA foreign_keys=OFF; DROP TRIGGER retained_event; DELETE FROM events')
   db.close()
   await unavailable(x)
 })
@@ -238,7 +238,7 @@ test('a complete latest run cannot hide an event gap in an older run', async t =
   await x.start()
   assert.equal(x.store.metrics().runs, 2)
   const db = new DatabaseSync(ledger(x))
-  db.exec('DROP TRIGGER retained_event')
+  db.exec('PRAGMA foreign_keys=OFF; DROP TRIGGER retained_event')
   const result = db.prepare('DELETE FROM events WHERE run_id=? AND revision=2').run(run.id)
   db.close()
   assert.equal(result.changes, 1)
@@ -312,7 +312,7 @@ test('short ledger contention is tolerated and concurrent reads see a consistent
     await store.exclusive(async tx => {
       let run = tx.latest()
       for (let batch = 0; batch < ${batches}; batch++) {
-        for (let i = 0; i < ${writes}; i++) run = tx.commit(run, { kind: 'resumed', stage: 'plan' })
+        for (let i = 0; i < ${writes}; i++) run = tx.commit(run, { kind: 'resumed', stage: 'product' })
         process.send(run.revision)
         await receive()
       }
@@ -323,7 +323,7 @@ test('short ledger contention is tolerated and concurrent reads see a consistent
   // after its operation succeeds, so the burst cannot extend the short lock.
   assert.equal(await worker.next(), 'reading')
   worker.send()
-  await x.store.exclusive(tx => tx.commit(tx.latest(), { kind: 'resumed', stage: 'plan' }))
+  await x.store.exclusive(tx => tx.commit(tx.latest(), { kind: 'resumed', stage: 'product' }))
   assert.equal(await worker.next(), 'writing')
   worker.send()
   let revision = x.store.latest().revision
@@ -346,4 +346,28 @@ test('short ledger contention is tolerated and concurrent reads see a consistent
   assert.equal(await worker.exit, 0)
   assert.equal(x.store.latest().revision, 102)
   assert.equal(x.store.history(null, 200).length, 102)
+})
+
+test('old testPaths questions remain inspectable and closable without upgrading the run', async t => {
+  const x = scenario(t, { confirm: async () => 'allowed-once' })
+  await x.start()
+  const run = { ...x.store.latest(), schema: 1, stage: 'clarify', plan: null,
+    question: { field: 'testPaths', header: 'Tests', text: 'Which test?', options: [] } }
+  delete run.specs
+  delete run.designs
+  delete run.cursor
+  const db = new DatabaseSync(ledger(x))
+  const snapshot = JSON.stringify(run)
+  db.prepare('UPDATE runs SET snapshot=?, checksum=?').run(snapshot, digest(snapshot))
+  db.exec('DROP TABLE progress')
+  db.close()
+  assert.equal(x.store.metrics().active, 1)
+  assert.equal(x.store.history().length, 1)
+  assert.equal((await x.call('factory_status', {}, x.signal)).question.field, 'testPaths')
+  await assert.rejects(x.step(), { code: 'SPEC_REQUIRED' })
+  await assert.rejects(x.call('factory_resume', x.target(), x.signal), { code: 'SPEC_REQUIRED' })
+  assert.equal((await x.call('factory_close', x.target(), x.signal)).run.stage, 'closed')
+  await x.start()
+  assert.equal(x.store.latest().schema, 2)
+  assert.equal(x.store.history().length, 3)
 })

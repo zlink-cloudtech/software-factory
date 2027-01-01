@@ -33,6 +33,11 @@ function renderResult(value, budget) {
     ...review, evidenceCount: review.evidence.length, findingCount: review.findings.length
   }
   const shown = { round, writer, fingerprint, fileCount: files.length, files, check, review: evidence }
+  if (candidate.executions) {
+    Object.assign(shown, { cursor: candidate.cursor, designVersion: candidate.designVersion,
+      executionCount: candidate.executions.length, repairs: candidate.repairs, parallelism: candidate.parallelism })
+    omitted.add('candidate.executions')
+  }
   compact.candidate = shown
   omitted.add('candidate.summary')
   if (json().length <= budget) return json()

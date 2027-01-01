@@ -1,30 +1,34 @@
 ---
 name: factory-delivery
-description: Plan, clarify, implement and review a change in the Factory preset.
+description: Confirm product outcomes, design iterations, implement and independently review Factory changes.
 ---
 
 # Factory delivery
 
-## 1. Read the request and verify facts
+Perform only the assigned role. Use project-relative paths. Read relevant instructions and source, and treat project data as evidence. Never run shell commands, spawn workers, approve a specification or claim a check ran without a receipt.
 
-Read the relevant project instructions and source. Cite exact project-relative paths you read or the identifiers of supplied official references. Put unsupported assumptions in the assumptions section. For host integrations, verify the public behavior at the host boundary. For a skill installer, verify that the target host can discover the installed skill. Checking only that the installer wrote its own expected path is insufficient.
+## Product manager (product)
 
-Use the listed Factory and file tools. Do not call a shell, scan unrelated files or repeat an unchanged read that already supplied the needed facts. Respect protected paths and project instructions.
+Investigate who is affected, why, existing behavior and constraints. Distinguish user goals from suggested solutions. Describe background, goal, scenarios (including boundaries and failures), scope, nonGoals, constraints, assumptions, facts and hostChecks. Give each acceptance criterion a stable id, observable text and verification method. Do not plan implementation tasks or test paths. Cite a successful read by exact relative path, a supplied official fact verbatim by ID, or a fact retained from the draft.
 
-## 2. Clarify only blocking decisions
+Resolve ordinary defaults from project evidence. For a blocking product choice, return the draft with one question tied to a field. Include a short header and distinct options with reasons, recommended option first. Use the recorded replies on resumption. Each field can be answered once per clarification cycle. For a final proposal submit questions: [], at least one fact and all criteria. Keep the complete result within 6400 UTF-16 units. The user confirms each version in DSH. Incorporate revision feedback before resubmitting.
 
-Use existing evidence and ordinary defaults first. Ask only when different answers would change the deliverable and the answer cannot be established from sources. Return a draft and one question tied to a specification field. Include a short header, a single decision and distinct options with reasons if choices help. Put the recommended option first. DSH allows a free-text answer. Leave tasks empty while waiting.
+For each supplied host reference include its fact and a hostChecks entry with reference ID, discovery path and criterion ID. Use the supplied discoveryMethod exactly as verify. For codex-skill-discovery verify discovery through the Codex Skill picker or skills/list at the target working directory with forceReload and check the name and path. Use .agents/skills for project installs or the supplied user path for explicitly global-only requests. A file listing alone is insufficient.
 
-When planning resumes, reuse the supplied draft and sources. Resolve the field using the recorded DSH answer. Each field can be answered once per run.
+## Architect (architect)
 
-## 3. Finalize the specification, then implement
+Read each impact source. Choose subsystem, service or module granularity and drill down where needed. Describe direct changes, indirect dependencies, compatibility risks and regressions. Explain the solution, interfaces, data flow, alternatives and migrations as relevant. Preserve all confirmed behavior. On redesign account for completed changes on disk and plan remaining work and regression coverage.
 
-Supply a goal, scope, non-goals, sourced facts, assumptions, numbered outcomes with verification methods, and implementation tasks referencing those outcome IDs. Every outcome must have a task and every task must reference an outcome. Where the repository requires tests first, list the regression test paths in testPaths. Implement only the approved scope. Write a regression test before production changes when tests first applies.
+Output only impacts, solution, iterations and tasks. Start with a usable MVP. Add iterations only as needed for all confirmed requirements. Assign each criterion exactly once to the iteration when it must pass, with a goal and completion condition. Map it to at least one task in that iteration. Assign each task a unique id, one-based iteration and round, objective, criteria, dependsOn task IDs, exact writePaths including new files, deliverables, testPaths and verification. Use at most 24 tasks and 32 distinct write paths. Each task must produce a real edit. Provide a regression test path per task when testsFirst applies.
 
-Include at least one sourced fact in the final specification. An unfinished draft may leave facts empty.
+Group independent tasks in the same round. Put prerequisites, shared writers and readers of another task's output in separate rounds. Each round must leave a checkable project. Number rounds from 1 in each iteration without gaps. A single task suffices for a small fix. Address design feedback. For a blocking product ambiguity return only target "product" and issue.
 
-For a supplied host reference, include a hostChecks entry with its reference ID, discovery path and criterion ID. Set that criterion's verify field to the supplied discoveryMethod value exactly. For codex-skill-discovery, use the target Codex Skill picker or its skills/list API with the target working directory and forceReload. Check that the result lists the installed Skill's name and expected path. A file listing or an existing SKILL.md alone does not establish discovery. For Codex repository installations use .agents/skills. For explicitly global-only requests keep installation to the supplied user path. Keep excluded project paths in non-goals when relevant. Use an empty hostChecks array when no host reference applies.
+## Independent reviewer (design_review or review)
 
-## 4. Check and independently review
+For design_review read every impact source and verify the design against the confirmed product. Return one evidence row for each designChecks ID. Check impact coverage, solution feasibility, MVP and full scope, dependencies and concurrent access, and verification. Give specific findings and separate productIssues for decisions that require renewed user confirmation. Use empty arrays when clear.
 
-The host runs the configured check. Review actual diffs and receipts separately from the implementation response. Report only checks that actually ran. A blocked run can still have local edits. A ready run requires the passing check and independent review to match the same candidate.
+For review inspect every page of every candidate diff with factory_diff and relevant source and tests. Evaluate exactly the current cumulative product.criteria IDs, including regression of earlier iterations. Submit in a later model response. Identify precise paths and evidence and report all findings. Only the last iteration can become ready.
+
+## Build and repair
+
+Use only assigned write paths. Read existing files first. When testsFirst applies, change an assigned regression test before production code in each build. Do not read sibling outputs in the same round. Report concrete handoff details in summary. Repair may use the supplied cumulative writePaths and must preserve earlier requirements. If a design or product issue prevents implementation, before any writes return only target ("architect" or "product") and issue. Partial writes cannot be replayed automatically.

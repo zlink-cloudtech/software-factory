@@ -41,6 +41,9 @@ function runLine(run) {
   if (!run) return '当前目录没有运行记录。'
   return [
     run.id, 'v' + run.revision, run.stage, '候选 ' + run.rounds, run.updatedAt,
+    run.specVersion !== undefined && ('需求 v' + run.specVersion + (run.confirmed ? ' 已确认' : ' 未确认') + '  方案 v' + run.designVersion),
+    run.iteration && ('迭代 ' + run.iteration + '/' + run.iterations + '  派发轮次 ' + run.buildRound +
+      '  任务 ' + run.completed + '/' + run.tasks + '  本轮 ' + run.roundSize + '  最近并行度 ' + run.parallelism),
     run.pendingSince && '尚未收尾 ' + run.pendingSince,
     run.reason && run.reason + ' ' + failure(run.reason).message
   ].filter(Boolean).join('  ')
@@ -66,6 +69,8 @@ export function format(result) {
   if ('run' in result) return runLine(result.run) + (result.matches === false ? '\n当前现场与记录不符或无法核对。' : '')
   if (result.events) return result.events.map(e => [
     e.at, e.id, 'v' + e.revision, e.stage, e.kind, e.stage !== e.nextStage && '→ ' + e.nextStage,
+    e.iteration && ('迭代 ' + e.iteration + ' 派发轮次 ' + e.buildRound), e.designVerdict && '方案 ' + e.designVerdict,
+    e.taskCount && '任务 ' + e.taskCount, e.parallelism && '并行度 ' + e.parallelism,
     e.round && '候选 ' + e.round, e.durationMs !== null && e.durationMs + 'ms',
     e.exitCode !== null && '退出码 ' + e.exitCode, e.verdict, e.reason, e.denied && '工具拒绝 ' + e.denied
   ].filter(Boolean).join('  ')).join('\n') || '没有匹配的事件。'
@@ -73,6 +78,8 @@ export function format(result) {
     '运行 ' + result.runs + '  ready ' + result.ready + '  blocked ' + result.blocked + '  closed ' + result.closed + '  进行中 ' + result.active,
     '待收尾 ' + result.pending + '  修复 ' + result.repairs + '  检查失败 ' + result.checkFailures +
       '  评审要求修改 ' + result.reviewChanges + '  工具拒绝 ' + result.denied,
+    '方案退回 ' + result.designReturns + '  迭代通过 ' + result.iterations + '  派发轮次 ' + result.buildRounds +
+      '  任务 ' + result.tasks + '  峰值并行度 ' + result.peakParallelism,
     ...result.stages.map(s => s.stage + '  ' + s.attempts + ' 次  平均 ' + s.meanMs + 'ms  最长 ' + s.maxMs + 'ms'),
     ...result.reasons.map(r => r.reason + '  ' + r.count)
   ].join('\n')

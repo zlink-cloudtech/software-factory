@@ -7,8 +7,8 @@ import { checked, scenario } from './fixture.mjs'
 test('one worktree, separate children, a checked and fully reviewed candidate', async t => {
   const x = scenario(t)
   const original = x.git('rev-parse', 'HEAD')
-  assert.equal((await x.start()).run.stage, 'plan')
-  for (const stage of ['build', 'check', 'review', 'ready']) {
+  assert.equal((await x.start()).run.stage, 'product')
+  for (const stage of ['confirm_spec', 'architect', 'design_review', 'build', 'check', 'review', 'ready']) {
     assert.equal((await x.step()).run.stage, stage)
   }
   const run = x.store.latest()
@@ -18,9 +18,9 @@ test('one worktree, separate children, a checked and fully reviewed candidate', 
   assert.equal(candidate.check.exitCode, 0)
   assert.equal(x.git('rev-parse', 'HEAD'), original)
   assert.equal(x.git('diff', '--cached'), '')
-  assert.equal(new Set(x.children.map(c => c.child)).size, 3)
+  assert.equal(new Set(x.children.map(c => c.child)).size, 5)
   assert.equal(x.store.metrics().ready, 1)
-  assert.deepEqual(x.store.history().map(e => e.revision), [1,2,3,4,5,6,7,8,9])
+  assert.deepEqual(x.store.history().map(e => e.revision), Array.from({ length: 14 }, (_, i) => i + 1))
   assert.equal((await x.call('factory_status', {}, x.signal)).matches, true)
   x.write('sum.js', 'another change')
   assert.equal((await x.call('factory_status', {}, x.signal)).matches, false)
@@ -31,7 +31,7 @@ test('a failed check requires a fresh candidate and rerun before review', async 
   let n = 0
   const x = scenario(t, { check: async () => checked(n++ === 0 ? 1 : 0) })
   await x.start()
-  for (const stage of ['build', 'check', 'repair', 'check', 'review', 'ready']) {
+  for (const stage of ['confirm_spec', 'architect', 'design_review', 'build', 'check', 'repair', 'check', 'review', 'ready']) {
     assert.equal((await x.step()).run.stage, stage)
   }
   const [first, second] = x.store.latest().candidates
@@ -61,7 +61,7 @@ test('state, role, confirmation and exit code cannot be supplied by a caller', a
 test('drift during or between stages never inherits a pass', async t => {
   const x = scenario(t)
   await x.start()
-  await x.step()
+  await x.toBuild()
   await x.step()
   const before = x.store.latest().fingerprint
   x.write('sum.js', 'module.exports = (a, b) => a - b\n')

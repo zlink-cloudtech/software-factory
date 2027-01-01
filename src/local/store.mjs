@@ -1,3 +1,4 @@
+import { validateDelivery } from './validate-delivery.mjs'
 import { digest } from '../identity.mjs'
 import { closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -132,7 +133,7 @@ function open(dir, name, readOnly, fresh = false) {
   }
 }
 
-const stages = new Set(['plan', 'clarify', 'build', 'check', 'review', 'repair', 'ready', 'closed', 'blocked'])
+const stages = new Set(['product', 'confirm_spec', 'architect', 'design_review', 'plan', 'clarify', 'build', 'check', 'review', 'repair', 'ready', 'closed', 'blocked'])
 
 function validFile(file, i, files) {
   const { path, executable } = file
@@ -142,15 +143,17 @@ function validFile(file, i, files) {
 }
 
 function validate(run) {
-  ensure(run.schema === 1 && /^[0-9a-f-]{36}$/.test(run.id) && isDigest(run.owner) &&
+  const legacy = run.schema === 1
+  ensure((legacy || run.schema === 2 && run.stage !== 'plan') && /^[0-9a-f-]{36}$/.test(run.id) && isDigest(run.owner) &&
     Number.isSafeInteger(run.revision) && run.revision > 0 && stages.has(run.stage) &&
     typeof run.request === 'string' && run.request.length <= 4000 &&
     Array.isArray(run.clarifications) && run.clarifications.length <= limits.questions &&
     checkCommands.includes(run.command) && isDigest(run.fingerprint) &&
     isDigest(run.baseline.index) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(run.baseline.head) &&
     typeof run.baseline.branch === 'string' && run.baseline.branch.length &&
-    Array.isArray(run.candidates) && run.candidates.length <= 1 + limits.repairs, 'STORAGE')
-  if (run.plan) validateStoredPlan(run.plan)
+    Array.isArray(run.candidates) && (!legacy || run.candidates.length <= 1 + limits.repairs), 'STORAGE')
+  if (legacy && run.plan) validateStoredPlan(run.plan)
+  if (!legacy) validateDelivery(run, isDigest)
   if (run.testsFirst !== undefined) ensure(typeof run.testsFirst === 'boolean', 'STORAGE')
   if (run.planningSkill !== undefined) {
     const { name, revision, digest } = run.planningSkill
@@ -163,11 +166,11 @@ function validate(run) {
     run.block.stage !== 'blocked' && /^[A-Z_]+$/.test(run.block.reason), 'STORAGE')
   if (run.stage === 'clarify') {
     if (typeof run.question === 'string') ensure(run.question, 'STORAGE')
-    else validateQuestion(run.question)
+    else validateQuestion(run.question, legacy)
   }
-  if (['build', 'check', 'review', 'repair', 'ready'].includes(run.stage)) ensure(run.plan, 'STORAGE')
+  if (legacy && ['build', 'check', 'review', 'repair', 'ready'].includes(run.stage)) ensure(run.plan, 'STORAGE')
   const last = run.candidates.at(-1)
-  if (last) ensure(run.plan && last.fingerprint === run.fingerprint, 'STORAGE')
+  if (last) ensure((!legacy || run.plan) && last.fingerprint === run.fingerprint, 'STORAGE')
   else ensure(run.fingerprint === digest(JSON.stringify([run.baseline, []])), 'STORAGE')
   for (const [i, c] of run.candidates.entries()) {
     ensure(c.round === i + 1 && isDigest(c.writer) &&
@@ -181,8 +184,8 @@ function validate(run) {
     if (c.review !== null) ensure(c.check?.exitCode === 0 && c.review.fingerprint === c.fingerprint &&
       isDigest(c.review.reviewer) && run.candidates.every(other => other.writer !== c.review.reviewer &&
         (other === c || other.review?.reviewer !== c.review.reviewer)) &&
-      verdict(run.plan, { evidence: c.review.evidence, findings: c.review.findings }) === c.review.verdict, 'STORAGE')
-    if (c !== last) ensure(c.check?.exitCode > 0 || c.review?.verdict === 'changes', 'STORAGE')
+      (!legacy || verdict(run.plan, { evidence: c.review.evidence, findings: c.review.findings }) === c.review.verdict), 'STORAGE')
+    if (legacy && c !== last) ensure(c.check?.exitCode > 0 || c.review?.verdict === 'changes', 'STORAGE')
   }
   if (run.stage === 'check') ensure(last && !last.check, 'STORAGE')
   if (run.stage === 'review') ensure(last?.check?.exitCode === 0 && !last.review, 'STORAGE')
@@ -255,16 +258,55 @@ function commit(db, input, event, version) {
       run.id, run.revision, at, event.kind, event.stage, event.reason ?? null, event.durationMs ?? null,
       event.denied ?? 0, event.child ?? null, run.stage, run.candidates.length, check?.exitCode ?? null,
       review?.verdict ?? null)
+    if (run.schema === 2) {
+      // Additive metadata keeps existing v1 databases readable before their
+      // first v2 write. It is committed in the same transaction as the event.
+      db.exec(`CREATE TABLE IF NOT EXISTS progress (
+        run_id TEXT NOT NULL, revision INTEGER NOT NULL, spec_version INTEGER NOT NULL,
+        design_version INTEGER NOT NULL, iteration INTEGER, build_round INTEGER, task_count INTEGER,
+        parallelism INTEGER, design_verdict TEXT, PRIMARY KEY (run_id, revision),
+        FOREIGN KEY(run_id, revision) REFERENCES events(run_id, revision)
+      ) STRICT`)
+      const cursor = Object.hasOwn(event, 'cursor') ? event.cursor : run.cursor
+      const built = event.stage === 'build' && event.kind === 'finished' && run.stage === 'check'
+      const assessed = event.stage === 'design_review' && completed
+      db.prepare('INSERT INTO progress VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        run.id, run.revision, run.specs.length, run.designs.length, cursor?.iteration ?? null,
+        cursor?.round ?? null, built ? candidate.executions.length : run.pending?.jobs?.length ?? null,
+        built ? candidate.parallelism : null, assessed ? run.designs.at(-1)?.review?.verdict ?? null : null)
+    }
     return run
   })
 }
 
+function history(db, id, limit) {
+  if (!db) return []
+  const extended = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='progress'").get()
+  const columns = extended ? `, spec_version AS specVersion, design_version AS designVersion,
+    iteration, build_round AS buildRound, task_count AS taskCount, parallelism, design_verdict AS designVerdict` : ''
+  const join = extended ? 'LEFT JOIN progress USING(run_id, revision)' : ''
+  return db.prepare(`SELECT run_id AS id, revision, at, kind, stage, reason, duration_ms AS durationMs, denied, child,
+    next_stage AS nextStage, round, exit_code AS exitCode, verdict ${columns}
+    FROM events ${join} WHERE (? IS NULL OR run_id=?) ORDER BY events.rowid DESC LIMIT ?`)
+    .all(id ?? null, id ?? null, limit).reverse()
+}
+
 function metrics(db) {
   const summary = { runs: 0, ready: 0, blocked: 0, closed: 0, active: 0, pending: 0, repairs: 0,
-    checkFailures: 0, reviewChanges: 0, denied: 0, stages: [], reasons: [] }
+    designReturns: 0, iterations: 0, tasks: 0, buildRounds: 0, peakParallelism: 0, checkFailures: 0, reviewChanges: 0, denied: 0, stages: [], reasons: [] }
   if (!db) return summary
   for (const row of db.prepare('SELECT * FROM runs').iterate()) {
-    const { stage, pending } = decode(row)
+    const { stage, pending, candidates, designs } = decode(row)
+    summary.designReturns += designs?.filter(d => d.review && d.review.verdict !== 'pass').length ?? 0
+    for (const candidate of candidates) {
+      if (candidate.review?.verdict === 'pass') summary.iterations++
+      if (!candidate.executions) continue
+      if (!candidate.repairs) {
+        summary.buildRounds++
+        summary.tasks += candidate.executions.length
+      }
+      summary.peakParallelism = Math.max(summary.peakParallelism, candidate.parallelism)
+    }
     summary.runs++
     if (pending) summary.pending++
     summary[terminal(stage) || stage === 'blocked' ? stage : 'active']++
@@ -297,11 +339,7 @@ export function storeFor(root, home = homedir()) {
   }
   return {
     latest: () => read(db => db ? latest(db) : null),
-    history: (id, limit = 100) => read(db => db ? db.prepare(`
-      SELECT run_id AS id, revision, at, kind, stage, reason, duration_ms AS durationMs, denied, child,
-        next_stage AS nextStage, round, exit_code AS exitCode, verdict
-      FROM events WHERE (? IS NULL OR run_id=?) ORDER BY rowid DESC LIMIT ?`)
-      .all(id ?? null, id ?? null, limit).reverse() : []),
+    history: (id, limit = 100) => read(db => history(db, id, limit)),
     metrics: () => read(metrics),
     async exclusive(operation) {
       let lock
