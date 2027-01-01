@@ -158,6 +158,13 @@ Each host implements the Host binding in Figure 03 through its own tool entry po
 
 ##### DSH
 
+Background information for the DSH integration
+
+- `deepseek-harness@8b133e3a0462ac41375188a67742def1bd30c9b0`
+- `@deepseek-ai/dsh@0.3.0-rc.3`
+- The integration requires the Web tool registry and local `spawn`
+- DSH `0.3.0-rc.3` declares a Node.js range of `^24.22.3 || >=26.13.1`.
+
 The current integration uses the Web profile for DeepSeek Harness (DSH). At installation, the Factory CLI uses DSH’s plugin manager to link and register the bundled `src/dsh/` plugin. Its configuration patch declares the Factory preset. Cordis loads the plugin when DSH loads the Web profile. With the preset selected, the plugin [assembles the DSH binding as described below](#dsh-host-binding).
 
 For example, a developer opens a local Git project in DSH Web, selects **Factory**, and asks to fix a date filter that drops the last day. The main session calls Factory tools to clarify the date boundary. DSH creates child sessions as needed for implementation and independent review, and runs project checks under confinement. The reviewer should explain how the change includes the last day and excludes the next one. The developer can check progress or stop the run in the same session.
@@ -193,21 +200,13 @@ The DSH registry loads the plugin tree eagerly. Multiple sessions share a preset
 
 The plugin filters tools by session with `ctx.tools.setRoot` and checks identity, paths and permissions before dispatch with `ctx.tools.guard`. Prompts alone cannot enforce permissions. Unregistered children, expired bindings and remote working directories cannot operate on the project. Tool result events supply observations. Factory rules decide workflow outcomes.
 
-Host behavior was checked against `deepseek-harness@8b133e3a0462ac41375188a67742def1bd30c9b0` and the source shipped with `@deepseek-ai/dsh@0.3.0-rc.3`. Version `0.3.0-rc.3` defines the runtime contract.
-
 Tests with a scripted model in an isolated Web profile verified preset loading, session-specific tool filtering, native file writes, structured results and cancellation. These results cover only host behavior. They do not establish how well a real model completes tasks.
-
-The DSH integration requires the Web tool registry and local `spawn`. DSH `0.3.0-rc.3` declares a Node.js range of `^24.22.3 || >=26.13.1`.
 
 ##### Codex and Claude Code
 
 These hosts are awaiting integration. Each needs its own binding to connect sessions, permissions and project checks to Factory.
 
 Factory can also handle project acceptance requirements that target Codex. For example, a repository-scoped Codex skill uses the repository’s `.agents/skills`. An explicitly global-only installation uses the documented `$HOME/.agents/skills`. Acceptance verifies discovery in the target Codex host, for example by checking the skill name and path through App Server `skills/list`.
-
-#### Deployment prerequisites
-
-The current implementation requires Git, Node.js and a local disk. The user works at the project root with dependencies prepared and `workspace-write` permissions. The project must provide an automated check that runs under confinement. Factory does not install project dependencies or escalate privileges.
 
 <a id="flows"></a>
 
