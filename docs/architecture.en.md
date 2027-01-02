@@ -77,6 +77,8 @@ A role defines the work to perform in a stage, the worktree permissions it needs
 
 The host runs the project checks and supplies the actual check receipts. The developer answers clarification questions, and the project maintainer decides whether to merge the local changes.
 
+For how roles share model settings across hosts, see [Factory Config and role models (target design)](#factory-config).
+
 #### Delivery flow
 
 ![Domain architecture](images/02-Domain-architecture.png)
@@ -151,6 +153,59 @@ Each worktree with run records has two local SQLite database files outside the w
 ##### Factory CLI
 
 The CLI (`bin/factory.mjs`, `src/cli/`) runs in a separate process. Installation and removal use the host's plugin manager to update registration in the Host profile. Diagnostics use Git workspace to inspect project state and Run store to query status, history and metrics. The host session initiates workflow advances, role execution and authorization requests.
+
+<a id="factory-config"></a>
+
+#### Factory Config and role models (target design)
+
+Today, DSH child sessions inherit the main session’s model when Factory dispatches a role. The configuration contract, interfaces and queries below are planned features.
+
+##### Configuration ownership and inspection
+
+Factory Config defines a common format, precedence and fallback rules across hosts. Users specify shared role models in `~/.software-factory/config.json` and override individual roles in each host’s native settings. The global file stores only explicit settings. Each model identifier takes the form `provider_name/model_name`. Factory selects the provider and model as a pair. The host manages endpoints and credentials.
+
+This example sets global models for implementation and review. Design and iteration reviews share `review`. Other roles follow the inheritance rules.
+
+```json
+{
+  "version": 1,
+  "roles": {
+    "build": { "model": "provider-a/model-x" },
+    "review": { "model": "provider-b/model-y" }
+  }
+}
+```
+
+The Factory CLI provides `factory config` to inspect, set and clear global settings. A query for a specific host shows each role’s global and local values, expected model and source. Without main session context, `<session>` marks a model the host must resolve.
+
+The Factory settings page in DSH Web shows the global value for each role. Users can inherit that value, select a model from the host’s list, or explicitly use the main session’s model to bypass the global setting. Saving updates only the local selections in the current Web profile. Restoring inheritance clears the local selection for that role.
+
+##### Model selection at dispatch
+
+Factory selects the first match for each role in descending priority order. The [Host binding](#host-binding) reads the host’s local settings and current main session selection, checks matches with the host and passes the selected model to the child session.
+
+| Priority | Source | Scope |
+| --- | --- | --- |
+| High | Host settings | Role overrides in the current host profile |
+| Medium | Factory global settings | Role settings shared across hosts for the same user on this machine |
+| Low | Main session model | The user’s choice in the current host’s main session, serving as the final fallback |
+
+Factory skips unset layers. Automatic fallback to the next layer occurs only when the host confirms before dispatch that it cannot match the specified provider or model. If the main session’s model is also unavailable, Factory reports the blocker. The host handles authentication failures, rate limits, network issues and errors during execution through its existing error handling. Every selection must satisfy the requirements for role permissions, structured results and independent review.
+
+The DSH binding creates the child through `startActivation` with `provider: 'spawn'` and specifies the model through `agentOptions.provider` and `agentOptions.model`. Hosts that support live updates read the new settings at the next dispatch, even within the same run. Each parallel batch shares one configuration snapshot. Tasks already running keep the selection made at dispatch. Other hosts apply changes on the next run. Each host’s operations guide specifies when changes take effect.
+
+##### Fallback notices and run records
+
+For example, if DSH cannot match the local review setting `provider-c/model-z` or the global `provider-b/model-y` above, Factory continues the review with the main session’s `provider-a/model-x`. The main session displays a non-blocking notice listing the role, unmatched models, reasons and final selection. Repeated fallbacks for the same role, settings and reasons trigger one notice per run. Ordinary inheritance is silent.
+
+For every dispatch, Run store records the run, stage, task, host, role, requested model and source, ordered attempts and failure reasons, and final selection and source in [local SQLite](#local-storage). Factory records the model actually used once the host confirms it. A fallback through multiple layers preserves every step and counts as one dispatch with fallback. The original records remain available after settings change.
+
+| Query | Model information |
+| --- | --- |
+| `factory doctor` | Configuration and matching issues detectable before dispatch, identifying checks that require a live host |
+| `factory status` | Role models, sources and fallback notices for the latest run |
+| `factory history` | Selection steps, reasons for fallback and host-confirmed model for each dispatch |
+| `factory metrics` | Per-role model usage counts, dispatches with fallback and their share of all dispatches for that role in the current worktree |
 
 #### Host integrations
 
