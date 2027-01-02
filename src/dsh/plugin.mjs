@@ -1,3 +1,4 @@
+import { describeModel } from '../core/models.mjs'
 import { tools } from '../contract.mjs'
 import { codeOf, ensure, failure } from '../core/errors.mjs'
 import { runService } from '../core/run.mjs'
@@ -8,7 +9,7 @@ import { bindHost } from './bindings.mjs'
 import { roleScope } from './roles.mjs'
 
 export const name = 'software-factory'
-export const inject = ['tools', 'subagents', 'workingDirectory', 'approval', 'userQuestions', 'sandboxPolicy', 'shell', 'fs']
+export const inject = ['llm', 'tools', 'subagents', 'workingDirectory', 'approval', 'userQuestions', 'sandboxPolicy', 'shell', 'fs']
 
 const maxToolText = 8192
 
@@ -110,7 +111,10 @@ function renderContent(tool, value) {
     const { path, offset, next, text } = value
     return [{ type: 'text', text: JSON.stringify({ path, offset, next }) + '\n' + text }]
   }
-  const summary = acceptanceSummary(value)
+  const notices = (value.modelWarnings ?? []).map(row => '⚠ ' + describeModel(row))
+  // A step can span several batches if settings change while jobs run.
+  if (notices.join('\n').length > 1200) notices.splice(1, notices.length, '更多模型降级记录见 factory history。')
+  const summary = [...notices, acceptanceSummary(value)].filter(Boolean).join('\n')
   // DSH Web previews the first text block. Keep the JSON evidence available
   // to the model and leave room for the preview in the combined text budget.
   const details = { type: 'text', text: renderResult(value, maxToolText - summary.length) }

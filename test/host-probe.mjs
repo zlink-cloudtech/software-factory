@@ -2,6 +2,8 @@
 // clarification answer are scripted. DSH handles all host operations.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const { LlmAdapter, createUserMessage } = await import(process.env.FACTORY_LLM)
 const scenario = process.env.FACTORY_PROBE_SCENARIO
@@ -83,6 +85,7 @@ if (blocked) {
 }
 // Neither child can complete until both native activations are running.
 const parallel = scenario === 'ready'
+let warnings = 0
 const started = new Set()
 const barrier = Promise.withResolvers()
 if (parallel) {
@@ -104,6 +107,10 @@ let testOrderDenied, waitingForUser, userContinued, specRejected, questionsAsked
 function nextCall(options) {
   const names = options.tools.map(t => t.name).sort()
   const child = names.includes('structured_output')
+  if (parallel && child) {
+    const route = { product: 'scripted/planner', build: 'scripted/builder', repair: 'other/fix' }
+    assert.equal(options.provider + '/' + options.model, route[latest.stage] ?? 'scripted/local-test')
+  }
   const expected = child ? toolsets[latest.stage] : main
   assert.deepEqual(names, (summaryRetry && latest?.stage === 'build' && summaries.length
     ? ['structured_output'] : [...expected].sort()))
@@ -125,6 +132,9 @@ function nextCall(options) {
 }
 
 class ScriptedModel extends LlmAdapter {
+  async listModels(provider) {
+    return ['planner', 'before', 'builder', 'fix', 'local-test'].map(id => ({ provider, id, name: id }))
+  }
   async *stream(options) {
     let call
     if (options.tools?.length && count < 60) {
@@ -164,7 +174,7 @@ export default {
   name: 'factory-test-probe',
   inject: ['llm', 'agents', 'agentPresets', 'tools', 'approval'],
   apply(ctx) {
-    ctx.llm.registerAdapter(['scripted'], new ScriptedModel())
+    ctx.llm.registerAdapter(['scripted', 'other'], new ScriptedModel())
     ctx.on('user-questions/request', async req => {
       assert.equal(req.questions.length, 1)
       const [item] = req.questions
@@ -183,6 +193,16 @@ export default {
       return { answers: [{ id: item.id, selected: questionsAsked === 1 ? [] : [item.options[0].label] }] }
     }, { prepend: true })
     ctx.on('tools/result', (exec, result) => {
+      if (result.value?.modelWarnings?.length) {
+        warnings += result.value.modelWarnings.length
+        assert.match(result.content[0].text, /模型降级.*absent\/reviewer.*scripted\/missing.*scripted\/local-test/)
+      }
+      if (parallel && exec.name === 'factory_step' && result.value?.run?.stage === 'build') {
+        const file = join(process.env.HOME, '.software-factory', 'config.json')
+        const config = JSON.parse(readFileSync(file, 'utf8'))
+        config.roles.build.model = 'scripted/builder'
+        writeFileSync(file, JSON.stringify(config))
+      }
       if (summaryRetry && latest?.stage === 'build') {
         if (['write', 'edit'].includes(exec.name) && !result.isError) {
           writes.push({ actor: exec.agent.session.id, path: exec.arguments.file_path })
@@ -258,6 +278,7 @@ export default {
         const expectedStage = blocked ? 'blocked' : 'ready'
         const expectedVerdict = blocked ? 'changes' : 'pass'
         for (const result of [finalStep, finalStatus]) {
+          assert.equal(warnings, parallel ? 1 : 0)
           assert.equal(result?.value?.run.id, latest.id)
           assert.equal(result.value.run.stage, expectedStage)
           assert.equal(result.value.candidate.check.exitCode, 0)

@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { FactoryError } from '../src/core/errors.mjs'
 import { scenario } from './fixture.mjs'
 
 async function crash(t, x, stage) {
@@ -94,6 +95,29 @@ test('resume rechecks files after authorization and cancellation never becomes c
   await assert.rejects(x.call('factory_resume', before, x.signal), { code: 'DRIFT' })
   assert.deepEqual(x.target(), before)
 })
+
+for (const reason of ['CONFIG_INVALID', 'MODEL_UNAVAILABLE']) {
+  test(reason + ' permits an authorized retry only on an unchanged worktree', async t => {
+    const x = scenario(t, { selectModel() { throw new FactoryError(reason) } })
+    await x.start()
+    const { run } = await x.step()
+    assert.equal(run.reason, reason)
+    assert.equal(run.recoverable, true)
+    const target = x.target()
+    const resume = () => x.call('factory_resume', target, x.signal)
+    await assert.rejects(resume(), { code: 'AUTH_REQUIRED' })
+    x.host.confirm = async () => 'allowed-once'
+    const path = join(x.root, 'sum.js')
+    const original = readFileSync(path)
+    x.write('sum.js', 'changed')
+    await assert.rejects(resume(), { code: 'DRIFT' })
+    x.write('sum.js', original)
+    delete x.host.selectModel
+    assert.equal((await resume()).run.stage, 'product')
+    assert.equal(x.children.length, 0)
+    assert.equal((await x.step()).run.stage, 'confirm_spec')
+  })
+}
 
 test('failed final persistence leaves a pending record and never returns ready', async t => {
   const x = scenario(t)

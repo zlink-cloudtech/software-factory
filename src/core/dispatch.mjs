@@ -49,11 +49,12 @@ export async function dispatch(context, host, jobs) {
     ensure(Number.isSafeInteger(capacity) && capacity > 0, 'CAPACITY')
     const batch = jobs.slice(offset, offset + capacity)
     parallelism = Math.max(parallelism, batch.length)
+    const selection = await host.selectModel?.(context.run.stage, combined)
     let failure
     const results = await Promise.allSettled(batch.map(async job => {
       try {
         const scoped = restricted(view, job, jobs)
-        const result = await host.delegate({ ...context, childId: job.childId, task: job.task,
+        const result = await host.delegate({ ...context, selection, childId: job.childId, task: job.task,
           writePaths: job.paths, signal: combined, view: scoped })
         ensure(job.child === result?.child, 'BAD_RESULT')
         return { task: job.task?.id ?? null, child: job.child, output: result.output, observed: scoped.written }

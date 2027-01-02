@@ -1,3 +1,5 @@
+import { describeModel } from '../core/models.mjs'
+import { configCommand, formatConfig } from './config.mjs'
 import { codeOf, failure } from '../core/errors.mjs'
 import { matches, summary } from '../core/run.mjs'
 import { digest } from '../identity.mjs'
@@ -15,10 +17,14 @@ export async function diagnose(command, id) {
   if (command === 'status') {
     const run = store.latest()
     return { ok: true, workspaceKey: digest(workspace.root), run: summary(run),
+      models: run ? store.models(run.id) : [],
       matches: run ? await matches(workspace, run, signal) : null }
   }
 
   const checks = {}
+  try {
+    checks.models = { ...configCommand(['show', '--agent', 'dsh']), message: '配置格式有效，模型匹配需在线宿主核实。' }
+  } catch (error) { checks.models = failure(codeOf(error)) }
   try {
     const profile = manageProfile('doctor')
     checks.dsh = { ok: profile.installed, ...profile }
@@ -60,19 +66,21 @@ export function format(result) {
   }
   if (result.issues) return result.ok ? '文档检查通过，共 ' + result.pages + ' 页。' : result.issues.join('\n')
   if (!result.ok) return result.code + '  ' + result.message
+  if (result.config || result.key || result.agent) return formatConfig(result)
   if (result.action) {
     const state = result.installed ? '已安装' : '未安装'
     const note = result.dryRun ? (result.wouldChange ? '预演，需要变更' : '预演，无需变更') :
       result.changed ? '变更完成，请重启 DSH Web' : '无需变更'
     return 'DSH Web  Factory  ' + state + '  ' + note
   }
-  if ('run' in result) return runLine(result.run) + (result.matches === false ? '\n当前现场与记录不符或无法核对。' : '')
+  if ('run' in result) return [runLine(result.run), ...result.models.map(describeModel),
+    result.matches === false && '当前现场与记录不符或无法核对。'].filter(Boolean).join('\n')
   if (result.events) return result.events.map(e => [
     e.at, e.id, 'v' + e.revision, e.stage, e.kind, e.stage !== e.nextStage && '→ ' + e.nextStage,
     e.iteration && ('迭代 ' + e.iteration + ' 派发轮次 ' + e.buildRound), e.designVerdict && '方案 ' + e.designVerdict,
     e.taskCount && '任务 ' + e.taskCount, e.parallelism && '并行度 ' + e.parallelism,
     e.round && '候选 ' + e.round, e.durationMs !== null && e.durationMs + 'ms',
-    e.exitCode !== null && '退出码 ' + e.exitCode, e.verdict, e.reason, e.denied && '工具拒绝 ' + e.denied
+    e.exitCode !== null && '退出码 ' + e.exitCode, e.verdict, e.reason, e.denied && '工具拒绝 ' + e.denied, ...(e.models ?? []).map(describeModel)
   ].filter(Boolean).join('  ')).join('\n') || '没有匹配的事件。'
   if (result.stages) return [
     '运行 ' + result.runs + '  ready ' + result.ready + '  blocked ' + result.blocked + '  closed ' + result.closed + '  进行中 ' + result.active,
@@ -80,6 +88,9 @@ export function format(result) {
       '  评审要求修改 ' + result.reviewChanges + '  工具拒绝 ' + result.denied,
     '方案退回 ' + result.designReturns + '  迭代通过 ' + result.iterations + '  派发轮次 ' + result.buildRounds +
       '  任务 ' + result.tasks + '  峰值并行度 ' + result.peakParallelism,
+    ...result.models.map(row => [row.role, '派发 ' + row.dispatches,
+      '降级 ' + row.fallbacks + ' (' + (100 * row.fallbackRate).toFixed(1) + '%)',
+      ...row.usage.map(u => u.model + ' × ' + u.count)].join('  ')),
     ...result.stages.map(s => s.stage + '  ' + s.attempts + ' 次  平均 ' + s.meanMs + 'ms  最长 ' + s.maxMs + 'ms'),
     ...result.reasons.map(r => r.reason + '  ' + r.count)
   ].join('\n')

@@ -32,6 +32,7 @@ npm run test:coverage
 | 检查入口、文件边界和差异分页 | `test/check-entry.test.mjs`、`test/workspace.test.mjs` | 临时 Git 项目，覆盖入口优先级、空脚本、跟踪与新增文件、执行位、链接、过滤器、原始字节和 Unicode |
 | 互斥、故障与恢复 | `test/store.test.mjs`、`test/recovery.test.mjs` | 独立进程、实际 SQLite 文件和受控故障。用 `SIGKILL` 终止测试子进程，模拟写入中断 |
 | 工具和沙箱约束 | `test/dsh.test.mjs` | 宿主替身控制权限、取消、清理、分页和回执顺序，包含同一响应内多次调用 |
+| 岗位模型 | `test/models.test.mjs` | 隔离配置验证优先级、Web 过期保存、取消和模型目录异常 |
 | 安装和运营 | `test/profile.test.mjs`、`test/cli-root.test.mjs`、`test/observability.test.mjs` | 临时配置和命令替身覆盖冲突路径。实际 CLI 核对目录归属、指标、输出脱敏和停机复制恢复 |
 | 手册和维护资料 | `test/docs.test.mjs`、`test/doc-upstream.test.mjs` | 临时页面与 Git 历史验证断链、译文结构、笔记状态、历史基线和归档冻结 |
 
@@ -43,7 +44,7 @@ npm run test:coverage
 npm run test:dsh
 ```
 
-`test/dsh.integration.mjs` 在独立临时目录里打包、离线安装并链接插件，检查冲突、重复安装和卸载。它启动只监听本机回环地址的真实 DSH Web。`test/host-probe.mjs` 用脚本模型代替外部模型服务，保留预设装配、原生子会话、文件工具、沙箱和项目检查的实际实现。测试不会向真实模型发请求。
+`test/dsh.integration.mjs` 在独立临时目录里打包、离线安装并链接插件，检查冲突、重复安装和卸载。它启动只监听本机回环地址的真实 DSH Web。`test/host-probe.mjs` 用脚本模型代替外部模型服务，保留预设装配、原生子会话、文件工具、沙箱和项目检查的实际实现。测试不会向真实模型发请求。脚本适配器配合派发记录核对岗位模型、批次间配置更新、降级提示去重和用量统计。
 
 演练在临时会话中使用 DSH 的 `never` 授权策略。模型请求关闭运行时必须收到 `AUTH_REQUIRED`。随后查询须确认仍由原会话持有，运行 ID、版本和阶段均未变化。
 
