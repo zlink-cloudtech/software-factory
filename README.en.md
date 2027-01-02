@@ -49,7 +49,7 @@ Open a Web session for the project, select the **Factory** preset with `workspac
 ## Documentation
 
 - The [user guide](docs/guide/README.en.md) shows how to request a change, follow its progress, and inspect the result.
-- The [Factory CLI guide](docs/operations.en.md) covers preset installation and removal, diagnostics, and queries.
+- The [Factory CLI guide](docs/operations.en.md) covers preset installation and removal, role model settings, diagnostics, and queries.
 - The [architecture guide](docs/architecture.en.md) explains the responsibilities of DSH and Factory and how checks and reviews are tied to a local change.
 - [Quality and testing](docs/quality-and-testing.en.md) describes repeatable verification and current coverage.
 

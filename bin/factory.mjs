@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { configCommand } from '../src/cli/config.mjs'
 import pkg from '../package.json' with { type: 'json' }
 import { checkDocs, context } from '../src/cli/docs.mjs'
 import { diagnose, format } from '../src/cli/diagnostics.mjs'
@@ -20,6 +21,7 @@ async function main([name, value, flag]) {
     if (helpFlags.includes(args.at(-1))) return help(args.slice(0, -1))
     if (name === 'help') return help(args.slice(1))
   }
+  if (name === 'config') return configCommand(args.slice(1))
   if (['install', 'uninstall'].includes(name)) {
     ensure(value === 'dsh' && (args.length === 2 || (args.length === 3 && flag === '--dry-run')))
     return manageProfile(name, Boolean(flag))

@@ -46,7 +46,7 @@ Factory defines a delivery workflow that can be reused across mainstream agent h
 | Developer | Submits requests, answers clarifying questions, checks progress or stops a run in the host session |
 | Agents | Selects models, receives messages, manages parent and child sessions, and provides file access, sandboxed execution, cancellation and user interaction |
 | Git worktree | The local worktree where the host edits files and runs project checks. It holds candidate changes for checks and review |
-| Factory CLI | Installs and removes the DSH Web plugin, diagnoses configuration and queries local run records in read-only mode |
+| Factory CLI | Installs and removes the DSH Web plugin, manages global settings, checks prerequisites and queries local run records in read-only mode |
 | DSH · Cordis | The plugin-loading environment inside the DSH process where the Factory plugin runs |
 | Factory plugin | Limits tools by role, applies workflow rules to determine the stage, verifies the candidate and acceptance evidence, and writes run records |
 | Local SQLite | Stores run state, events and lock files by worktree under the current user's home directory |
@@ -77,7 +77,7 @@ A role defines the work to perform in a stage, the worktree permissions it needs
 
 The host runs the project checks and supplies the actual check receipts. The developer answers clarification questions, and the project maintainer decides whether to merge the local changes.
 
-For how roles share model settings across hosts, see [Factory Config and role models (target design)](#factory-config).
+For how roles share model settings across hosts, see [Factory Config and role models](#factory-config).
 
 #### Delivery flow
 
@@ -156,9 +156,9 @@ The CLI (`bin/factory.mjs`, `src/cli/`) runs in a separate process. Installation
 
 <a id="factory-config"></a>
 
-#### Factory Config and role models (target design)
+#### Factory Config and role models
 
-Today, DSH child sessions inherit the main session’s model when Factory dispatches a role. The configuration contract, interfaces and queries below are planned features.
+By default, child sessions use the main session’s model. See [Configure role models](operations.en.md#models) to set and inspect overrides.
 
 ##### Configuration ownership and inspection
 
@@ -178,7 +178,7 @@ This example sets global models for implementation and review. Design and iterat
 
 The Factory CLI provides `factory config` to inspect, set and clear global settings. A query for a specific host shows each role’s global and local values, expected model and source. Without main session context, `<session>` marks a model the host must resolve.
 
-The Factory settings page in DSH Web shows the global value for each role. Users can inherit that value, select a model from the host’s list, or explicitly use the main session’s model to bypass the global setting. Saving updates only the local selections in the current Web profile. Restoring inheritance clears the local selection for that role.
+In DSH Web, **Plugins → Factory** shows the global value for each role. Users can inherit that value, select a model from the host’s list, or explicitly use the main session’s model to bypass the global setting. Saving updates only the local selections in the current Web profile. Restoring inheritance clears the local selection for that role.
 
 ##### Model selection at dispatch
 
@@ -192,13 +192,13 @@ Factory selects the first match for each role in descending priority order. The 
 
 Factory skips unset layers. Automatic fallback to the next layer occurs only when the host confirms before dispatch that it cannot match the specified provider or model. If the main session’s model is also unavailable, Factory reports the blocker. The host handles authentication failures, rate limits, network issues and errors during execution through its existing error handling. Every selection must satisfy the requirements for role permissions, structured results and independent review.
 
-The DSH binding creates the child through `startActivation` with `provider: 'spawn'` and specifies the model through `agentOptions.provider` and `agentOptions.model`. Hosts that support live updates read the new settings at the next dispatch, even within the same run. Each parallel batch shares one configuration snapshot. Tasks already running keep the selection made at dispatch. Other hosts apply changes on the next run. Each host’s operations guide specifies when changes take effect.
+The DSH binding reads settings once per batch and checks registered providers and their model catalogs with DSH. It creates the child through `startActivation` with `provider: 'spawn'` and specifies the model through `agentOptions.provider` and `agentOptions.model`. Hosts that support live updates read the new settings at the next dispatch, even within the same run. Each parallel batch shares one configuration snapshot. Tasks already running keep the selection made at dispatch. Other hosts apply changes on the next run. Each host’s operations guide specifies when changes take effect.
 
 ##### Fallback notices and run records
 
 For example, if DSH cannot match the local review setting `provider-c/model-z` or the global `provider-b/model-y` above, Factory continues the review with the main session’s `provider-a/model-x`. The main session displays a non-blocking notice listing the role, unmatched models, reasons and final selection. Repeated fallbacks for the same role, settings and reasons trigger one notice per run. Ordinary inheritance is silent.
 
-For every dispatch, Run store records the run, stage, task, host, role, requested model and source, ordered attempts and failure reasons, and final selection and source in [local SQLite](#local-storage). Factory records the model actually used once the host confirms it. A fallback through multiple layers preserves every step and counts as one dispatch with fallback. The original records remain available after settings change.
+For every dispatch, Run store records the run, stage, task, host, role, requested model and source, ordered attempts and failure reasons, and final selection and source in [local SQLite](#local-storage). DSH confirms the model requested by the child session through `llm/stream`. The `role_models` table retains the last confirmed model per dispatch and leaves it empty without confirmation. A fallback through multiple layers preserves every step and counts as one dispatch with fallback. The original records remain available after settings change.
 
 | Query | Model information |
 | --- | --- |
@@ -220,7 +220,7 @@ Background information for the DSH integration
 - The integration requires the Web tool registry and local `spawn`
 - DSH `0.3.0-rc.3` declares a Node.js range of `^24.22.3 || >=26.13.1`.
 
-The current integration uses the Web profile for DeepSeek Harness (DSH). At installation, the Factory CLI uses DSH’s plugin manager to link and register the bundled `src/dsh/` plugin. Its configuration patch declares the Factory preset. Cordis loads the plugin when DSH loads the Web profile. With the preset selected, the plugin [assembles the DSH binding as described below](#dsh-host-binding).
+The current integration uses the Web profile for DeepSeek Harness (DSH). At installation, the Factory CLI uses DSH’s plugin manager to link and register the bundled `src/dsh/` plugin. Its configuration patch registers both the Web settings entry and the Factory preset. Cordis loads the plugin when DSH loads the Web profile. With the preset selected, the plugin [assembles the DSH binding as described below](#dsh-host-binding).
 
 For example, a developer opens a local Git project in DSH Web, selects **Factory**, and asks to fix a date filter that drops the last day. The main session calls Factory tools to clarify the date boundary. DSH creates child sessions as needed for implementation and independent review, and runs project checks under confinement. The reviewer should explain how the change includes the last day and excludes the next one. The developer can check progress or stop the run in the same session.
 
@@ -414,7 +414,7 @@ Host binding runs the foreground check at the selected worktree root under the s
 
 ### Maintenance commands
 
-See the [Factory CLI guide](operations.en.md) for how to install and remove the DSH Web preset, check prerequisites, and query local run records.
+See the [Factory CLI guide](operations.en.md) for how to install and remove the DSH Web preset, set role models, check prerequisites, and query local run records.
 
 <a id="risks"></a>
 

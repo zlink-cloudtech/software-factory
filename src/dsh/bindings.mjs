@@ -1,3 +1,4 @@
+import { agentOptions, observing, resolveModel, routeId } from './models.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { checkCommands, limits, outputs } from '../contract.mjs'
 import { abortIfNeeded, ensure, FactoryError } from '../core/errors.mjs'
@@ -95,7 +96,10 @@ export function bindHost(ctx, scope, exec, root) {
           '。请先核对分支、暂存区和工作树，确认没有残留进程。仅授权本次操作。'
       })
     },
-    async delegate({ run, childId, view, signal, stats, task, writePaths }) {
+    selectModel(stage, signal) {
+      return resolveModel(ctx, parent, stage, signal)
+    },
+    async delegate({ run, childId, view, signal, stats, task, writePaths, selection, recordModel }) {
       abortIfNeeded(signal)
       const provider = ctx.subagents.getProvider('spawn')
       ensure(provider?.continuable === true && provider.inheritsParentContext === false &&
@@ -106,7 +110,20 @@ export function bindHost(ctx, scope, exec, root) {
         files: run.candidates.at(-1)?.files, run
       })
       try {
+        if (selection) {
+          ensure(provider.capabilities.agentOptions, 'CAPABILITY_MISSING')
+          const confirm = recordModel(childId, task, selection)
+          let previous
+          observing.set(childId, options => {
+            const actual = routeId(options)
+            if (actual && actual !== previous) {
+              confirm(actual)
+              previous = actual
+            }
+          })
+        }
         const handle = await ctx.subagents.startActivation({
+          ...(selection ? { agentOptions: agentOptions(selection.resolvedModel) } : {}),
           provider: 'spawn', parent, childId, cwd: root, label: 'Factory · ' + stage + (task ? ' · ' + task.id : ''), delivery: 'caller',
           maxDepth: 1, outputSchema: outputs[stage], signal, prompt: [{ type: 'text', text: taskFor(run, task, writePaths) }]
         })
@@ -120,7 +137,15 @@ export function bindHost(ctx, scope, exec, root) {
           output, child: digest(childId), inspected: active.inspected, readPaths: active.readPaths,
           ...(stage === 'product' ? { planningSkill } : {})
         }
-      } finally { release() }
+      } catch (error) {
+        if (['NO_ADAPTER', 'UNKNOWN_MODEL', 'MODEL_UNAVAILABLE'].includes(error.code)) {
+          throw new FactoryError('MODEL_UNAVAILABLE')
+        }
+        throw error
+      } finally {
+        observing.delete(childId)
+        release()
+      }
     },
     async check(command, signal) {
       ensure(checkCommands.includes(command), 'CHECK_MISSING')

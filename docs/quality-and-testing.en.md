@@ -32,6 +32,7 @@ npm run test:coverage
 | Check selection, file boundaries and diff pagination | `test/check-entry.test.mjs`, `test/workspace.test.mjs` | Temporary Git projects cover command precedence, empty scripts, tracked and new files, executable bits, links, filters, raw bytes and Unicode |
 | Exclusion, failures and recovery | `test/store.test.mjs`, `test/recovery.test.mjs` | Separate processes, real SQLite files and controlled faults. Terminate test children with `SIGKILL` to simulate interrupted writes |
 | Tool and sandbox enforcement | `test/dsh.test.mjs` | Host doubles control permissions, cancellation, teardown, pagination and receipt ordering, including multiple calls in a single response |
+| Role models | `test/models.test.mjs` | Isolated settings cover precedence, stale Web saves, cancellation and catalog errors |
 | Installation and operations | `test/profile.test.mjs`, `test/cli-root.test.mjs`, `test/observability.test.mjs` | Temporary profiles and command doubles cover conflicts. The actual CLI checks directory identity, metrics, limited output and restoration from a quiescent copy |
 | Manuals and maintenance records | `test/docs.test.mjs`, `test/doc-upstream.test.mjs` | Temporary pages and Git history exercise broken links, translation structure, note status, historical baselines and frozen archives |
 
@@ -43,7 +44,7 @@ Prepare DSH and pnpm as described in the [installation prerequisites](../README.
 npm run test:dsh
 ```
 
-`test/dsh.integration.mjs` packs, installs offline and links the plugin in a separate temporary directory. It checks conflicts, repeated installation and removal. It starts a real DSH Web instance listening on loopback only. `test/host-probe.mjs` substitutes a scripted model for the external model service. Preset composition, native children, file tools, sandbox and project checks use the actual host implementations. The test makes no requests to a real model.
+`test/dsh.integration.mjs` packs, installs offline and links the plugin in a separate temporary directory. It checks conflicts, repeated installation and removal. It starts a real DSH Web instance listening on loopback only. `test/host-probe.mjs` substitutes a scripted model for the external model service. Preset composition, native children, file tools, sandbox and project checks use the actual host implementations. The test makes no requests to a real model. The adapters verify model choices, changes between batches, repeated fallback notices and usage counts against dispatch records.
 
 The exercise uses DSH’s `never` approval policy in the temporary session. When the model requests closure, it must receive `AUTH_REQUIRED`. A subsequent query must confirm that the original session still owns the run and that its ID, revision and stage are unchanged.
 

@@ -1,4 +1,5 @@
 import { ensure } from '../core/errors.mjs'
+import { roleNames } from '../core/models.mjs'
 
 const helpOption = ['-h, --help', '显示帮助']
 const jsonOption = ['--json', '以 JSON 输出命令结果']
@@ -7,6 +8,17 @@ const dryRunOption = ['--dry-run', '预演变更']
 const commands = {
   install: { target: 'dsh', description: '为 DSH Web 链接并登记本包', options: [dryRunOption] },
   uninstall: { target: 'dsh', description: '从 DSH Web 移除本包的链接与登记', options: [dryRunOption] },
+  config: {
+    description: '查看或修改当前用户的岗位模型，KEY 为 roles.<role>.model',
+    operands: '[ACTION] [KEY] [MODEL]',
+    arguments: [
+      ['<role>', roleNames.join('、')],
+      ['show [--agent dsh]', '查看全局配置或 DSH Web 的预计选择'],
+      ['get KEY', '查看全局值'],
+      ['set KEY MODEL', '设置全局值 provider_name/model_name'],
+      ['unset KEY', '清除全局值']
+    ]
+  },
   doctor: { description: '检查安装与开始新运行的条件' },
   status: { description: '查看最近一次运行及其与当前现场的一致性' },
   history: {
@@ -52,7 +64,8 @@ export function help([name, target, ...extra] = []) {
 
   ensure(Object.hasOwn(commands, name))
   const command = commands[name]
-  ensure(extra.length === 0 && (target === undefined || target === command.target))
+  ensure(extra.length === 0 && (target === undefined || target === command.target ||
+    (name === 'config' && ['show', 'get', 'set', 'unset'].includes(target))))
 
   const usage = ['factory', name, command.target, command.operands, '[OPTIONS]'].filter(Boolean).join(' ')
   const options = [helpOption, ...(command.options ?? [])]

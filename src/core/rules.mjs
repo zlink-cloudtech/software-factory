@@ -148,7 +148,10 @@ export function blocked(run, reason) {
   return { ...run, stage: 'blocked', pending: null, block: { reason, stage: run.stage, jobs: run.pending?.jobs } }
 }
 
-export const recoverable = new Set(['CAPACITY', 'INTERRUPTED', 'TIMEOUT', 'CANCELLED', 'HOST_FAILURE', 'SANDBOX', 'CAPABILITY_MISSING'])
+export const recoverable = new Set([
+  'CAPACITY', 'INTERRUPTED', 'TIMEOUT', 'CANCELLED', 'HOST_FAILURE', 'SANDBOX', 'CAPABILITY_MISSING',
+  'CONFIG_INVALID', 'MODEL_UNAVAILABLE'
+])
 
 export function prepareStep(run) {
   ensure(!run.pending, 'INTERRUPTED')
