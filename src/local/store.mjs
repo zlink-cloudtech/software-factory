@@ -1,3 +1,4 @@
+import { confirmModel, modelMetrics, modelRecords, recordSelection } from './model-records.mjs'
 import { validateDelivery } from './validate-delivery.mjs'
 import { digest } from '../identity.mjs'
 import { closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync } from 'node:fs'
@@ -285,15 +286,20 @@ function history(db, id, limit) {
   const columns = extended ? `, spec_version AS specVersion, design_version AS designVersion,
     iteration, build_round AS buildRound, task_count AS taskCount, parallelism, design_verdict AS designVerdict` : ''
   const join = extended ? 'LEFT JOIN progress USING(run_id, revision)' : ''
-  return db.prepare(`SELECT run_id AS id, revision, at, kind, stage, reason, duration_ms AS durationMs, denied, child,
+  const events = db.prepare(`SELECT run_id AS id, revision, at, kind, stage, reason, duration_ms AS durationMs, denied, child,
     next_stage AS nextStage, round, exit_code AS exitCode, verdict ${columns}
     FROM events ${join} WHERE (? IS NULL OR run_id=?) ORDER BY events.rowid DESC LIMIT ?`)
     .all(id ?? null, id ?? null, limit).reverse()
+  for (const event of events) {
+    if (event.kind === 'started' && event.child) event.models = modelRecords(db, event.id, event.revision)
+  }
+  return events
 }
 
 function metrics(db) {
   const summary = { runs: 0, ready: 0, blocked: 0, closed: 0, active: 0, pending: 0, repairs: 0,
     designReturns: 0, iterations: 0, tasks: 0, buildRounds: 0, peakParallelism: 0, checkFailures: 0, reviewChanges: 0, denied: 0, stages: [], reasons: [] }
+  summary.models = modelMetrics(db)
   if (!db) return summary
   for (const row of db.prepare('SELECT * FROM runs').iterate()) {
     const { stage, pending, candidates, designs } = decode(row)
@@ -339,6 +345,7 @@ export function storeFor(root, home = homedir()) {
   }
   return {
     latest: () => read(db => db ? latest(db) : null),
+    models: id => read(db => modelRecords(db, id)),
     history: (id, limit = 100) => read(db => history(db, id, limit)),
     metrics: () => read(metrics),
     async exclusive(operation) {
@@ -356,7 +363,16 @@ export function storeFor(root, home = homedir()) {
           ensure(identity(dir) === files, 'STORAGE')
           version = readLedger(db, dataVersion)
         })
+        const record = write => guardStorage(() => {
+          ensure(identity(ensureDirectories(home, root, false)) === files, 'STORAGE')
+          return transaction(db, 'BEGIN IMMEDIATE', () => {
+            ensure(dataVersion(db) === version, 'STORAGE')
+            return write()
+          })
+        })
         return await operation({
+          recordSelection: (...args) => record(() => recordSelection(db, ...args)),
+          confirmModel: (...args) => record(() => confirmModel(db, ...args)),
           latest: () => guardStorage(() => transaction(db, 'BEGIN', () => {
             ensure(dataVersion(db) === version, 'STORAGE')
             return latest(db)

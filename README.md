@@ -49,7 +49,7 @@ factory doctor && dsh web
 ## 文档
 
 - [用户手册](docs/guide/README.md)介绍如何提出需求、跟进进度并复核结果。
-- [Factory CLI 使用手册](docs/operations.md)介绍预设装卸、诊断和查询。
+- [Factory CLI 使用手册](docs/operations.md)介绍预设装卸、岗位模型配置、诊断和查询。
 - [架构说明](docs/architecture.md)解释 DSH 和 Factory 各自负责什么，以及检查与评审如何对应本地改动。
 - [质量与测试](docs/quality-and-testing.md)列出可重复的验证方法和当前覆盖范围。
 

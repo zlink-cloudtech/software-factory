@@ -51,6 +51,14 @@ function exerciseWeb(t, scenario) {
     assert.equal(readFileSync(userPatch, 'utf8'), collision)
   } finally { writeFileSync(userPatch, original) }
   assert.equal(cli(['doctor']).checks.dsh.installed, true)
+  if (scenario === 'ready') {
+    for (const [role, model] of Object.entries({
+      product: 'scripted/planner', build: 'scripted/before', review: 'scripted/missing', repair: 'scripted/before'
+    })) cli(['config', 'set', 'roles.' + role + '.model', model])
+    writeFileSync(join(env.DSH_HOME, 'profiles', 'web', 'software-factory.json'), JSON.stringify({
+      version: 1, roles: { review: { model: 'absent/reviewer' }, repair: { model: 'other/fix' } }
+    }))
+  }
   assert.equal(cli(['status']).run, null)
   const patch = join(temp, 'test.yml')
   const adapter = fileURLToPath(new URL('host-probe.mjs', import.meta.url))
@@ -76,6 +84,25 @@ function exerciseWeb(t, scenario) {
   assert.equal(metrics.repairs, summaryRetry ? 0 : 1)
   assert.equal(metrics.denied, summaryRetry ? 4 : 2)
   const { events } = cli(['history', status.run.id])
+  assert.deepEqual(events.flatMap(e => e.models ?? []), status.models)
+  assert.equal(status.models.length, scenario === 'ready' ? 7 : 6)
+  for (const row of status.models) {
+    assert.equal(row.actualModel, row.resolvedModel, row.role)
+    if (scenario !== 'ready') assert.equal(row.resolvedSource, 'session')
+  }
+  if (scenario === 'ready') {
+    const reviews = status.models.filter(row => row.role === 'review')
+    assert.equal(reviews.length, 2)
+    for (const row of reviews) {
+      assert.deepEqual(row.attempts.map(a => [a.source, a.reason]),
+        [['agent', 'PROVIDER_NOT_FOUND'], ['global', 'MODEL_NOT_FOUND'], ['session', null]])
+    }
+    assert.deepEqual(metrics.models.find(row => row.role === 'review'), {
+      role: 'review', dispatches: 2, fallbacks: 2, fallbackRate: 1, usage: [{ model: 'scripted/local-test', count: 2 }]
+    })
+    assert.equal(status.models.find(row => row.role === 'repair').resolvedSource, 'agent')
+    assert.deepEqual(status.models.filter(row => row.role === 'build').map(row => row.task).sort(), ['negative', 'sum'])
+  }
   const { clarifications, specs, designs, planningSkill } = storeFor(root, home).latest()
   assert.deepEqual(events.filter(e => e.kind === 'clarified').map(e => [e.stage, e.nextStage]),
     summaryRetry ? [['clarify', 'product']] : [])

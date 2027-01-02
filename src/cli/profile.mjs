@@ -1,10 +1,11 @@
+import { dshHome } from '../dsh/config.mjs'
 import { spawnSync } from 'node:child_process'
 import {
   accessSync, closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
   openSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -15,12 +16,6 @@ const directory = realpathSync(fileURLToPath(new URL('../dsh/', import.meta.url)
 const stat = path => lstatSync(path, { throwIfNoEntry: false })
 const defaults = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']
 const safe = condition => ensure(condition, 'PROFILE_CONFLICT')
-
-function dshHome() {
-  const configured = process.env.DSH_HOME
-  const path = configured?.trim() ? configured : join(homedir(), '.dsh')
-  return resolve(/^~(?:[\\/]|$)/.test(path) ? join(homedir(), path.slice(2)) : path)
-}
 
 function executable(name, code) {
   for (const folder of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
@@ -135,7 +130,7 @@ function hostParser(binary) {
 function checkOtherRow(row) {
   if (!row || typeof row !== 'object') return
   const { id, name, config } = row
-  safe(id !== 'preset-' + PRESET)
+  safe(id !== 'preset-' + PRESET && id !== PRESET + '-settings' && name !== BUNDLE)
   if (name === '@deepseek-ai/dsh-agent-preset') {
     const key = config?.id, label = config?.name ?? key
     safe(typeof key === 'string' && typeof label === 'string')

@@ -1,5 +1,8 @@
 // Only controlled codes and messages cross the CLI, host and ledger boundaries.
 const messages = {
+  CONFIG_INVALID: '配置文件无效或无法读写，请核对权限、版本、岗位和 provider_name/model_name。',
+  CONFIG_BUSY: '配置正在写入，请稍后重试。',
+  MODEL_UNAVAILABLE: '宿主无法使用选定的岗位模型，请核对模型设置和主会话。',
   INVALID_INPUT: '参数或参数组合无效。请核对帮助和返回的最新版本。',
   NOT_GIT_ROOT: '请在已有提交的本地 Git 工作树根目录操作。',
   DIRTY: '工作树或暂存区不干净。先由项目维护者处理已有改动。',

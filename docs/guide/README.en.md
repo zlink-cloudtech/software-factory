@@ -6,8 +6,10 @@ Follow [Get started](../../README.en.md#start) to install the preset. You can us
 
 ## Select a project
 
+Roles use the main session’s model by default. You can [configure role models](../operations.en.md#models) before or during a run.
+
 1. Make sure you trust the project and its check scripts. Prepare dependencies and verify that the project has a baseline commit. Save existing work separately so there are no modified, staged or untracked files in the worktree.
-2. Run `factory doctor` at the Git worktree root. Once all three checks pass, start `dsh web`, create a session for that project, select **Factory** and confirm `workspace-write` mode.
+2. Run `factory doctor` at the Git worktree root. Once all four checks pass, start `dsh web`, create a session for that project, select **Factory** and confirm `workspace-write` mode.
 3. Pick a small change that the existing project check can verify. Handle one request at a time. Avoid saving files in another editor, switching branches or changing the index while the run is active.
 
 > [!IMPORTANT]

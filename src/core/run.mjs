@@ -146,7 +146,7 @@ async function confirmProduct(run, host, workspace, signal, tx) {
   { kind: confirmed ? 'confirmed' : 'revision_requested', stage: 'confirm_spec' })
 }
 
-async function executeStage(current, signal, tx, workspace, host) {
+async function executeStage(current, signal, tx, workspace, host, warnings) {
   const { stage } = current
   const before = await workspace.snapshot(signal).catch(e => {
     abortIfNeeded(signal)
@@ -172,7 +172,13 @@ async function executeStage(current, signal, tx, workspace, host) {
   let next, reason
   try {
     const view = workspace.view(before)
-    const context = { run, childId, view, signal: execution, stats }
+    function recordModel(id, task, selection) {
+      const key = digest(id)
+      if (tx.recordSelection(run, key, task?.id ?? null, selection)) warnings.push(selection)
+      return actual => tx.confirmModel(run, key, actual)
+    }
+    const context = { run, childId, view, signal: execution, stats, recordModel }
+    if (!jobs && childId) context.selection = await host.selectModel?.(stage, execution)
     const result = stage === 'check'
       ? await host.check(run.command, execution)
       : jobs ? await dispatch(context, host, jobs) : await host.delegate(context)
@@ -215,6 +221,7 @@ export function runService({ workspace, store, sessionId, host }) {
       if (run?.stage === 'ready' && run.owner === owner) response.matches = await matches(workspace, run, signal)
       return response
     }
+    const warnings = []
     const updated = await store.exclusive(async tx => {
       const run = tx.latest()
       if (name === 'factory_start') {
@@ -241,8 +248,10 @@ export function runService({ workspace, store, sessionId, host }) {
       if (run.stage === 'confirm_spec') return confirmProduct(run, host, workspace, signal, tx)
       if (run.stage === 'clarify') return clarify(run, host, workspace, signal, tx)
       const current = prepareStep(run)
-      return executeStage(current, signal, tx, workspace, host)
+      return executeStage(current, signal, tx, workspace, host, warnings)
     })
-    return present(updated, owner)
+    const response = present(updated, owner)
+    if (warnings.length) response.modelWarnings = warnings
+    return response
   }
 }
